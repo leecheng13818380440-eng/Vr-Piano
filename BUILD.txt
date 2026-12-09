@@ -1,0 +1,19 @@
+1.4 Align 更新
+本版头显安装包 piARno-Align-Quest2.apk 配合已有 piARno-Import.exe 使用。打开后根据头显朝向放置键盘，朝下时使用左右方向推算。左手 X 重新居中，右手 B 翻转 180 度，右手 A 开始或暂停。双扳机同时按住时让双手柄保持至少 16 厘米距离，放到琴键上方约 5 厘米，水平对齐后松开。新版根据玩家所在侧判断方向，不依赖手柄左右次序。定位不会跨次启动保存。
+PLAY 后的音名表示等待目标，YOU 表示刚刚按过的键，反馈保留约 1.25 秒。若看到 PAUSED，按一次 A 开始。若看到 PLAY G4，直接按对应琴键。弹奏前松开其他琴键。
+以下为 1.3 基础功能说明。
+piARno 1.3-Import  |  Yamaha P-121 与 Quest 2
+
+使用 piARno-Import.exe 和 piARno-Import-Quest2.apk。电脑程序为便携版，不要同时运行旧版。钢琴用 USB 连 Windows，电脑和头显接入同一可信局域网。电脑窗口可最小化，退出后停止转发。戴上头显，在前台打开 piARno MIDI，确认显示 WIFI READY。若 IP 变化，点击电脑端停止转发，修改初始地址 192.168.1.8，再开始转发。头显休眠或切到其他应用时暂停接收。
+P121-KeyCheck.mid 是本项目 Fixture.py 生成的 8 次同一按键输入检查，不引用任何作品，可自由复制使用。未使用其他来源不明的下载文件。
+电脑点“导入 MIDI…”，选择或拖入有权解析、传输和用于可视化练习的 MIDI 文件。选择一行，确认权限后点击“发送到 Quest 2”。若有超出音域或打击乐通道的按键，窗口会显示略过数量，可取消。等待头显确认后，点电脑端“开始 / 继续”或头显 PLAY。原文件保留在电脑，传输的是按键、时间和轨道信息。发送会替换当前练习，重置为暂停及 WAIT ON。头显保留练习到应用进程结束或切换练习为止。电脑的本地文件列表存放在 %LOCALAPPDATA% 下的 piARno 目录。
+黄色为目标，绿色为按对，红色为多按。松开多余键，和弦需同时按住，重复按键需先释放。WAIT OFF 按时间自由推进。可在头显调整进度和速度，在电脑暂停、回到起点、查询进度。选择内置 ONE KEY 或 TWO KEYS 会退出导入练习。更新后如需对齐，可按住双扳机重新定位。
+只提供可视化和按键判定，听到的是电钢琴自身的声音。颜色按轨道区分。支持标准 MIDI 0/1 型 PPQ，最大 8 MB、256 轨、12000 个有效音符、两小时。忽略开头空白、通道 10 打击乐和 28–100 范围以外的音。30 毫秒内的起音分组，按练习进度接受 100 毫秒提前量。UDP 39421 传实时键位，TCP 39422 传练习和控制。配对标识仅用于防误连，未加密，请限可信局域网使用。
+验证结果
+Quest 2 收到 8 个目标，应用报告 8 个可见音条。模拟错误输入后时间保持在 3000 毫秒，逐次正确输入后放行，第八次后回到暂停起点。暂停、重置和前台恢复已验证。实机测试使用模拟按键，未核对佩戴视角或真琴全流程。
+开发
+上游 https://github.com/piARn0/piARnoApp  版本 296ae80ffdf5f20e1a00daac063ec3fa0ed68d3c。将 source 下文件按相对路径覆盖到基线仓库，或使用随附补丁，二选一。参见附带的许可说明。
+在 Windows PowerShell 7.4+ 中准备 JDK 17、Android SDK Platform android-37.0、Build Tools 36.0.0、NDK r25c 和 .NET Framework 4.x，设置 ANDROID_HOME、JAVA_HOME 和 PATH。两个构建脚本共用同一个构建目录。重建时保留自己的配对文件和签名密钥。新签名不能覆盖旧版 APK。
+pwsh -File MidiTests/Build.ps1 -Ndk D:/android-ndk-r25c -BuildDir D:/piARnoBuild
+pwsh -File MidiTests/BuildRelay.ps1 -BuildDir D:/piARnoBuild
+自动化测试文件包括 Fixture.py、ImportTest.cs、DeviceTest.py、GateTest.cpp、ParserTest.java、ShelfTest.cs。ImportTest.cs 与 Practice.cs 和生成的 PairId.cs 一起编译。DeviceTest.py 仅供前台载入 P121-KeyCheck.mid、停止真琴转发后的模拟输入测试。

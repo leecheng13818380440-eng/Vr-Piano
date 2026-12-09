@@ -1,0 +1,47 @@
+Android NDK: WARNING: APP_PLATFORM android-26 is higher than android:minSdkVersion 1 in ./AndroidManifest.xml. NDK binaries will *not* be compatible with devices older than android-26. See https://android.googlesource.com/platform/ndk/+/master/docs/user/common_problems.md for more information.    
+[arm64-v8a] Install        : libopenxr_loader.so => D:\CodexHome\visualizations\2026\12\09\01a25a23-8068-70e3-bb07-b7dfc60e166c\work/libs/arm64-v8a/libopenxr_loader.so
+[arm64-v8a] Install        : libktx.so => D:\CodexHome\visualizations\2026\12\09\01a25a23-8068-70e3-bb07-b7dfc60e166c\work/libs/arm64-v8a/libktx.so
+[arm64-v8a] Compile++      : xrpassthrough <= XrPassthroughGl.cpp
+[arm64-v8a] Compile++      : xrpassthrough <= Object.cpp
+jni/../../../Src/Object.cpp:212:37: warning: field 'maxVal' will be initialized after field 'min' [-Wreorder-ctor]
+: Button(geometry), minVal(minVal), maxVal(maxVal), min(left), max(right) {
+                    ~~~~~~~~~~~~~~  ^~~~~~~~~~~~~~  ~~~~~~~~~  ~~~~~~~~~~
+                    min(left)       max(right)      minVal(minVal) maxVal(maxVal)
+1 warning generated.
+jni/../../../Src/XrPassthrough.cpp:1051:9: warning: variable 'framesCyclePaused' set but not used [-Wunused-but-set-variable]
+[arm64-v8a] Compile++      : xrpassthrough <= XrPassthrough.cpp
+    int framesCyclePaused = 0;
+        ^
+1 warning generated.
+jni/../../../Src/Engine.cpp:117:19: warning: comparison of integers of different signs: 'int' and 'std::vector<Rigid>::size_type' (aka 'unsigned long') [-Wsign-compare]
+[arm64-v8a] Compile++      : xrpassthrough <= Engine.cpp
+    for(int i=0; i<controllers.size(); i++) {
+                 ~^~~~~~~~~~~~~~~~~~~
+1 warning generated.
+[arm64-v8a] Compile++      : xrpassthrough <= Piarno.cpp
+jni/../../../Src/Piarno.cpp:416:55: warning: '&&' within '||' [-Wlogical-op-parentheses]
+        } else if (command == 0x80 || command == 0x90 && velocity == 0) {
+                                   ~~ ~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~
+jni/../../../Src/Piarno.cpp:416:55: note: place parentheses around the '&&' expression to silence this warning
+        } else if (command == 0x80 || command == 0x90 && velocity == 0) {
+                                                      ^
+                                      (                               )
+In file included from jni/../../../Src/Piarno.cpp:7:
+jni/../../../Src/Piarno.h:93:11: warning: private field 'overlayOpacity' is not used [-Wunused-private-field]
+    float overlayOpacity = 0.6;
+          ^
+2 warnings generated.
+[arm64-v8a] SharedLibrary  : libxrpassthrough.so
+[arm64-v8a] Install        : libxrpassthrough.so => D:\CodexHome\visualizations\2026\12\09\01a25a23-8068-70e3-bb07-b7dfc60e166c\work/libs/arm64-v8a/libxrpassthrough.so
+����: [options] δ�� -source 8 һ������������·��
+ע: C:\Users\cheng\Documents\Codex\2026-12-09\pianovision-x20\work\piARno\XrSamples\XrPassthrough\java\com\oculus\MidiInput.javaʹ�û򸲸����ѹ�ʱ�� API��
+ע: �й���ϸ��Ϣ, ��ʹ�� -Xlint:deprecation ���±��롣
+1 ������
+Verifies
+Verified using v1 scheme (JAR signing): false
+Verified using v2 scheme (APK Signature Scheme v2): true
+Verified using v3 scheme (APK Signature Scheme v3): true
+Verified using v3.1 scheme (APK Signature Scheme v3.1): false
+Verified using v4 scheme (APK Signature Scheme v4): false
+Verified for SourceStamp: false
+Number of signers: 1

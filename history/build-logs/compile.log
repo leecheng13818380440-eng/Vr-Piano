@@ -1,0 +1,110 @@
+Android NDK: WARNING: APP_PLATFORM android-26 is higher than android:minSdkVersion 1 in ./AndroidManifest.xml. NDK binaries will *not* be compatible with devices older than android-26. See https://android.googlesource.com/platform/ndk/+/master/docs/user/common_problems.md for more information.    
+[arm64-v8a] Compile++      : xrpassthrough <= MidiEvent.cpp
+[arm64-v8a] Compile++      : xrpassthrough <= XrPassthroughGl.cpp
+[arm64-v8a] Compile++      : xrpassthrough <= Object.cpp
+jni/../../../Src/Object.cpp:212:37: warning: field 'maxVal' will be initialized after field 'min' [-Wreorder-ctor]
+: Button(geometry), minVal(minVal), maxVal(maxVal), min(left), max(right) {
+                    ~~~~~~~~~~~~~~  ^~~~~~~~~~~~~~  ~~~~~~~~~  ~~~~~~~~~~
+                    min(left)       max(right)      minVal(minVal) maxVal(maxVal)
+1 warning generated.
+[arm64-v8a] Compile++      : xrpassthrough <= XrPassthrough.cpp
+jni/../../../Src/XrPassthrough.cpp:1051:9: warning: variable 'framesCyclePaused' set but not used [-Wunused-but-set-variable]
+    int framesCyclePaused = 0;
+        ^
+1 warning generated.
+[arm64-v8a] Compile++      : xrpassthrough <= Engine.cpp
+jni/../../../Src/Engine.cpp:117:19: warning: comparison of integers of different signs: 'int' and 'std::vector<Rigid>::size_type' (aka 'unsigned long') [-Wsign-compare]
+    for(int i=0; i<controllers.size(); i++) {
+                 ~^~~~~~~~~~~~~~~~~~~
+1 warning generated.
+[arm64-v8a] Compile++      : xrpassthrough <= MidiEventList.cpp
+[arm64-v8a] Compile++      : xrpassthrough <= Piarno.cpp
+jni/../../../Src/Piarno.cpp:344:55: warning: '&&' within '||' [-Wlogical-op-parentheses]
+        } else if (command == 0x80 || command == 0x90 && velocity == 0) {
+                                   ~~ ~~~~~~~~~~~~~~~~^~~~~~~~~~~~~~~~
+jni/../../../Src/Piarno.cpp:344:55: note: place parentheses around the '&&' expression to silence this warning
+        } else if (command == 0x80 || command == 0x90 && velocity == 0) {
+                                                      ^
+                                      (                               )
+In file included from jni/../../../Src/Piarno.cpp:7:
+jni/../../../Src/Piarno.h:86:11: warning: private field 'overlayOpacity' is not used [-Wunused-private-field]
+    float overlayOpacity = 0.6;
+          ^
+2 warnings generated.
+[arm64-v8a] Compile++      : samplexrframework <= Framebuffer.cpp
+[arm64-v8a] Compile++      : xrpassthrough <= MidiMessage.cpp
+[arm64-v8a] Compile++      : samplexrframework <= HandMaskRenderer.cpp
+[arm64-v8a] Compile++      : samplexrframework <= HandRenderer.cpp
+[arm64-v8a] Compile++      : xrpassthrough <= MidiFile.cpp
+[arm64-v8a] Compile++      : samplecommon <= ActionComponents.cpp
+[arm64-v8a] Compile++      : samplecommon <= Fader.cpp
+[arm64-v8a] Compile++      : samplecommon <= AnimComponents.cpp
+[arm64-v8a] Compile++      : samplexrframework <= XrApp.cpp
+[arm64-v8a] Compile++      : samplecommon <= CollisionPrimitive.cpp
+[arm64-v8a] Compile++      : samplecommon <= DefaultComponent.cpp
+[arm64-v8a] Compile++      : samplecommon <= Reflection.cpp
+[arm64-v8a] Compile++      : samplecommon <= GazeCursor.cpp
+[arm64-v8a] Compile++      : samplecommon <= SoundLimiter.cpp
+[arm64-v8a] Compile++      : samplecommon <= ReflectionData.cpp
+[arm64-v8a] Compile++      : samplecommon <= GuiSys.cpp
+[arm64-v8a] Compile++      : samplecommon <= VRMenuComponent.cpp
+[arm64-v8a] Compile++      : samplecommon <= VRMenuEvent.cpp
+[arm64-v8a] Compile++      : samplecommon <= VRMenu.cpp
+[arm64-v8a] Compile++      : samplecommon <= ArmModel.cpp
+[arm64-v8a] Compile++      : samplecommon <= VRMenuEventHandler.cpp
+[arm64-v8a] Compile++      : samplecommon <= VRMenuMgr.cpp
+[arm64-v8a] Compile++      : samplecommon <= Skeleton.cpp
+[arm64-v8a] Compile++      : samplecommon <= AxisRenderer.cpp
+[arm64-v8a] Compile++      : samplecommon <= ControllerRenderer.cpp
+[arm64-v8a] Compile++      : samplecommon <= VRMenuObject.cpp
+[arm64-v8a] Compile++      : samplecommon <= SkeletonRenderer.cpp
+[arm64-v8a] Compile++      : samplecommon <= tinyxml2.cpp
+[arm64-v8a] Compile++      : samplecommon <= MetaDataManager.cpp
+[arm64-v8a] Compile        : samplecommon <= Log.c
+[arm64-v8a] Compile++      : samplecommon <= ModelCollision.cpp
+[arm64-v8a] Compile++      : samplecommon <= OVR_Locale.cpp
+[arm64-v8a] Compile++      : samplecommon <= ModelTrace.cpp
+[arm64-v8a] Compile++      : samplecommon <= TinyUI.cpp
+[arm64-v8a] Compile++      : samplecommon <= ModelRender.cpp
+[arm64-v8a] Compile++      : samplecommon <= ModelFile.cpp
+[arm64-v8a] Compile++      : samplecommon <= BeamRenderer.cpp
+[arm64-v8a] Compile++      : samplecommon <= SceneView.cpp
+[arm64-v8a] Compile++      : samplecommon <= EaseFunctions.cpp
+[arm64-v8a] Compile        : samplecommon <= Egl.c
+[arm64-v8a] Compile++      : samplecommon <= DebugLines.cpp
+[arm64-v8a] Compile++      : samplecommon <= GlBuffer.cpp
+[arm64-v8a] Compile++      : samplecommon <= ModelFile_OvrScene.cpp
+[arm64-v8a] Compile++      : samplecommon <= GeometryRenderer.cpp
+[arm64-v8a] Compile++      : samplecommon <= GeometryBuilder.cpp
+[arm64-v8a] Compile++      : samplecommon <= GlSetup.cpp
+[arm64-v8a] Compile++      : samplecommon <= BitmapFont.cpp
+[arm64-v8a] Compile++      : samplecommon <= GlProgram.cpp
+[arm64-v8a] Compile++      : samplecommon <= ModelFile_glTF.cpp
+[arm64-v8a] Compile++      : samplecommon <= GlGeometry.cpp
+[arm64-v8a] Compile++      : samplecommon <= PanelRenderer.cpp
+[arm64-v8a] Compile++      : samplecommon <= PointList.cpp
+[arm64-v8a] Compile++      : samplecommon <= GlTexture.cpp
+[arm64-v8a] Compile++      : samplecommon <= SurfaceRender.cpp
+[arm64-v8a] Compile++      : samplecommon <= SurfaceTexture.cpp
+[arm64-v8a] Compile++      : samplecommon <= ParticleSystem.cpp
+[arm64-v8a] Compile++      : samplecommon <= Ribbon.cpp
+[arm64-v8a] Compile        : minizip <= ioapi.c
+[arm64-v8a] Compile++      : samplecommon <= TextureAtlas.cpp
+[arm64-v8a] Compile        : minizip <= mztools.c
+[arm64-v8a] Compile        : minizip <= miniunz.c
+[arm64-v8a] Compile        : minizip <= unzip.c
+[arm64-v8a] Compile        : minizip <= zip.c
+[arm64-v8a] Compile        : stb <= stb_image_write.c
+[arm64-v8a] Compile        : android_native_app_glue <= android_native_app_glue.c
+[arm64-v8a] Compile++      : samplecommon <= TextureManager.cpp
+[arm64-v8a] Compile        : stb <= stb_vorbis.c
+[arm64-v8a] StaticLibrary  : libsamplexrframework.a
+[arm64-v8a] Install        : libopenxr_loader.so => D:\CodexHome\visualizations\2026\12\09\01a25a23-8068-70e3-bb07-b7dfc60e166c\work/libs/arm64-v8a/libopenxr_loader.so
+[arm64-v8a] Install        : libktx.so => D:\CodexHome\visualizations\2026\12\09\01a25a23-8068-70e3-bb07-b7dfc60e166c\work/libs/arm64-v8a/libktx.so
+[arm64-v8a] StaticLibrary  : libandroid_native_app_glue.a
+[arm64-v8a] StaticLibrary  : libminizip.a
+[arm64-v8a] StaticLibrary  : libsamplecommon.a
+[arm64-v8a] Compile        : stb <= stb_image.c
+[arm64-v8a] StaticLibrary  : libstb.a
+[arm64-v8a] SharedLibrary  : libxrpassthrough.so
+[arm64-v8a] Install        : libxrpassthrough.so => D:\CodexHome\visualizations\2026\12\09\01a25a23-8068-70e3-bb07-b7dfc60e166c\work/libs/arm64-v8a/libxrpassthrough.so

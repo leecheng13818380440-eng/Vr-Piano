@@ -1,0 +1,681 @@
+diff --git a/MidiTests/Build.ps1 b/MidiTests/Build.ps1
+new file mode 100644
+index 0000000..f6e44ca
+--- /dev/null
++++ b/MidiTests/Build.ps1
+@@ -0,0 +1,31 @@
++param([Parameter(Mandatory)][string]$Ndk,[string]$BuildDir="$PSScriptRoot/build",[switch]$SkipNative)
++$ErrorActionPreference='Stop'
++$PSNativeCommandUseErrorActionPreference=$true
++$root=(Resolve-Path "$PSScriptRoot/..").Path.Replace('\','/')
++$x="$root/XrSamples/XrPassthrough"
++$sdk=$env:ANDROID_HOME
++$bt="$sdk/build-tools/36.0.0"
++$api="$sdk/platforms/android-37.0/android.jar"
++New-Item -ItemType Directory -Force $BuildDir | Out-Null
++$d=(Resolve-Path $BuildDir).Path
++if (!$SkipNative) {
++  Push-Location "$x/Projects/Android"
++  try {
++    & "$Ndk/ndk-build.cmd" -j6 APP_ABI=arm64-v8a APP_PLATFORM=android-26 APP_STL=c++_static "APP_CPPFLAGS=-fexceptions -DPIARNO_INPUT_TEST" "NDK_MODULE_PATH=$root" "NDK_OUT=$d/obj" "NDK_LIBS_OUT=$d/libs"
++  } finally { Pop-Location }
++}
++$stage="$d/stage"
++New-Item -ItemType Directory -Force "$stage/lib/arm64-v8a","$d/classes" | Out-Null
++$src=(Get-ChildItem "$x/java/com/oculus/*.java").FullName
++javac -encoding UTF-8 -source 8 -target 8 -classpath $api -d "$d/classes" $src
++jar cf "$d/app.jar" -C "$d/classes" .
++& "$bt/d8.bat" --min-api 26 --lib $api --output $stage "$d/app.jar"
++& "$bt/aapt2.exe" link -I $api --manifest "$x/Projects/Android/AndroidManifest.xml" --rename-manifest-package org.piarno.midicheck --min-sdk-version 26 --target-sdk-version 32 -o "$d/base.apk"
++Copy-Item "$d/libs/arm64-v8a/*.so" "$stage/lib/arm64-v8a" -Force
++jar uf "$d/base.apk" -C $stage classes.dex -C $stage lib
++& "$bt/zipalign.exe" -f -p 4 "$d/base.apk" "$d/aligned.apk"
++if (!(Test-Path "$d/debug.jks")) {
++  keytool -genkeypair -keystore "$d/debug.jks" -storepass android -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=piARno local debug"
++}
++& "$bt/apksigner.bat" sign --ks "$d/debug.jks" --ks-pass pass:android --out "$d/piARno-MIDI-Quest2.apk" "$d/aligned.apk"
++& "$bt/apksigner.bat" verify --verbose "$d/piARno-MIDI-Quest2.apk"
+diff --git a/MidiTests/GateTest.cpp b/MidiTests/GateTest.cpp
+new file mode 100644
+index 0000000..2b914d6
+--- /dev/null
++++ b/MidiTests/GateTest.cpp
+@@ -0,0 +1,37 @@
++#include "../XrSamples/XrPassthrough/Src/WaitGate.h"
++#include <cassert>
++#include <iostream>
++using namespace practice;
++int main() {
++    Gate g;
++    g.add(1,60); g.add(1.02,72); g.add(2,60);
++    assert(g.expected().count()==2);
++    assert(g.step(0,1.2,true,{})==1);
++    assert(g.step(1,.01,true,{{59,true},{60,true},{72,true}})==1);
++    assert(g.step(1,.01,true,{{59,false}})>1);
++    assert(g.expected().count()==1);
++    assert(g.step(1.9,.2,true,{{72,false}})==2);
++    assert(g.step(2,.1,true,{{60,false},{60,true},{60,false}})>2);
++    assert(g.expected().none());
++    g.seek(2);
++    assert(g.step(1.8,.01,true,{{60,true}})<2);
++    assert(g.step(1.99,.05,true,{})==2);
++    g.resetInput();
++    assert(g.pressed().none());
++    assert(g.step(2,.02,true,{})==2);
++    assert(g.step(2,.02,true,{{60,true}})>2);
++    g.clear(); g.add(1,60);
++    g.step(.94,.01,true,{{60,true},{60,false}});
++    assert(g.step(.95,.08,true,{})>1);
++    g.seek(1);
++    assert(g.step(1,0,false,{{60,true}})==1);
++    assert(g.step(1,.1,true,{})==1);
++    assert(g.step(1,.1,false,{})>1);
++    g.clear(); g.add(1,60); g.add(1,72);
++    assert(g.step(1,.01,true,{{60,true},{60,false},{72,true}})==1);
++    assert(g.step(1,.01,true,{{60,true}})>1);
++    g.clear(); g.add(1,60);
++    assert(g.step(1,.01,true,{{60,true},{61,true}})==1);
++    assert(g.step(1,.01,true,{{61,false}})>1);
++    std::cout << "Gate tests passed\n";
++}
+diff --git a/MidiTests/ParserTest.java b/MidiTests/ParserTest.java
+new file mode 100644
+index 0000000..17f929f
+--- /dev/null
++++ b/MidiTests/ParserTest.java
+@@ -0,0 +1,18 @@
++package com.oculus;
++public class ParserTest {
++    public static void main(String[] args) {
++        StringBuilder out = new StringBuilder();
++        MidiParser p = new MidiParser((n,d) -> out.append(n).append(d ? "+" : "-"));
++        byte[] a = {0,(byte)144,60};
++        p.feed(a,1,2);
++        byte[] b = {(byte)248,100,60,0,61,100,(byte)145,61,100,(byte)128,61,0,
++            (byte)177,123,0,(byte)192,55,(byte)240,60,100,(byte)247,60,100,
++            (byte)159,127,1,(byte)143,127,0};
++        p.feed(b,0,b.length);
++        if (!out.toString().equals("60+60-61+61-127+127-")) throw new AssertionError(out);
++        p.reset();
++        p.feed(new byte[]{60,100},0,2);
++        if (!out.toString().endsWith("-2-")) throw new AssertionError(out);
++        System.out.println("Parser tests passed");
++    }
++}
+diff --git a/XrSamples/XrPassthrough/Projects/Android/AndroidManifest.xml b/XrSamples/XrPassthrough/Projects/Android/AndroidManifest.xml
+index 49d8d5d..435ce51 100644
+--- a/XrSamples/XrPassthrough/Projects/Android/AndroidManifest.xml
++++ b/XrSamples/XrPassthrough/Projects/Android/AndroidManifest.xml
+@@ -2,8 +2,8 @@
+ <manifest
+     xmlns:android="http://schemas.android.com/apk/res/android"
+     package="com.oculus.xrpassthrough"
+-    android:versionCode="1"
+-    android:versionName="1.0"
++    android:versionCode="2"
++    android:versionName="1.1-P121"
+     android:installLocation="auto"
+     >
+   <!-- Tell the system this app requires OpenGL ES 3.1. -->
+@@ -20,13 +20,15 @@
+   <uses-feature android:name="com.oculus.experimental.enabled" android:required="true" />
+   <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="true" />
+ 
++  <uses-feature android:name="android.software.midi" android:required="false" />
++  <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+   <!-- Volume Control -->
+   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+   <application
+       android:allowBackup="false"
+-      android:label="xrpassthrough"
++      android:label="piARno MIDI"
+       >
+     <meta-data android:name="com.oculus.supportedDevices" android:value="all" />
+     <!-- launchMode is set to singleTask because there should never be multiple copies of the app running -->
+@@ -35,6 +37,7 @@
+     <!-- If targeting API level 24+, android:resizeableActivity="false" should be added. -->
+     <activity
+         android:name="com.oculus.NativeActivity"
++        android:exported="true"
+         android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+         android:launchMode="singleTask"
+         android:screenOrientation="landscape"
+diff --git a/XrSamples/XrPassthrough/Src/MidiBridge.h b/XrSamples/XrPassthrough/Src/MidiBridge.h
+new file mode 100644
+index 0000000..7b1dae9
+--- /dev/null
++++ b/XrSamples/XrPassthrough/Src/MidiBridge.h
+@@ -0,0 +1,30 @@
++#pragma once
++#include "WaitGate.h"
++#include <mutex>
++#include <jni.h>
++namespace practice {
++struct Frame { bool online = false, reset = false; std::vector<Change> changes; };
++inline std::mutex inputLock;
++inline Frame pending;
++inline Frame poll() {
++    std::lock_guard<std::mutex> guard(inputLock);
++    Frame result;
++    result.online = pending.online;
++    result.reset = pending.reset;
++    pending.reset = false;
++    result.changes.swap(pending.changes);
++    return result;
++}
++}
++extern "C" JNIEXPORT void JNICALL
++Java_com_oculus_MidiInput_event(JNIEnv*, jclass, jint n, jboolean down) {
++    using namespace practice;
++    std::lock_guard<std::mutex> guard(inputLock);
++    if (n < 0 || pending.changes.size() >= 1024) {
++        pending.changes.clear();
++        pending.reset = true;
++        if (n == -1) pending.online = down;
++    }
++    if (pending.online && n >= 0 && n < 128)
++        pending.changes.push_back({n, down != 0});
++}
+diff --git a/XrSamples/XrPassthrough/Src/Piarno.cpp b/XrSamples/XrPassthrough/Src/Piarno.cpp
+index 0b34fbc..6031abe 100644
+--- a/XrSamples/XrPassthrough/Src/Piarno.cpp
++++ b/XrSamples/XrPassthrough/Src/Piarno.cpp
+@@ -5,6 +5,8 @@
+ #include <sstream>
+ 
+ #include "Piarno.h"
++#include "MidiBridge.h"
++#include <iomanip>
+ #include "Engine.h"
+ #include "XrPassthroughGl.h"
+ 
+@@ -12,6 +14,8 @@ using namespace global;
+ 
+ void Piarno::init() {
+     buildPiano();
++    log("P121 keys " + std::to_string(pianoKeys.size()) + " first " +
++        std::to_string(offset) + " last " + std::to_string(offset + numKeys - 1));
+ 
+     loadMidi(0);
+     createTiles();
+@@ -19,7 +23,7 @@ void Piarno::init() {
+     /// Build UI
+     //alignment guidelines
+     pianoOutline.geometry = engine->getGeometry(Mesh::wireframe);
+-    pianoOutline.pos = vec3{-widthWhite/2, 0, 0};
++    pianoOutline.pos = vec3{0, 0, 0};
+     pianoOutline.scl = pianoKeys.back().pos - pianoKeys.front().pos + vec3{widthWhite, 0.5, heightWhite};
+     pianoOutline.col = color{0, 0, 255, 255};
+     pianoScene.attach(pianoOutline);
+@@ -35,6 +39,11 @@ void Piarno::init() {
+     pauseButton.pressCol = color{0, 0, 0, 0}; //disable pressColor
+     pauseButton.label = "PLAY";
+     pianoScene.attach(pauseButton);
++    waitButton.geometry = engine->getGeometry(Mesh::cube);
++    waitButton.pos = pauseButton.pos + vec3{0, 0, 0.11f};
++    waitButton.scl = pauseButton.scl;
++    waitButton.label = "WAIT ON";
++    pianoScene.attach(waitButton);
+ 
+     off.x += 0.1;
+     timeline.geometry = engine->getGeometry(Mesh::cube);
+@@ -105,6 +114,19 @@ void Piarno::init() {
+ void Piarno::update() {
+     //buttons and UI
+     const auto &controllers = engine->getControllers();
++    auto frame = practice::poll();
++    online = frame.online;
++    if (frame.reset) gate.resetInput();
++    auto now = std::chrono::steady_clock::now();
++    double dt = std::min(0.05, std::chrono::duration<double>(now - lastFrame).count());
++    lastFrame = now;
++    waitButton.update(controllers);
++    if (waitButton.isPressed()) {
++        waitEnabled = !waitEnabled;
++        if (waitEnabled) gate.seek(currentTime);
++    }
++    waitButton.label = waitEnabled ? "WAIT ON" : "WAIT OFF";
++    waitButton.col = waitEnabled ? color{0,165,125,255} : color{110,110,110,255};
+     pauseButton.update(controllers);
+     timeline.update(controllers);
+     scrollSpeed.update(controllers);
+@@ -127,6 +149,7 @@ void Piarno::update() {
+     if (timeline.isBeingPressed()) {
+         isPaused = true;
+         currentTime = timeline.get();
++        gate.seek(currentTime);
+     }
+     else {
+         timeline.set(currentTime);
+@@ -169,10 +192,15 @@ void Piarno::update() {
+         pianoScene.rot.y = atan2(ctrlR.x - ctrlL.x, ctrlR.z - ctrlL.z) - M_PI/2;
+     }
+ 
+-    //update time and tiles
+-    if(!isPaused)
+-        currentTime = std::min(currentTime + 1.0 / 72.0 * playbackSpeed.get(),
+-                               midi.getFileDurationInSeconds() + waitTimeBegin);
++    const double limit = midi.getFileDurationInSeconds() + waitTimeBegin;
++    const double advance = isPaused ? 0.0 : dt * playbackSpeed.get();
++    currentTime = std::min(limit, gate.step(currentTime, advance,
++        !isPaused && waitEnabled, frame.changes));
++    if (currentTime >= limit && !isPaused) {
++        isPaused = true;
++        currentTime = 0;
++        gate.seek(0);
++    }
+ 
+     updateTiles();
+ }
+@@ -180,17 +208,29 @@ void Piarno::update() {
+ 
+ void Piarno::render() {
+     auto &mid = pianoKeys[pianoKeys.size()/2];
+-    engine->renderText("WELCOME TO",
++    engine->renderText(!online ? "NO USB MIDI" :
++        (isPaused ? "MIDI READY" : (waitEnabled && gate.waiting(currentTime) ? "PLAY KEYS" : "MIDI ON")),
+                        mid.globalPos(mid.pos + vec3{0, 1.35f + sin(engine->getFrame() / 72.0f) * 0.05f, -2}),
+-                       vec3{0.27, 0.3, 0.3},
++                       vec3{0.14, 0.16, 0.16},
+                        pianoScene.rot,
+-                       color{200, 200, 200, 255});
+-
+-    engine->renderText("PIARNO",
++                       online ? color{80,255,190,255} : color{255,170,70,255});
++
++    std::string readout = "P121  73 KEYS";
++    const auto down = gate.pressed();
++    if (online && down.any()) {
++        readout = "MIDI";
++        int shown = 0;
++        for (int note = 0; note < 128 && shown < 5; ++note) {
++            if (!down[note]) continue;
++            readout += " " + std::to_string(note);
++            ++shown;
++        }
++    }
++    engine->renderText(readout,
+                        mid.globalPos(mid.pos + vec3{0, 1 + sin(engine->getFrame() / 72.0f) * 0.05f, -2}),
+-                       vec3{0.5, 0.5, 0.3},
++                       vec3{0.095, 0.11, 0.11},
+                        pianoScene.rot,
+-                       color{50, 50, 50, 255});
++                       color{215, 230, 255, 255});
+ 
+     pianoScene.render();
+ 
+@@ -263,7 +303,7 @@ void Piarno::buildPiano() {
+     }
+ 
+     //center
+-    float width = x;
++    float width = x - widthWhite; // span between first and last white-key centres
+     for(auto &k : pianoKeys) {
+         k.pos.x -= width/2;
+     }
+@@ -271,9 +311,11 @@ void Piarno::buildPiano() {
+ 
+ void Piarno::createTiles() {
+     // count the total number of key presses events (=notes being played)
++    gate.clear();
+     int keyPressNum = 0;
+     for (int i = 0; i < midi.getNumEvents(0); i++) {
+-        int command = midi[0][i][0];
++        if (midi[0][i].size() < 3) continue;
++        int command = midi[0][i][0] & 0xf0;
+         int velocity = midi[0][i][2];
+         if (command == 0x90 && velocity > 0) {
+             keyPressNum++;
+@@ -293,7 +335,8 @@ void Piarno::createTiles() {
+ 
+     int k = 0; //current key press
+     for (int i = 0; i < midi.getNumEvents(0); i++) {
+-        int command = midi[0][i][0];
++        if (midi[0][i].size() < 3) continue;
++        int command = midi[0][i][0] & 0xf0;
+         int key = midi[0][i][1] - offset;
+         int velocity = midi[0][i][2];
+ 
+@@ -308,6 +351,7 @@ void Piarno::createTiles() {
+ //                " at piano key: " + std::to_string(key) + " with vel = " + std::to_string(velocity));
+             allTiles[k].startTime = midi[0][i].seconds + waitTimeBegin;
+             allTiles[k].key = key;
++            gate.add(allTiles[k].startTime, key + offset);
+             currentTile[key] = &allTiles[k]; //register the currently active tile for this lane
+             k++;
+         } else if (command == 0x80 || command == 0x90 && velocity == 0) {
+@@ -362,6 +406,7 @@ void Piarno::updateTiles() {
+     std::vector<Object*> closestTile(numKeys, nullptr); //ptr to closest tile per key (including currently pressed)
+ 
+     for(auto &[tile, key, start, end] : allTiles) {
++        if (!tile.geometry) continue;
+         float startDist = distFromTime(start - currentTime); //distance in meters to start pos
+         float endDist = distFromTime(end - currentTime); //distance in meters to end pos
+ 
+@@ -393,6 +438,14 @@ void Piarno::updateTiles() {
+ 
+         color t = closestTile[k] ? closestTile[k]->col : color{255, 0, 0, 255}; //target color
+         vec3 rgb = (isBlack(k) ? vec3{0,0,0} : vec3{255, 255, 255}) * (1-h) + vec3{(float)t.r(), (float)t.g(), (float)t.b()} * h;
++        const int note = k + offset;
++        const bool waiting = waitEnabled && !isPaused && gate.waiting(currentTime);
++        const bool target = waiting && gate.expected()[note];
++        if (target) rgb = vec3{255,190,35};
++        if (gate.pressed()[note]) {
++            rgb = waiting && !target ? vec3{255,35,50} : vec3{30,255,130};
++            h = 1;
++        }
+         c.setAll(R, color_t(rgb.x));
+         c.setAll(G, color_t(rgb.y));
+         c.setAll(B, color_t(rgb.z));
+@@ -407,6 +460,18 @@ float Piarno::distFromTime(double time) {
+ 
+ 
+ void Piarno::loadMidi(int i) {
++#ifdef PIARNO_INPUT_TEST
++    // Stationary input checks only. No song assets in the diagnostic APK.
++    midi.clear();
++    midi.setTicksPerQuarterNote(120);
++    for (int trial = 0; trial < 4; ++trial) {
++        const int tick = trial * 360;
++        midi.addNoteOn(0, tick, 0, 60, 80);
++        if (i == 1) midi.addNoteOn(0, tick, 0, 72, 80);
++        midi.addNoteOff(0, tick + 120, 0, 60);
++        if (i == 1) midi.addNoteOff(0, tick + 120, 0, 72);
++    }
++#else
+     std::stringstream file;
+ 
+     switch(i) {
+@@ -568,6 +633,7 @@ void Piarno::loadMidi(int i) {
+     }
+ 
+     midi = smf::MidiFile(file);
++#endif
+     //midi.absoluteTicks();
+     midi.joinTracks();
+     midi.doTimeAnalysis();
+diff --git a/XrSamples/XrPassthrough/Src/Piarno.h b/XrSamples/XrPassthrough/Src/Piarno.h
+index adcea1b..db3ebe2 100644
+--- a/XrSamples/XrPassthrough/Src/Piarno.h
++++ b/XrSamples/XrPassthrough/Src/Piarno.h
+@@ -7,8 +7,13 @@
+ #include "Object.h"
+ #include "midi/MidiFile.h"
+ #include <unordered_map>
++#include <chrono>
++#include "WaitGate.h"
+ 
+ const std::vector<std::string> songs = {
++#ifdef PIARNO_INPUT_TEST
++    "ONE KEY", "TWO KEYS"
++#else
+     "Canon",
+     "2AM",
+     "Sweden",
+@@ -40,6 +45,7 @@ const std::vector<std::string> songs = {
+     "Let Her Go",
+     "Take On Me",
+     "Harry Potter"
++#endif
+ };
+ 
+ // Represents a falling tile of a note for song visualization
+@@ -73,7 +79,10 @@ private:
+     ObjectGroup pianoScene;
+     std::vector<Object> pianoKeys;
+     //int numKeys = 49, offset = 24+12;
+-    int numKeys = 88, offset = 12-3;
++    // Yamaha P-121: E1 through E7, 43 white keys.
++    static constexpr int offset = 28, numKeys = 73;
++    static_assert(offset + numKeys - 1 == 100);
++    static_assert(60 - offset == 32); // middle C is physical key 33
+     float widthWhite = 0.0236, widthBlack = 0.011;
+     float heightWhite = 0.126 + 0.01, heightBlack = 0.08 + 0.01;
+     float gap = 0.0005, blackHover = 0.006; //gap between keys and hover amount of black keys
+@@ -103,7 +112,10 @@ private:
+     Slider songListScroll;
+ 
+     bool isPaused = true;
+-    Button pauseButton;
++    Button pauseButton, waitButton;
++    practice::Gate gate;
++    bool waitEnabled = true, online = false;
++    std::chrono::steady_clock::time_point lastFrame{};
+     Slider scrollSpeed{0.05, 0.2, 2}; //min default max of tile velocity, meters per second
+ 
+     Object pianoOutline; //to help aligning
+diff --git a/XrSamples/XrPassthrough/Src/WaitGate.h b/XrSamples/XrPassthrough/Src/WaitGate.h
+new file mode 100644
+index 0000000..943329d
+--- /dev/null
++++ b/XrSamples/XrPassthrough/Src/WaitGate.h
+@@ -0,0 +1,62 @@
++#pragma once
++#include <algorithm>
++#include <bitset>
++#include <vector>
++#include <cstdint>
++
++namespace practice {
++using Keys = std::bitset<128>;
++struct Change { int note; bool down; };
++struct Target { double time; Keys notes; };
++
++// All times are seconds on the same clock as the visible tiles.
++class Gate {
++    std::vector<Target> targets;
++    size_t next = 0;
++    Keys fresh, held;
++    bool matched = false;
++public:
++    void clear() { targets.clear(); next = 0; resetInput(); }
++    void resetInput() { held.reset(); fresh.reset(); matched = false; }
++    void add(double time, int note) { // chronological input
++        if (note < 0 || note > 127) return;
++        if (targets.empty() || time - targets.back().time > 0.030)
++            targets.push_back({time, {}});
++        targets.back().notes.set(note);
++    }
++    void seek(double time) {
++        next = std::lower_bound(targets.begin(), targets.end(), time - 0.00001,
++            [](const Target& t, double x){ return t.time < x; }) - targets.begin();
++        fresh.reset(); matched = false;
++    }
++    Keys expected() const { return next < targets.size() ? targets[next].notes : Keys{}; }
++    Keys pressed() const { return held; }
++    bool waiting(double time) const {
++        return next < targets.size() && time >= targets[next].time;
++    }
++    double step(double now, double delta, bool active, const std::vector<Change>& input) {
++        const double end = now + delta;
++        const bool armed = active && next < targets.size() && end + 0.10 >= targets[next].time;
++        const Keys required = expected();
++        for (const Change& e : input) {
++            if (e.note < 0 || e.note >= 128) continue;
++            if (!e.down) { held.reset(e.note); fresh.reset(e.note); }
++            else if (!held[e.note]) {
++                held.set(e.note);
++                if (armed) fresh.set(e.note);
++            }
++            // Latch a short strike even when note-off arrives in the same render frame.
++            if (armed && (fresh & required) == required && held == required) matched = true;
++            if (armed && (held & ~required).any()) matched = false;
++        }
++        if (!active) { fresh.reset(); matched = false; return end; }
++        if (!waiting(end)) return end;
++        const double stop = targets[next].time;
++        if (matched) {
++            ++next; matched = false; fresh.reset();
++            return next < targets.size() ? std::min(end, targets[next].time) : end;
++        }
++        return stop;
++    }
++};
++}
+diff --git a/XrSamples/XrPassthrough/java/com/oculus/MidiInput.java b/XrSamples/XrPassthrough/java/com/oculus/MidiInput.java
+new file mode 100644
+index 0000000..bbcb82f
+--- /dev/null
++++ b/XrSamples/XrPassthrough/java/com/oculus/MidiInput.java
+@@ -0,0 +1,88 @@
++package com.oculus;
++
++import android.content.Context;
++import android.media.midi.*;
++import android.os.Handler;
++import android.os.Looper;
++import android.util.Log;
++import java.io.Closeable;
++import java.io.IOException;
++
++final class MidiInput extends MidiManager.DeviceCallback {
++    private static native void event(int note, boolean down);
++    private final Handler main = new Handler(Looper.getMainLooper());
++    private final MidiManager manager;
++    private int generation, selected = -1;
++    private boolean running;
++    private MidiDevice device;
++    private MidiOutputPort port;
++    private Receiver receiver;
++
++    private static final class Receiver extends MidiReceiver {
++        private final MidiParser parser = new MidiParser(MidiInput::event);
++        private boolean active = true;
++        @Override public synchronized void onSend(byte[] data, int off, int len, long time) {
++            if (active) parser.feed(data, off, len);
++        }
++        @Override public synchronized void onFlush() { if (active) parser.reset(); }
++        synchronized void stop() { active = false; }
++    }
++
++    MidiInput(Context context) { manager = (MidiManager)context.getSystemService(Context.MIDI_SERVICE); }
++    void start() {
++        if (running || manager == null) return;
++        running = true;
++        manager.registerDeviceCallback(this, main);
++        scan();
++    }
++    void stop() {
++        if (!running) return;
++        running = false;
++        manager.unregisterDeviceCallback(this);
++        main.removeCallbacksAndMessages(null);
++        disconnect();
++    }
++    private static void close(Closeable c) {
++        try { if (c != null) c.close(); }
++        catch (IOException e) { Log.w("piARnoMIDI", "close", e); }
++    }
++    private void disconnect() {
++        ++generation;
++        if (receiver != null) receiver.stop();
++        close(port); close(device);
++        receiver = null; port = null; device = null; selected = -1;
++        event(-1, false);
++    }
++    @Override public void onDeviceAdded(MidiDeviceInfo info) { scan(); }
++    @Override public void onDeviceRemoved(MidiDeviceInfo info) {
++        if (info.getId() == selected) { disconnect(); scan(); }
++    }
++    private void scan() {
++        if (!running || selected != -1) return;
++        for (MidiDeviceInfo info : manager.getDevices()) {
++            if (info.getType() != MidiDeviceInfo.TYPE_USB || info.getOutputPortCount() < 1) continue;
++            selected = info.getId();
++            final int ticket = ++generation;
++            try {
++                manager.openDevice(info, d -> {
++                    if (!running || ticket != generation) { close(d); return; }
++                    device = d;
++                    if (d != null) port = d.openOutputPort(0);
++                    if (port == null) { retry(); return; }
++                    receiver = new Receiver();
++                    event(-1, true);
++                    port.connect(receiver);
++                    Log.i("piARnoMIDI", "USB MIDI input connected");
++                }, main);
++            } catch (SecurityException | IllegalArgumentException e) {
++                Log.w("piARnoMIDI", "open", e);
++                retry();
++            }
++            return;
++        }
++    }
++    private void retry() {
++        disconnect();
++        main.postDelayed(this::scan, 2000);
++    }
++}
+diff --git a/XrSamples/XrPassthrough/java/com/oculus/MidiParser.java b/XrSamples/XrPassthrough/java/com/oculus/MidiParser.java
+new file mode 100644
+index 0000000..483acca
+--- /dev/null
++++ b/XrSamples/XrPassthrough/java/com/oculus/MidiParser.java
+@@ -0,0 +1,44 @@
++package com.oculus;
++
++// MIDI 1.0 byte stream. Running status and partial messages survive packet boundaries.
++final class MidiParser {
++    interface Sink { void send(int note, boolean down); }
++    private final Sink sink;
++    private int status, first = -1;
++    private final int[] channels = new int[128];
++    MidiParser(Sink sink) { this.sink = sink; }
++    void feed(byte[] data, int start, int count) {
++        for (int i = start; i < start + count; ++i) {
++            int b = data[i] & 255;
++            if (b >= 248) {
++                if (b == 255) reset();
++                continue;
++            }
++            if (b >= 128) {
++                status = b < 240 ? b : 0;
++                first = -1;
++                continue;
++            }
++            int kind = status >> 4;
++            if (kind == 0 || kind == 12 || kind == 13) continue;
++            if (first < 0) { first = b; continue; }
++            int n = first, mask = 1 << (status & 15);
++            first = -1;
++            if (kind == 8 || kind == 9) {
++                change(n, mask, kind == 9 && b > 0);
++            } else if (kind == 11 && (n == 120 || n >= 123)) {
++                for (int k = 0; k < 128; ++k) change(k, mask, false);
++            }
++        }
++    }
++    void reset() {
++        java.util.Arrays.fill(channels, 0);
++        status = 0; first = -1;
++        sink.send(-2, false);
++    }
++    private void change(int n, int mask, boolean down) {
++        int before = channels[n];
++        channels[n] = down ? before | mask : before & ~mask;
++        if ((before == 0) != (channels[n] == 0)) sink.send(n, channels[n] != 0);
++    }
++}
+diff --git a/XrSamples/XrPassthrough/java/com/oculus/NativeActivity.java b/XrSamples/XrPassthrough/java/com/oculus/NativeActivity.java
+index e8992db..e10971e 100644
+--- a/XrSamples/XrPassthrough/java/com/oculus/NativeActivity.java
++++ b/XrSamples/XrPassthrough/java/com/oculus/NativeActivity.java
+@@ -21,6 +21,16 @@ package com.oculus;
+  * libraries have circular dependencies.
+  */
+ public class NativeActivity extends android.app.NativeActivity {
++  private MidiInput input;
++  @Override protected void onResume() {
++    super.onResume();
++    if (input == null) input = new MidiInput(this);
++    input.start();
++  }
++  @Override protected void onPause() {
++    if (input != null) input.stop();
++    super.onPause();
++  }
+   static {
+     System.loadLibrary("openxr_loader");
+     System.loadLibrary("xrpassthrough");

@@ -1,0 +1,1941 @@
+diff --git a/MidiTests/Build.ps1 b/MidiTests/Build.ps1
+new file mode 100644
+index 0000000..c3e7cc3
+--- /dev/null
++++ b/MidiTests/Build.ps1
+@@ -0,0 +1,33 @@
++param([Parameter(Mandatory)][string]$Ndk,[string]$BuildDir="$PSScriptRoot/build",[switch]$SkipNative)
++$ErrorActionPreference='Stop'
++$PSNativeCommandUseErrorActionPreference=$true
++$root=(Resolve-Path "$PSScriptRoot/..").Path.Replace('\','/')
++$x="$root/XrSamples/XrPassthrough"
++$sdk=$env:ANDROID_HOME
++$bt="$sdk/build-tools/36.0.0"
++$api="$sdk/platforms/android-37.0/android.jar"
++New-Item -ItemType Directory -Force $BuildDir | Out-Null
++$d=(Resolve-Path $BuildDir).Path
++if (!$SkipNative) {
++  Push-Location "$x/Projects/Android"
++  try {
++    & "$Ndk/ndk-build.cmd" -j6 APP_ABI=arm64-v8a APP_PLATFORM=android-26 APP_STL=c++_static "APP_CPPFLAGS=-fexceptions -DPIARNO_INPUT_TEST" "NDK_MODULE_PATH=$root" "NDK_OUT=$d/obj" "NDK_LIBS_OUT=$d/libs"
++  } finally { Pop-Location }
++}
++$stage="$d/stage"
++New-Item -ItemType Directory -Force "$stage/lib/arm64-v8a","$d/classes" | Out-Null
++$src=(Get-ChildItem "$x/java/com/oculus/*.java").FullName
++& "$PSScriptRoot/Pair.ps1" -BuildDir $d
++$src += "$d/PairId.java"
++javac -encoding UTF-8 -source 8 -target 8 -classpath $api -d "$d/classes" $src
++jar cf "$d/app.jar" -C "$d/classes" .
++& "$bt/d8.bat" --min-api 26 --lib $api --output $stage "$d/app.jar"
++& "$bt/aapt2.exe" link -I $api --manifest "$x/Projects/Android/AndroidManifest.xml" --rename-manifest-package org.piarno.midicheck --min-sdk-version 26 --target-sdk-version 32 -o "$d/base.apk"
++Copy-Item "$d/libs/arm64-v8a/*.so" "$stage/lib/arm64-v8a" -Force
++jar uf "$d/base.apk" -C $stage classes.dex -C $stage lib
++& "$bt/zipalign.exe" -f -p 4 "$d/base.apk" "$d/aligned.apk"
++if (!(Test-Path "$d/debug.jks")) {
++  keytool -genkeypair -keystore "$d/debug.jks" -storepass android -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=piARno local debug"
++}
++& "$bt/apksigner.bat" sign --ks "$d/debug.jks" --ks-pass pass:android --out "$d/piARno-MIDI-Quest2.apk" "$d/aligned.apk"
++& "$bt/apksigner.bat" verify --verbose "$d/piARno-MIDI-Quest2.apk"
+diff --git a/MidiTests/BuildRelay.ps1 b/MidiTests/BuildRelay.ps1
+new file mode 100644
+index 0000000..1f06ec6
+--- /dev/null
++++ b/MidiTests/BuildRelay.ps1
+@@ -0,0 +1,5 @@
++param([Parameter(Mandatory)][string]$BuildDir)
++$ErrorActionPreference="Stop"
++& "$PSScriptRoot/Pair.ps1" -BuildDir $BuildDir
++& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /codepage:65001 /optimize+ "/out:$BuildDir\piARno-WiFi.exe" "$PSScriptRoot\Relay.cs" "$PSScriptRoot\FileShelf.cs" "$PSScriptRoot\Practice.cs" "$BuildDir\PairId.cs"
++if ($LASTEXITCODE) {throw "Relay build failed"}
+diff --git a/MidiTests/DeviceTest.py b/MidiTests/DeviceTest.py
+new file mode 100644
+index 0000000..f5db01c
+--- /dev/null
++++ b/MidiTests/DeviceTest.py
+@@ -0,0 +1,59 @@
++"""Exercise a repeated switch input against the live foreground XR app after Fixture import."""
++import socket,struct,time,secrets,sys,threading
++from pathlib import Path
++pair=Path(sys.argv[1]).read_bytes()
++host=sys.argv[2]
++session=secrets.randbits(62) or 1
++held=0
++stop=False
++def udp():
++    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as s:
++        s.connect((host,39421))
++        seq=0
++        while not stop:
++            seq+=1
++            s.send(struct.pack('<16sQQQQB',pair,session,seq,held,0,1))
++            time.sleep(.025)
++def cmd(op=5):
++    with socket.create_connection((host,39422),timeout=5) as s:
++        s.sendall(pair+struct.pack('>BI',op,0))
++        data=s.makefile('rb').readline().decode().split()
++        assert data[0]=='OK' and data[1:3]==['8','8'] and data[-2:]==['1','1'],data
++        return int(data[3]),int(data[4]),data[5],int(data[6])
++def check(fn):
++    start=time.monotonic()
++    while time.monotonic()-start<9:
++        a=cmd()
++        if fn(a):return a
++        time.sleep(.12)
++    raise AssertionError(a)
++def tap(n):
++    global held
++    held=1<<n;time.sleep(.24);held=0;time.sleep(.2)
++threading.Thread(target=udp,daemon=True).start()
++try:
++    print("Restart",cmd(4))
++    print("Play",cmd(2))
++    a=check(lambda r:r[2]=='WAIT')
++    print("First hold",a)
++    assert a[:2]==(0,3000)
++    tap(61)
++    b=cmd()
++    assert a==b,b
++    print("Incorrect stays",b)
++    for i in range(8):
++        tap(60)
++        if i<7:
++            c=check(lambda r:r[2]=='WAIT' and r[0]==i+1)
++            print("Accepted",i+1,c)
++            assert c[1]==4000+i*1000
++        else:
++            print("End",check(lambda r:r[2]=='PAUSED' and r[1]==0))
++    print("Play",cmd(2))
++    time.sleep(.35)
++    a=cmd(3);time.sleep(.15);b=cmd()
++    assert a==b and a[2]=='PAUSED'
++    print('Pause',a)
++    print("Reset",cmd(4))
++finally:
++    stop=True
+diff --git a/MidiTests/FileShelf.cs b/MidiTests/FileShelf.cs
+new file mode 100644
+index 0000000..64eb18b
+--- /dev/null
++++ b/MidiTests/FileShelf.cs
+@@ -0,0 +1,167 @@
++using System;
++using System.IO;
++using System.Collections.Generic;
++using System.Drawing;
++using System.Windows.Forms;
++using System.Text;
++
++sealed class FileShelf {
++    public readonly SortedDictionary<string,string> Files =
++        new SortedDictionary<string,string>(StringComparer.OrdinalIgnoreCase);
++    readonly string index;
++    public FileShelf(string path) {
++        index=path;
++        if(!File.Exists(index))return;
++        foreach(string line in File.ReadAllLines(index,Encoding.UTF8)) {
++            string[] parts=line.Split(new[]{'\t'},2);
++            if(parts.Length==2 && Supported(parts[0])) Files[parts[0]]=parts[1];
++        }
++    }
++    static bool Supported(string path) {
++        string ext=Path.GetExtension(path);
++        return ext.Equals(".mid",StringComparison.OrdinalIgnoreCase) ||
++               ext.Equals(".midi",StringComparison.OrdinalIgnoreCase);
++    }
++    public int Add(IEnumerable<string> paths) {
++        int added=0;
++        foreach(string name in paths) {
++            if(!Supported(name) || !File.Exists(name))continue;
++            string path=Path.GetFullPath(name);
++            if(Files.ContainsKey(path))continue;
++            Files.Add(path,"");added++;
++        }
++        return added;
++    }
++    public void Save() {
++        Directory.CreateDirectory(Path.GetDirectoryName(index));
++        var lines=new List<string>();
++        foreach(var item in Files)
++            lines.Add(item.Key+"\t"+item.Value.Replace('\t',' ').Replace('\r',' ').Replace('\n',' '));
++        string tmp=index+".new";
++        File.WriteAllLines(tmp,lines,Encoding.UTF8);
++        if(File.Exists(index)) File.Replace(tmp,index,null);
++        else File.Move(tmp,index);
++    }
++}
++
++sealed class ShelfWindow:Form {
++    readonly FileShelf shelf;
++    readonly ListView list=new ListView();
++    readonly TextBox note=new TextBox();
++    readonly Label info=new Label();
++    readonly Button save=new Button(),remove=new Button();
++    string selected;
++    readonly string target;
++    readonly CheckBox allowed=new CheckBox();
++    readonly Button send=new Button();
++    readonly Panel controls=new Panel();
++    bool busy;
++    public ShelfWindow(string index,string host=null) {
++        target=host;
++        shelf=new FileShelf(index);
++        Text="piARno   |   MIDI 练习";
++        AutoScaleMode=AutoScaleMode.Dpi;Font=new Font("Microsoft YaHei UI",10);
++        StartPosition=FormStartPosition.CenterParent;BackColor=Color.White;
++        ClientSize=new Size(740,565);FormBorderStyle=FormBorderStyle.FixedDialog;
++        MaximizeBox=false;MinimizeBox=false;AllowDrop=true;
++        Controls.Add(new Label{Text="MIDI 练习库",Left=22,Top=20,Width=280,Height=36,
++            Font=new Font(Font.FontFamily,15,FontStyle.Bold),ForeColor=Color.FromArgb(22,42,60)});
++        var add=new Button{Text="添加文件…",Left=572,Top=17,Width=144,Height=36,
++            FlatStyle=FlatStyle.Flat,BackColor=Color.FromArgb(0,120,93),ForeColor=Color.White};
++        Controls.Add(add);
++        add.Click+=(s,e)=>{using(var picker=new OpenFileDialog{Multiselect=true,
++          Filter="MIDI (*.mid, *.midi)|*.mid;*.midi",Title="登记本地 MIDI 文件"}) {
++            if(picker.ShowDialog(this)==DialogResult.OK) AddFiles(picker.FileNames);
++        }};
++        Controls.Add(new Label{Text="选择或拖入 .mid / .midi 文件。发送后头显暂停在起点，默认开启弹对才继续。",
++            Left=24,Top=64,Width=692,Height=28,ForeColor=Color.SlateGray});
++        list.SetBounds(24,98,692,202);list.View=View.Details;list.FullRowSelect=true;
++        list.HideSelection=false;list.MultiSelect=false;list.ShowItemToolTips=true;
++        list.Columns.Add("文件名",225);list.Columns.Add("大小",92);
++        list.Columns.Add("状态",110);list.Columns.Add("来源及授权备注",235);
++        list.SelectedIndexChanged+=(s,e)=>SelectItem();Controls.Add(list);
++        list.AllowDrop=true;
++        foreach(Control c in new Control[]{this,list}) {
++            c.DragEnter+=(s,e)=>{e.Effect=e.Data.GetDataPresent(DataFormats.FileDrop)?DragDropEffects.Copy:DragDropEffects.None;};
++            c.DragDrop+=(s,e)=>{var a=e.Data.GetData(DataFormats.FileDrop) as string[];if(a!=null)AddFiles(a);};
++        }
++        Controls.Add(new Label{Text="来源及授权备注（可填下载页链接）",Left=24,Top=315,Width=600,Height=27});
++        note.SetBounds(24,346,453,30);Controls.Add(note);
++        save.Text="保存备注";save.SetBounds(488,342,110,35);Controls.Add(save);
++        remove.Text="移出列表";remove.SetBounds(606,342,110,35);Controls.Add(remove);
++        allowed.SetBounds(24,386,685,30);
++        allowed.Text="我确认有权解析所选文件，并传到头显用于可视化练习。";
++        allowed.CheckedChanged+=(s,e)=>send.Enabled=allowed.Checked && selected!=null;
++        Controls.Add(allowed);
++        controls.SetBounds(24,425,692,50);
++        Controls.Add(controls);
++        send.SetBounds(0,0,196,40);send.Text="发送到 Quest 2";send.BackColor=Color.FromArgb(0,120,93);
++        send.ForeColor=Color.White;send.FlatStyle=FlatStyle.Flat;send.Click+=(s,e)=>Run(1);
++        controls.Controls.Add(send);
++        string[] labels={"开始 / 继续","暂停","回到起点","查询进度"};
++        for(int i=0;i<4;i++){
++            int op=i+2;var button=new Button{Text=labels[i]};
++            button.SetBounds(206+i*122,0,116,40);button.Click+=(s,e)=>Run(op);
++            controls.Controls.Add(button);
++        }
++        FormClosing+=(s,e)=>{if(busy && e.CloseReason==CloseReason.UserClosing)e.Cancel=true;};
++        info.SetBounds(24,489,692,67);info.ForeColor=Color.SlateGray;Controls.Add(info);
++        save.Click+=(s,e)=>{if(selected==null)return;shelf.Files[selected]=note.Text.Trim();Commit("已保存备注");};
++        remove.Click+=(s,e)=>{if(selected==null)return;shelf.Files.Remove(selected);Commit("已移出列表，原文件保留");};
++        Reload("头显保持在前台。练习仅保留在本次应用会话中。");
++    }
++    async void Run(int op) {
++        if(busy || target==null || (op==1 && (!allowed.Checked || selected==null)))return;
++        string path=selected;
++        busy=true;Enabled=false;
++        info.Text=op==1?"正在解析并等待头显确认…":"正在连接头显…";
++        try {
++            Practice p=null;
++            if(op==1){
++                p=await System.Threading.Tasks.Task.Run(()=>Practice.Load(path));
++                if(p.skipped>0 && MessageBox.Show(this,"将略过 "+p.skipped+" 个超出 73 键范围或打击乐通道的音符。继续发送？","检查音域",MessageBoxButtons.OKCancel)!=DialogResult.OK){
++                    info.Text="已取消发送。";return;
++                }
++            }
++            string response=await System.Threading.Tasks.Task.Run(()=>Practice.Send(target,op,p));
++            var fields=response.Split(' ');
++            if(fields.Length!=9)throw new IOException("请检查头显应用版本");
++            string state=fields[5]=="WAIT"?"等待正确按键":fields[5]=="RUN"?"进行中":"已暂停";
++            info.Text=(op==1?"已导入 "+Path.GetFileName(path)+"    ":"")+(fields[7]=="1"?"头显已加载":"内置练习")+"  "+fields[1]+" 个音符，"+state+
++                "    进度 "+fields[3]+" / "+fields[2]+"    等待模式"+(fields[8]=="1"?"开启":"关闭");
++        } catch(Exception ex){
++            info.Text="未完成："+ex.GetBaseException().Message+"  请检查文件、头显地址和前台状态。";
++        } finally { busy=false;Enabled=true; }
++    }
++    void SelectItem() {
++        allowed.Checked=false;send.Enabled=false;
++        selected=list.SelectedItems.Count==0?null:(string)list.SelectedItems[0].Tag;
++        allowed.Enabled=note.Enabled=save.Enabled=remove.Enabled=selected!=null;
++        note.Text=selected==null?"":shelf.Files[selected];
++    }
++    void AddFiles(string[] paths) {
++        int n=shelf.Add(paths);
++        Commit("新增 "+n+" 个，跳过 "+(paths.Length-n)+" 个重复、缺失或格式不符的文件。");
++        if(paths.Length>0)foreach(ListViewItem row in list.Items)
++            if(string.Equals((string)row.Tag,paths[0],StringComparison.OrdinalIgnoreCase)){
++                row.Selected=true;row.EnsureVisible();break;
++            }
++    }
++    void Commit(string msg) {
++        try{shelf.Save();}catch(Exception ex){msg="未能保存到磁盘："+ex.Message;}
++        Reload(msg);
++    }
++    void Reload(string msg) {
++        list.BeginUpdate();list.Items.Clear();
++        foreach(var item in shelf.Files) {
++            string size="—",state="文件缺失";
++            try {
++                var file=new FileInfo(item.Key);
++                if(file.Exists){size=(file.Length/1024.0).ToString("0.0")+" KB";state="本地文件";}
++            }catch(IOException) {state="不可访问";}catch(UnauthorizedAccessException){state="不可访问";}
++            list.Items.Add(new ListViewItem(new[]{Path.GetFileName(item.Key),size,state,item.Value})
++                {Tag=item.Key,ToolTipText=item.Key});
++        }
++        list.EndUpdate();SelectItem();info.Text="共 "+shelf.Files.Count+" 个文件    "+msg;
++    }
++}
+diff --git a/MidiTests/Fixture.py b/MidiTests/Fixture.py
+new file mode 100644
+index 0000000..63840c8
+--- /dev/null
++++ b/MidiTests/Fixture.py
+@@ -0,0 +1,10 @@
++"""Non-musical input test: eight identical isolated switch checks, no repertoire."""
++import struct,sys
++from pathlib import Path
++out=Path(sys.argv[1])
++def smf(*tracks):
++    return b'MThd'+struct.pack('>IHHH',6,len(tracks)-1,len(tracks),96)+b''.join(b'MTrk'+struct.pack('>I',len(t)+4)+t+bytes.fromhex('00 ff 2f 00') for t in tracks)
++fixture=smf(bytes.fromhex('00 90 3c 40 60 80 3c 00')+bytes.fromhex('60 90 3c 40 60 80 3c 00')*7)
++(out/'P121-KeyCheck.mid').write_bytes(fixture)
++(out/'smf-test.mid').write_bytes(smf(bytes.fromhex('00 ff 51 03 07 a1 20 60 ff 51 03 0f 42 40'),bytes.fromhex('00 99 3c 40 00 90 01 40 00 3c 40 60 3c 00 00 3c 40 60 3c 00')))
++(out/'truncated.mid').write_bytes(fixture[:-3])
+diff --git a/MidiTests/GateTest.cpp b/MidiTests/GateTest.cpp
+new file mode 100644
+index 0000000..2b914d6
+--- /dev/null
++++ b/MidiTests/GateTest.cpp
+@@ -0,0 +1,37 @@
++#include "../XrSamples/XrPassthrough/Src/WaitGate.h"
++#include <cassert>
++#include <iostream>
++using namespace practice;
++int main() {
++    Gate g;
++    g.add(1,60); g.add(1.02,72); g.add(2,60);
++    assert(g.expected().count()==2);
++    assert(g.step(0,1.2,true,{})==1);
++    assert(g.step(1,.01,true,{{59,true},{60,true},{72,true}})==1);
++    assert(g.step(1,.01,true,{{59,false}})>1);
++    assert(g.expected().count()==1);
++    assert(g.step(1.9,.2,true,{{72,false}})==2);
++    assert(g.step(2,.1,true,{{60,false},{60,true},{60,false}})>2);
++    assert(g.expected().none());
++    g.seek(2);
++    assert(g.step(1.8,.01,true,{{60,true}})<2);
++    assert(g.step(1.99,.05,true,{})==2);
++    g.resetInput();
++    assert(g.pressed().none());
++    assert(g.step(2,.02,true,{})==2);
++    assert(g.step(2,.02,true,{{60,true}})>2);
++    g.clear(); g.add(1,60);
++    g.step(.94,.01,true,{{60,true},{60,false}});
++    assert(g.step(.95,.08,true,{})>1);
++    g.seek(1);
++    assert(g.step(1,0,false,{{60,true}})==1);
++    assert(g.step(1,.1,true,{})==1);
++    assert(g.step(1,.1,false,{})>1);
++    g.clear(); g.add(1,60); g.add(1,72);
++    assert(g.step(1,.01,true,{{60,true},{60,false},{72,true}})==1);
++    assert(g.step(1,.01,true,{{60,true}})>1);
++    g.clear(); g.add(1,60);
++    assert(g.step(1,.01,true,{{60,true},{61,true}})==1);
++    assert(g.step(1,.01,true,{{61,false}})>1);
++    std::cout << "Gate tests passed\n";
++}
+diff --git a/MidiTests/ImportTest.cs b/MidiTests/ImportTest.cs
+new file mode 100644
+index 0000000..82ddb9b
+--- /dev/null
++++ b/MidiTests/ImportTest.cs
+@@ -0,0 +1,16 @@
++using System;
++using System.IO;
++class ImportTest {
++    static void Main(string[] args) {
++        if(args[0]=="check"){
++            var p=Practice.Load(args[1]);
++            if(p.notes.Count!=8 || p.notes[0].key!=60 || p.notes[7].start!=7000 || p.notes[0].end!=500)throw new Exception("fixture failed");
++            var multi=Practice.Load(args[2]);
++            if(multi.notes.Count!=2 || multi.notes[1].start!=500 || multi.notes[1].end!=1500 || multi.skipped!=2)throw new Exception("tempo/range");
++            try {Practice.Load(args[3]);throw new Exception("accepted truncated file");}catch(InvalidDataException){}
++            Console.WriteLine("PASS format 0/1, timing, running status, tempo, drum/range, truncation");return;
++        }
++        int op=int.Parse(args[0]);
++        Console.WriteLine(Practice.Send(args[1],op,op==1?Practice.Load(args[2]):null));
++    }
++}
+diff --git a/MidiTests/OrientationTest.cpp b/MidiTests/OrientationTest.cpp
+new file mode 100644
+index 0000000..e9d90e1
+--- /dev/null
++++ b/MidiTests/OrientationTest.cpp
+@@ -0,0 +1,18 @@
++#include "../XrSamples/XrPassthrough/Src/Alignment.h"
++#include <cassert>
++#include <iostream>
++int main(){
++  float yaw=0;
++  for(int d=-180;d<=180;d++){
++    float a=d*3.14159265f/180, s=std::sin(a),c=std::cos(a);
++    assert(alignkeys::view(-s,-c,yaw) && std::cos(yaw-a)>.9999);
++    for(float span:{.6f,-.6f}){
++      assert(alignkeys::fit(span*c,-span*s,.4f*s,.4f*c,yaw));
++      assert(std::cos(yaw-a)>.9999);
++    }
++  }
++  assert(!alignkeys::fit(0,0,0,.3,yaw));
++  assert(!alignkeys::fit(.3,0,0,.01,yaw));
++  assert(!alignkeys::view(0,0,yaw));
++  std::cout<<"Orientation OK: 361 headings, both hand orders, invalid poses\n";
++}
+diff --git a/MidiTests/Pair.ps1 b/MidiTests/Pair.ps1
+new file mode 100644
+index 0000000..d1d7b2e
+--- /dev/null
++++ b/MidiTests/Pair.ps1
+@@ -0,0 +1,14 @@
++param([Parameter(Mandatory)][string]$BuildDir)
++$ErrorActionPreference = "Stop"
++$pair = Join-Path $BuildDir 'pair.bin'
++if (!(Test-Path $pair)) {
++  $bytes = New-Object byte[] 16
++  [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
++  [IO.File]::WriteAllBytes($pair,$bytes)
++}
++$id=[IO.File]::ReadAllBytes($pair)
++if ($id.Length -ne 16) { throw "Expected a 16-byte pairing ID" }
++$a=[BitConverter]::ToInt64($id,0)
++$b=[BitConverter]::ToInt64($id,8)
++"package com.oculus; final class PairId { static final long A=${a}L, B=${b}L; }" | Set-Content "$BuildDir/PairId.java" -Encoding ASCII
++"class PairId { public static readonly byte[] Id=System.Convert.FromBase64String(`"$([Convert]::ToBase64String($id))`"); }" | Set-Content "$BuildDir/PairId.cs" -Encoding ASCII
+diff --git a/MidiTests/ParserTest.java b/MidiTests/ParserTest.java
+new file mode 100644
+index 0000000..17f929f
+--- /dev/null
++++ b/MidiTests/ParserTest.java
+@@ -0,0 +1,18 @@
++package com.oculus;
++public class ParserTest {
++    public static void main(String[] args) {
++        StringBuilder out = new StringBuilder();
++        MidiParser p = new MidiParser((n,d) -> out.append(n).append(d ? "+" : "-"));
++        byte[] a = {0,(byte)144,60};
++        p.feed(a,1,2);
++        byte[] b = {(byte)248,100,60,0,61,100,(byte)145,61,100,(byte)128,61,0,
++            (byte)177,123,0,(byte)192,55,(byte)240,60,100,(byte)247,60,100,
++            (byte)159,127,1,(byte)143,127,0};
++        p.feed(b,0,b.length);
++        if (!out.toString().equals("60+60-61+61-127+127-")) throw new AssertionError(out);
++        p.reset();
++        p.feed(new byte[]{60,100},0,2);
++        if (!out.toString().endsWith("-2-")) throw new AssertionError(out);
++        System.out.println("Parser tests passed");
++    }
++}
+diff --git a/MidiTests/Practice.cs b/MidiTests/Practice.cs
+new file mode 100644
+index 0000000..ed9b0b0
+--- /dev/null
++++ b/MidiTests/Practice.cs
+@@ -0,0 +1,122 @@
++using System;
++using System.IO;
++using System.Net;
++using System.Net.Sockets;
++using System.Text;
++using System.Collections.Generic;
++
++sealed class Practice {
++    public sealed class Hit {public int start,end,key,part;}
++    public List<Hit> notes=new List<Hit>();
++    public int skipped;
++    sealed class Event {
++        public long tick; public int order,tempo,key,id,part; public bool on;
++    }
++    sealed class Reader {
++        public byte[] data;public int pos,limit;
++        public int Read(){if(pos>=limit)throw new InvalidDataException("MIDI 数据不完整");return data[pos++];}
++        public int Value(){int b=Read();if(b>127)throw new InvalidDataException("无效的数据字节");return b;}
++        public int Short(){return Read()*256+Read();}
++        public int Long(){return checked(Short()*65536+Short());}
++        public int Var(){
++            int n=0;
++            for(int i=0;i<4;i++){int v=Read();n=(n<<7)|(v&127);if(v<128)return n;}
++            throw new InvalidDataException("无效的事件长度");
++        }
++        public void Skip(int n){if(n<0||n>limit-pos)throw new InvalidDataException("数据块越界");pos+=n;}
++    }
++    public static Practice Load(string path){
++        byte[] data;
++        using(var stream=File.OpenRead(path)){
++            if(stream.Length<14 || stream.Length>8388608)throw new InvalidDataException("文件不完整或超过 8 MB");
++            using(var br=new BinaryReader(stream))data=br.ReadBytes((int)stream.Length);
++        }
++        var r=new Reader{data=data,limit=data.Length};
++        if(r.Long()!=0x4d546864)throw new InvalidDataException("文件没有标准 MIDI 头");
++        int len=r.Long(),fmt=r.Short(),tracks=r.Short(),ppq=r.Short();
++        if(len<6||fmt>1||tracks<1||tracks>256||(fmt==0&&tracks!=1)||ppq==0||ppq>=32768)
++            throw new InvalidDataException("支持标准 MIDI 0/1 型，PPQ 时间轴，最多 256 轨");
++        r.Skip(len-6);
++        var events=new List<Event>();
++        for(int t=0;t<tracks;t++){
++            r.limit=data.Length;
++            if(r.Long()!=0x4d54726b)throw new InvalidDataException("缺少 MTrk 音轨");
++            int size=r.Long();
++            if(size>r.limit-r.pos)throw new InvalidDataException("音轨被截断");
++            r.limit=r.pos+size;
++            int running=0;long tick=0;
++            while(r.pos<r.limit){
++                tick+=r.Var();
++                int status=r.Read();
++                if(status<128){if(running==0)throw new InvalidDataException("缺少状态字节");status=running;r.pos--;}
++                running=status<240?status:0;
++                if(events.Count>=200000)throw new InvalidDataException("事件过多");
++                if(status==255){
++                    int meta=r.Read(),n=r.Var();
++                    if(meta==47){if(n!=0)throw new InvalidDataException("无效的音轨结束标记");r.pos=r.limit;break;}
++                    if(meta==81 && n==3){
++                        int tempo=r.Read()*65536+r.Short();
++                        if(tempo==0)throw new InvalidDataException("速度数据无效");
++                        events.Add(new Event{tick=tick,order=events.Count,tempo=tempo});
++                    }else r.Skip(n);
++                    continue;
++                }
++                if(status==240||status==247){r.Skip(r.Var());continue;}
++                if(status>=240)throw new InvalidDataException("不支持的系统事件");
++                int type=status>>4,ch=status&15;
++                int k=r.Value(),v=(type==12||type==13)?0:r.Value();
++                if(type==8||type==9)events.Add(new Event{tick=tick,order=events.Count,key=k,
++                    id=(t*16+ch)*128+k,part=t,on=type==9&&v!=0});
++            }
++        }
++        events.Sort((a,b)=>a.tick==b.tick?a.order.CompareTo(b.order):a.tick.CompareTo(b.tick));
++        var result=new Practice();
++        var active=new Dictionary<int,Queue<Hit>>();
++        long last=0;double ms=0;int rate=500000;
++        foreach(var e in events){
++            ms+=(e.tick-last)*(double)rate/ppq/1000.0;last=e.tick;
++            if(ms>7200000)throw new InvalidDataException("时长超过两小时");
++            if(e.tempo>0){rate=e.tempo;continue;}
++            if(e.key<28 || e.key>100 || (e.id/128)%16==9){if(e.on)result.skipped++;continue;}
++            Queue<Hit> q;
++            if(!active.TryGetValue(e.id,out q))active[e.id]=q=new Queue<Hit>();
++            if(e.on){
++                if(result.notes.Count>=12000)throw new InvalidDataException("练习超过 12000 个音符");
++                var h=new Hit{key=e.key,start=(int)Math.Round(ms),part=e.part};
++                result.notes.Add(h);q.Enqueue(h);
++            }else if(q.Count>0){
++                var h=q.Dequeue();h.end=Math.Max(h.start+1,(int)Math.Round(ms));
++            }
++        }
++        if(result.notes.Count==0)throw new InvalidDataException("没有 P-121 范围内可用的非打击乐按键");
++        foreach(var h in result.notes)if(h.end<=h.start||h.end>7200000)
++            throw new InvalidDataException("存在未结束的按键，请检查原文件");
++        int first=result.notes[0].start;
++        foreach(var h in result.notes){h.start-=first;h.end-=first;}
++        return result;
++    }
++    static void Int(Stream s,int n) {
++        for(int i=24;i>=0;i-=8)s.WriteByte((byte)(n>>i));
++    }
++    public static string Send(string target,int op,Practice p){
++        using(var c=new TcpClient(AddressFamily.InterNetwork)){
++            var task=c.ConnectAsync(IPAddress.Parse(target),39422);
++            if(!task.Wait(3200))throw new IOException("连接超时，请戴上头显并打开 piARno MIDI");
++            c.ReceiveTimeout=5500;c.SendTimeout=4000;
++            using(var s=c.GetStream())using(var packet=new MemoryStream()){
++                packet.Write(PairId.Id,0,16);packet.WriteByte((byte)op);
++                Int(packet,p==null?0:p.notes.Count);
++                if(p!=null)foreach(var h in p.notes){
++                    Int(packet,h.start);Int(packet,h.end);packet.WriteByte((byte)h.key);packet.WriteByte((byte)h.part);
++                }
++                packet.WriteTo(s);
++                var line=new StringBuilder();
++                while(line.Length<200){int ch=s.ReadByte();if(ch<0||ch==10)break;line.Append((char)ch);}
++                var reply=line.ToString();
++                if(!reply.StartsWith("OK "))throw new IOException("头显未确认，请将应用切换到前台并重试");
++                if(p!=null && !reply.StartsWith("OK "+p.notes.Count+" "))throw new IOException("接收数量不一致");
++                return reply;
++            }
++        }
++    }
++}
+diff --git a/MidiTests/Probe.py b/MidiTests/Probe.py
+new file mode 100644
+index 0000000..330cf2e
+--- /dev/null
++++ b/MidiTests/Probe.py
+@@ -0,0 +1,26 @@
++"""Local Wi-Fi link check. Sends one isolated key press, then waits for disconnect."""
++from pathlib import Path
++import socket,struct,time,secrets,sys
++pair = Path(sys.argv[1]).read_bytes()
++target=(sys.argv[2],39421)
++s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
++s.connect(target)
++s.settimeout(.18)
++session=secrets.randbits(62) or 1
++acks=[]
++times=[]
++for i in range(1,45):
++ state=1<<60 if 15<=i<=22 else 0
++ msg=struct.pack('<16sQQQQB',pair,session,i,state,0,1)
++ t=time.perf_counter()
++ s.send(msg)
++ try:
++  data=s.recv(64)
++  if len(data)==40 and data[:32]==msg[:32]:
++   acks.append(struct.unpack('<II',data[32:]))
++   times.append((time.perf_counter()-t)*1000)
++ except (socket.timeout,ConnectionResetError): pass
++ if i==12 and not acks: break
++ time.sleep(.04)
++print('local',s.getsockname(),'acks',len(acks),'counters',sorted(set(acks)),'median ms',sorted(times)[len(times)//2] if times else None)
++if not acks or any(x<1 for x in acks[-1]): sys.exit(1)
+diff --git a/MidiTests/Relay.cs b/MidiTests/Relay.cs
+new file mode 100644
+index 0000000..0db5f1f
+--- /dev/null
++++ b/MidiTests/Relay.cs
+@@ -0,0 +1,234 @@
++using System;
++using System.Collections.Generic;
++using System.Drawing;
++using System.IO;
++using System.Net;
++using System.Net.Sockets;
++using System.Runtime.InteropServices;
++using System.Threading;
++using System.Windows.Forms;
++using System.Diagnostics;
++
++sealed class Relay : IDisposable {
++    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
++    struct Caps {
++        public ushort mid,pid; public uint version;
++        [MarshalAs(UnmanagedType.ByValTStr,SizeConst=32)] public string name;
++        public uint support;
++    }
++    delegate void Callback(IntPtr h,uint msg,UIntPtr instance,UIntPtr param,UIntPtr time);
++    [DllImport("winmm.dll")] static extern uint midiInGetNumDevs();
++    [DllImport("winmm.dll")] static extern uint midiInGetDevCapsW(UIntPtr i,out Caps caps,uint size);
++    [DllImport("winmm.dll")] static extern uint midiInOpen(out IntPtr h,uint i,Callback cb,UIntPtr data,uint flags);
++    [DllImport("winmm.dll")] static extern uint midiInStart(IntPtr h);
++    [DllImport("winmm.dll")] static extern uint midiInStop(IntPtr h);
++    [DllImport("winmm.dll")] static extern uint midiInReset(IntPtr h);
++    [DllImport("winmm.dll")] static extern uint midiInClose(IntPtr h);
++    readonly Callback callback;
++    readonly object sync=new object();
++    readonly Queue<byte[]> queue=new Queue<byte[]>();
++    readonly AutoResetEvent signal=new AutoResetEvent(false);
++    readonly int[] channels=new int[128];
++    readonly byte[] keys=new byte[16];
++    readonly Thread worker;
++    readonly IPEndPoint dest;
++    readonly long session=DateTime.UtcNow.Ticks;
++    readonly Stopwatch clock=Stopwatch.StartNew();
++    volatile bool quit;
++    public volatile bool piano;
++    public volatile int down,up,ackDown,ackUp,acks;
++    long lastAck=-10000;
++    public bool Linked {get {return clock.ElapsedMilliseconds-Interlocked.Read(ref lastAck)<1400;}}
++    public volatile string error="";
++    IntPtr handle;
++    public Relay(IPAddress ip) {
++        callback=Receive;
++        dest=new IPEndPoint(ip,39421);
++        worker=new Thread(Run){IsBackground=true}; worker.Start();
++    }
++    static int Find() {
++        for(uint i=0;i<midiInGetNumDevs();++i) {
++            Caps c;
++            if(midiInGetDevCapsW((UIntPtr)i,out c,(uint)Marshal.SizeOf(typeof(Caps)))==0 &&
++               (c.name.IndexOf("Digital Piano",StringComparison.OrdinalIgnoreCase)>=0 ||
++                c.name.IndexOf("P-121",StringComparison.OrdinalIgnoreCase)>=0)) return (int)i;
++        }
++        return -1;
++    }
++    void Open(int index) {
++        if(index<0) {error="等待 Digital Piano";return;}
++        if(midiInOpen(out handle,(uint)index,callback,UIntPtr.Zero,0x30000)!=0) {
++            handle=IntPtr.Zero; error="钢琴端口被占用，正在重试";return;
++        }
++        piano=true;
++        if(midiInStart(handle)!=0) {Close();error="启动 MIDI 失败";return;}
++        error="";
++    }
++    void Close() {
++        piano=false;
++        if(handle!=IntPtr.Zero) {
++            midiInStop(handle); midiInReset(handle); midiInClose(handle);handle=IntPtr.Zero;
++        }
++        lock(sync) {Array.Clear(keys,0,16);Array.Clear(channels,0,128);queue.Clear();}
++    }
++    void Receive(IntPtr h,uint msg,UIntPtr inst,UIntPtr param,UIntPtr time) {
++        if((msg!=963 && msg!=972)||quit||!piano)return;
++        int raw=unchecked((int)param.ToUInt64()), kind=raw&240, note=(raw>>8)&127;
++        int mask=1<<(raw&15);
++        lock(sync) {
++            bool changed=false;
++            if(kind==128||kind==144) changed=Set(note,mask,kind==144 && ((raw>>16)&127)!=0);
++            else if(kind==176 && (note==120||note>=123)) {
++                for(int i=0;i<128;i++) changed|=Set(i,mask,false);
++            } else if((raw&255)==255) {
++                for(int i=0;i<128;i++) changed|=Set(i,-1,false);
++            }
++            if(!changed)return;
++            if(queue.Count>=256)queue.Clear();
++            queue.Enqueue((byte[])keys.Clone());
++            signal.Set();
++        }
++    }
++    bool Set(int n,int mask,bool pressed) {
++        int prev=channels[n];
++        channels[n]=pressed ? prev|mask : prev&~mask;
++        if((prev==0)==(channels[n]==0))return false;
++        if(channels[n]!=0){keys[n/8]|=(byte)(1<<(n%8));down++;}
++        else {keys[n/8]&=(byte)~(1<<(n%8));up++;}
++        return true;
++    }
++    void Run() {
++        try {
++            using(var udp=new UdpClient(AddressFamily.InterNetwork)) {
++                udp.Connect(dest);udp.Client.Blocking=false;
++                byte[] packet=new byte[49];PairId.Id.CopyTo(packet,0);BitConverter.GetBytes(session).CopyTo(packet,16);
++                long seq=0,lastSeq=0,check=0;
++                while(!quit) {
++                    if(clock.ElapsedMilliseconds>=check) {
++                        int index=Find();
++                        if(piano && index<0) Close();
++                        if(!piano) Open(index);
++                        check=clock.ElapsedMilliseconds+2000;
++                    }
++                    bool more,edge;
++                    lock(sync) {
++                        edge=queue.Count>0;
++                        (edge?queue.Dequeue():keys).CopyTo(packet,32);
++                        more=queue.Count>0;
++                    }
++                    packet[48]=(byte)(piano?1:0);
++                    BitConverter.GetBytes(++seq).CopyTo(packet,24);
++                    try {
++                        udp.Send(packet,packet.Length);
++                        if(edge) udp.Send(packet,packet.Length); // receiver deduplicates by sequence
++                        while(udp.Available>0) {
++                            IPEndPoint remote=null;
++                            byte[] r=udp.Receive(ref remote);
++                            if(r.Length!=40 || BitConverter.ToInt64(r,16)!=session)continue;
++                            long got=BitConverter.ToInt64(r,24);
++                            if(got<=lastSeq || got>seq)continue;
++                            bool ok=true;
++                            for(int i=0;i<16;++i) if(r[i]!=packet[i])ok=false;
++                            if(!ok)continue;
++                            lastSeq=got;
++                            ackDown=BitConverter.ToInt32(r,32);ackUp=BitConverter.ToInt32(r,36);
++                            Interlocked.Exchange(ref lastAck,clock.ElapsedMilliseconds);acks++;
++                        }
++                    }catch(SocketException) {}
++                    if(!more)signal.WaitOne(35);
++                }
++                Array.Clear(packet,32,17);
++                BitConverter.GetBytes(++seq).CopyTo(packet,24);
++                udp.Send(packet,packet.Length);
++            }
++        } catch(Exception ex){error=ex.Message;}
++        finally {Close();}
++    }
++    public void Dispose(){quit=true;signal.Set();if(worker.Join(1800))signal.Dispose();}
++}
++
++class Window : Form {
++    Relay relay;
++    TextBox address;
++    Label device,network,counters;
++    Button toggle;
++    string statusPath;
++    readonly Color ink=Color.FromArgb(22,42,60), green=Color.FromArgb(0,120,93);
++    Label Row(string text,int y,int size) {
++        Label l=new Label{Text=text,AutoSize=false,Left=24,Top=y,Width=434,Height=34,
++            ForeColor=ink,Font=new Font("Microsoft YaHei UI",size,FontStyle.Regular)};
++        Controls.Add(l);return l;
++    }
++    public Window(string[] args) {
++        if(args.Length>1)statusPath=args[1];
++        Text="piARno   |   Wi-Fi MIDI";BackColor=Color.White;
++        Font=new Font("Microsoft YaHei UI",10);AutoScaleMode=AutoScaleMode.Dpi;
++        ClientSize=new Size(486,366);FormBorderStyle=FormBorderStyle.FixedSingle;
++        MaximizeBox=false;StartPosition=FormStartPosition.CenterScreen;
++        Row("P-121    →    Quest 2",18,16);
++        Row("头显的局域网 IPv4 地址",66,10);
++        address=new TextBox{Left=24,Top=98,Width=277,Text=args.Length>0?args[0]:"192.168.1.8",Font=new Font("Segoe UI",13)};
++        toggle=new Button{Left=315,Top=95,Width=142,Height=37,BackColor=green,ForeColor=Color.White,FlatStyle=FlatStyle.Flat};
++        toggle.FlatAppearance.BorderSize=0;
++        Controls.Add(address);Controls.Add(toggle);
++        device=Row("",155,11);network=Row("",192,11);counters=Row("",229,10);
++        var shelf=new Button{Text="导入 MIDI…",Left=24,Top=265,Width=167,Height=38,FlatStyle=FlatStyle.Flat,ForeColor=green};
++        shelf.Click+=(s,e)=>{
++            try {
++                string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"piARno");
++                IPAddress target;
++                if(relay==null || !IPAddress.TryParse(address.Text.Trim(),out target) || !Private(target)){
++                    MessageBox.Show("请先开始转发并确认头显地址"); return;
++                }
++                using(var dialog=new ShelfWindow(Path.Combine(folder,"pending-v1.txt"),target.ToString())) dialog.ShowDialog(this);
++            } catch(Exception ex){ MessageBox.Show(this,ex.Message,"无法打开文件登记"); }
++        };
++        Controls.Add(shelf);
++        var hint=Row("练习列表和头显控制",274,9);
++        hint.Left=207;hint.Width=254;hint.ForeColor=Color.SlateGray;
++        Row("最小化后继续转发，关闭窗口即停止。",322,9).ForeColor=Color.SlateGray;
++        toggle.Click+=(s,e)=>Switch();
++        FormClosed+=(s,e)=>{if(relay!=null)relay.Dispose();};
++        var timer=new System.Windows.Forms.Timer{Interval=500};
++        timer.Tick+=(s,e)=>RefreshStatus();timer.Start();
++        Switch();
++    }
++    void Switch() {
++        if(relay!=null){relay.Dispose();relay=null;}
++        else {
++            IPAddress ip;
++            if(!IPAddress.TryParse(address.Text.Trim(),out ip)||!Private(ip)){
++                MessageBox.Show("请填写头显的局域网 IPv4 地址");toggle.Text="开始转发";return;
++            }
++            relay=new Relay(ip);
++        }
++        address.Enabled=relay==null;
++        toggle.Text=relay==null?"开始转发":"停止转发";
++        RefreshStatus();
++    }
++    bool Private(IPAddress ip) {
++        byte[] b=ip.GetAddressBytes();
++        return b.Length==4 && (b[0]==10 || (b[0]==192 && b[1]==168) || (b[0]==172 && b[1]>=16 && b[1]<=31));
++    }
++    void RefreshStatus() {
++        string state="stopped";
++        if(relay==null){device.Text="已停止";network.Text=counters.Text="";}
++        else {
++            device.Text=relay.piano?"钢琴    Digital Piano 已连接":relay.error;
++            device.ForeColor=relay.piano?green:ink;
++            network.Text=relay.Linked?"头显    已收到 Wi-Fi 回执":"头显    等待回执，请戴上头显打开 piARno MIDI";
++            network.ForeColor=relay.Linked?green:ink;
++            counters.Text=String.Format("按下 / 松开    电脑累计 {0} / {1}    头显本次 {2} / {3}",relay.down,relay.up,relay.ackDown,relay.ackUp);
++            state=String.Format("piano={0} linked={1} sentKeys={2}/{3} receivedKeys={4}/{5} acks={6}",relay.piano,relay.Linked,relay.down,relay.up,relay.ackDown,relay.ackUp,relay.acks);
++        }
++        if(statusPath!=null)try{File.WriteAllText(statusPath,state);}catch(IOException){}
++    }
++    [STAThread] static void Main(string[] args) {
++        bool first;
++        using(var mutex=new Mutex(true,"Local\\PiarnoP121WifiRelay",out first)) {
++            if(!first){MessageBox.Show("转发程序已在运行，请查看任务栏。");return;}
++            Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
++            Application.Run(new Window(args));
++        }
++    }
++}
+diff --git a/MidiTests/ShelfTest.cs b/MidiTests/ShelfTest.cs
+new file mode 100644
+index 0000000..0a58720
+--- /dev/null
++++ b/MidiTests/ShelfTest.cs
+@@ -0,0 +1,20 @@
++using System;
++using System.IO;
++class ShelfTest {
++    [STAThread] static void Main(string[] args){
++        string dir=args[0],index=Path.Combine(dir,"index.txt"),a=Path.Combine(dir,"测试.MID"),b=Path.Combine(dir,"test.midi");
++        Directory.CreateDirectory(dir);
++        File.WriteAllBytes(a,new byte[0]);File.WriteAllBytes(b,new byte[0]);
++        var s=new FileShelf(index);
++        using(File.Open(a,FileMode.Open,FileAccess.ReadWrite,FileShare.None)){
++            if(s.Add(new[]{a,a,b,Path.Combine(dir,"none.mid"),"x.mp3"})!=2)throw new Exception();
++            s.Files[a]="来源测试";s.Save();
++            var read=new FileShelf(index);
++            if(read.Files[a]!="来源测试")throw new Exception();
++            using(var form=new ShelfWindow(index)){form.CreateControl();}
++            read.Files.Remove(a);read.Save();
++            if(!File.Exists(a)||new FileShelf(index).Files.Count!=1)throw new Exception();
++        }
++        Console.WriteLine("PASS: add, extensions, deduplication, locked file, persistence, UI, remove without deleting original");
++    }
++}
+diff --git a/XrSamples/XrPassthrough/Projects/Android/AndroidManifest.xml b/XrSamples/XrPassthrough/Projects/Android/AndroidManifest.xml
+index 49d8d5d..9b0e4e0 100644
+--- a/XrSamples/XrPassthrough/Projects/Android/AndroidManifest.xml
++++ b/XrSamples/XrPassthrough/Projects/Android/AndroidManifest.xml
+@@ -2,8 +2,8 @@
+ <manifest
+     xmlns:android="http://schemas.android.com/apk/res/android"
+     package="com.oculus.xrpassthrough"
+-    android:versionCode="1"
+-    android:versionName="1.0"
++    android:versionCode="5"
++    android:versionName="1.4-Align"
+     android:installLocation="auto"
+     >
+   <!-- Tell the system this app requires OpenGL ES 3.1. -->
+@@ -20,13 +20,16 @@
+   <uses-feature android:name="com.oculus.experimental.enabled" android:required="true" />
+   <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="true" />
+ 
++  <uses-feature android:name="android.software.midi" android:required="false" />
++  <uses-feature android:name="android.hardware.usb.host" android:required="false" />
++  <uses-permission android:name="android.permission.INTERNET" />
+   <!-- Volume Control -->
+   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+   <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+   <application
+       android:allowBackup="false"
+-      android:label="xrpassthrough"
++      android:label="piARno MIDI"
+       >
+     <meta-data android:name="com.oculus.supportedDevices" android:value="all" />
+     <!-- launchMode is set to singleTask because there should never be multiple copies of the app running -->
+@@ -35,6 +38,7 @@
+     <!-- If targeting API level 24+, android:resizeableActivity="false" should be added. -->
+     <activity
+         android:name="com.oculus.NativeActivity"
++        android:exported="true"
+         android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen"
+         android:launchMode="singleTask"
+         android:screenOrientation="landscape"
+diff --git a/XrSamples/XrPassthrough/Src/Alignment.h b/XrSamples/XrPassthrough/Src/Alignment.h
+new file mode 100644
+index 0000000..170c875
+--- /dev/null
++++ b/XrSamples/XrPassthrough/Src/Alignment.h
+@@ -0,0 +1,19 @@
++#pragma once
++#include <cmath>
++namespace alignkeys {
++// The player's side is local +Z. Either controller can be on the left.
++inline bool fit(float dx,float dz,float toHeadX,float toHeadZ,float& yaw){
++    float span=std::hypot(dx,dz);
++    if(span<0.16f || span>1.8f) return false;
++    float side=(dx*toHeadZ-dz*toHeadX)/span;
++    if(std::abs(side)<0.065f)return false;
++    if(side<0){dx=-dx;dz=-dz;}
++    yaw=std::atan2(-dz,dx);
++    return true;
++}
++inline bool view(float x,float z,float& yaw){
++    if(std::hypot(x,z)<0.15f)return false;
++    yaw=std::atan2(-x,-z);
++    return true;
++}
++}
+diff --git a/XrSamples/XrPassthrough/Src/Engine.cpp b/XrSamples/XrPassthrough/Src/Engine.cpp
+index 8fbe26b..82407c2 100644
+--- a/XrSamples/XrPassthrough/Src/Engine.cpp
++++ b/XrSamples/XrPassthrough/Src/Engine.cpp
+@@ -116,6 +116,7 @@ void Engine::update() {
+ 
+     for(int i=0; i<controllers.size(); i++) {
+         auto &c = scene->trackedController[i*2];
++        controllers[i].show=c.active;
+         if(c.active) {
+             auto &r = controllers[i];
+             r.pos = c.pose.Translation;
+diff --git a/XrSamples/XrPassthrough/Src/MidiBridge.h b/XrSamples/XrPassthrough/Src/MidiBridge.h
+new file mode 100644
+index 0000000..bddc814
+--- /dev/null
++++ b/XrSamples/XrPassthrough/Src/MidiBridge.h
+@@ -0,0 +1,58 @@
++#pragma once
++#include "WaitGate.h"
++#include <mutex>
++#include <jni.h>
++namespace practice {
++struct Frame { bool online = false, wifi = false, reset = false; std::vector<Change> changes; };
++inline std::mutex inputLock;
++inline Frame pending;
++inline bool usbOnline = false, wifiOnline = false;
++inline Keys usbKeys, wifiKeys, delivered;
++// Called under inputLock. USB takes priority if both paths are available.
++inline void publish(bool reset = false) {
++    const bool wifi = !usbOnline && wifiOnline;
++    const bool online = usbOnline || wifiOnline;
++    const Keys current = usbOnline ? usbKeys : wifiKeys;
++    if (reset || online != pending.online || wifi != pending.wifi || pending.changes.size() > 896) {
++        pending.changes.clear();
++        pending.reset = true;
++        delivered.reset();
++    }
++    pending.online = online;
++    pending.wifi = wifi;
++    const auto diff = current ^ delivered;
++    if (diff.any()) {
++        for (int i=0; i<128; ++i) if (diff[i] && !current[i]) pending.changes.push_back({i,false});
++        for (int i=0; i<128; ++i) if (diff[i] && current[i]) pending.changes.push_back({i,true});
++        delivered = current;
++    }
++}
++inline Frame poll() {
++    std::lock_guard<std::mutex> guard(inputLock);
++    Frame result;
++    result.online = pending.online; result.wifi = pending.wifi;
++    result.reset = pending.reset;
++    pending.reset = false;
++    result.changes.swap(pending.changes);
++    return result;
++}
++}
++extern "C" JNIEXPORT void JNICALL
++Java_com_oculus_MidiInput_event(JNIEnv*, jclass, jint n, jboolean down) {
++    using namespace practice;
++    std::lock_guard<std::mutex> guard(inputLock);
++    if (n < 0) {
++        usbKeys.reset();
++        if (n == -1) usbOnline = down;
++    } else if (usbOnline && n < 128) usbKeys.set(n,down);
++    publish(n == -2 && usbOnline);
++}
++extern "C" JNIEXPORT void JNICALL
++Java_com_oculus_WifiKeys_state(JNIEnv*, jclass, jlong low, jlong high, jboolean online) {
++    using namespace practice;
++    std::lock_guard<std::mutex> guard(inputLock);
++    wifiOnline = online;
++    wifiKeys = online ? Keys(static_cast<uint64_t>(low)) |
++        (Keys(static_cast<uint64_t>(high)) << 64) : Keys{};
++    publish();
++}
+diff --git a/XrSamples/XrPassthrough/Src/Object.cpp b/XrSamples/XrPassthrough/Src/Object.cpp
+index 18b4eb4..bb212cb 100644
+--- a/XrSamples/XrPassthrough/Src/Object.cpp
++++ b/XrSamples/XrPassthrough/Src/Object.cpp
+@@ -154,6 +154,7 @@ void Button::update(const std::vector<Rigid> &controllers) {
+     float currentPress = 0;
+     vec3 p1 = globalPos();
+     for(auto &c : controllers) {
++        if (!c.show) continue;
+         vec3 p2 = c.globalPos();
+         if(isColliding(c)) { //is pushing down from above
+             //calculate press distance
+@@ -222,6 +223,7 @@ void Slider::update(const std::vector<Rigid> &controllers) {
+     vec3 p1 = globalPos(pos + vec3{offset.x, 0, offset.z});
+     for(size_t i = 0; i < controllers.size(); i++) {
+         auto &c = controllers[i];
++        if (!c.show) continue;
+         vec3 p2 = c.globalPos();
+         if(isColliding(c)) { //is pushing down from above
+             //calculate press distance
+diff --git a/XrSamples/XrPassthrough/Src/Piarno.cpp b/XrSamples/XrPassthrough/Src/Piarno.cpp
+index 0b34fbc..63fe2ae 100644
+--- a/XrSamples/XrPassthrough/Src/Piarno.cpp
++++ b/XrSamples/XrPassthrough/Src/Piarno.cpp
+@@ -5,6 +5,10 @@
+ #include <sstream>
+ 
+ #include "Piarno.h"
++#include "MidiBridge.h"
++#include "PracticeBridge.h"
++#include "Alignment.h"
++#include <iomanip>
+ #include "Engine.h"
+ #include "XrPassthroughGl.h"
+ 
+@@ -12,6 +16,8 @@ using namespace global;
+ 
+ void Piarno::init() {
+     buildPiano();
++    log("P121 keys " + std::to_string(pianoKeys.size()) + " first " +
++        std::to_string(offset) + " last " + std::to_string(offset + numKeys - 1));
+ 
+     loadMidi(0);
+     createTiles();
+@@ -19,7 +25,7 @@ void Piarno::init() {
+     /// Build UI
+     //alignment guidelines
+     pianoOutline.geometry = engine->getGeometry(Mesh::wireframe);
+-    pianoOutline.pos = vec3{-widthWhite/2, 0, 0};
++    pianoOutline.pos = vec3{0, 0, 0};
+     pianoOutline.scl = pianoKeys.back().pos - pianoKeys.front().pos + vec3{widthWhite, 0.5, heightWhite};
+     pianoOutline.col = color{0, 0, 255, 255};
+     pianoScene.attach(pianoOutline);
+@@ -35,6 +41,11 @@ void Piarno::init() {
+     pauseButton.pressCol = color{0, 0, 0, 0}; //disable pressColor
+     pauseButton.label = "PLAY";
+     pianoScene.attach(pauseButton);
++    waitButton.geometry = engine->getGeometry(Mesh::cube);
++    waitButton.pos = pauseButton.pos + vec3{0, 0, 0.11f};
++    waitButton.scl = pauseButton.scl;
++    waitButton.label = "WAIT ON";
++    pianoScene.attach(waitButton);
+ 
+     off.x += 0.1;
+     timeline.geometry = engine->getGeometry(Mesh::cube);
+@@ -105,6 +116,53 @@ void Piarno::init() {
+ void Piarno::update() {
+     //buttons and UI
+     const auto &controllers = engine->getControllers();
++    auto frame = practice::poll();
++    online = frame.online;
++    wifi = frame.wifi;
++    if (frame.reset) gate.resetInput();
++    auto now = std::chrono::steady_clock::now();
++    double dt = std::min(0.05, std::chrono::duration<double>(now - lastFrame).count());
++    lastFrame = now;
++    const bool a=engine->isButtonPressed(IO::aButton);
++    const bool b=engine->isButtonPressed(IO::bButton);
++    const bool x=engine->isButtonPressed(IO::xButton);
++    const bool playEdge=a && !prevA, flipEdge=b && !prevB, centerEdge=x && !prevX;
++    prevA=a; prevB=b; prevX=x;
++    const auto& head=scene->headPosition;
++    const auto& forward=scene->headForward;
++    const bool aligning=engine->isButtonPressed(IO::rightTrigger) && engine->isButtonPressed(IO::leftTrigger);
++    if(scene->headValid && (!placed || centerEdge) &&
++        alignkeys::view(forward.x,forward.z,pianoScene.rot.y)){
++        const float yaw=pianoScene.rot.y;
++        pianoScene.pos=head-vec3{0.48f*std::sin(yaw),0.42f,0.48f*std::cos(yaw)};
++        placed=true;
++        log("Keyboard centered from headset");
++    }
++    if(aligning && scene->headValid && controllers[0].show && controllers[1].show){
++        auto l=controllers[0].pos, r=controllers[1].pos;
++        auto center=(l+r)/2;
++        if(alignkeys::fit(r.x-l.x,r.z-l.z,head.x-center.x,head.z-center.z,pianoScene.rot.y)){
++            pianoScene.pos=center;
++            pianoScene.pos.y-=0.05f;
++            placed=true;
++        }
++    }else if(flipEdge){
++        pianoScene.rot.y=std::remainder(pianoScene.rot.y+float(M_PI),float(2*M_PI));
++        log("Keyboard manually flipped");
++    }
++    if(frame.reset){lastKey=-1;feedback=0;}
++    feedback=std::max(0.0,feedback-dt);
++    for(const auto& change:frame.changes)if(change.down){
++        lastKey=change.note;feedback=1.25;
++        lastWrong=waitEnabled && !isPaused && gate.waiting(currentTime) && !gate.expected()[lastKey];
++    }
++    waitButton.update(controllers);
++    if (!aligning && waitButton.isPressed()) {
++        waitEnabled = !waitEnabled;
++        if (waitEnabled) gate.seek(currentTime);
++    }
++    waitButton.label = waitEnabled ? "WAIT ON" : "WAIT OFF";
++    waitButton.col = waitEnabled ? color{0,165,125,255} : color{110,110,110,255};
+     pauseButton.update(controllers);
+     timeline.update(controllers);
+     scrollSpeed.update(controllers);
+@@ -112,7 +170,7 @@ void Piarno::update() {
+     toggleOutline.update(controllers);
+     songListScroll.update(controllers);
+ 
+-    if (pauseButton.isPressed())
++    if (!aligning && (pauseButton.isPressed() || playEdge))
+         isPaused = !isPaused;
+ 
+     // make the pauseButton either red or green displaying the current `isPaused` state
+@@ -124,9 +182,10 @@ void Piarno::update() {
+         pauseButton.label = "PAUSE";
+     }
+ 
+-    if (timeline.isBeingPressed()) {
++    if (!aligning && timeline.isBeingPressed() && !playEdge) {
+         isPaused = true;
+         currentTime = timeline.get();
++        gate.seek(currentTime);
+     }
+     else {
+         timeline.set(currentTime);
+@@ -149,7 +208,7 @@ void Piarno::update() {
+     if(toggleOutline.isPressed())
+         pianoOutline.show = !pianoOutline.show;
+ 
+-    if(songListScroll.isReleased()) {
++    if(!aligning && songListScroll.isReleased()) {
+         songListScroll.set(round(songListScroll.get()));
+         loadMidi((size_t) round(songListScroll.get()));
+         createTiles();
+@@ -160,40 +219,101 @@ void Piarno::update() {
+         timeline.set(currentTime);
+     }
+ 
+-    //set piano position with controller
+-    auto ctrlL = controllers[0].pos;
+-    auto ctrlR = controllers[1].pos;
+-    if (engine->isButtonPressed(IO::rightTrigger) && engine->isButtonPressed(IO::leftTrigger)) {
+-        pianoScene.pos = (ctrlL + ctrlR) / 2;
+-        pianoScene.pos.y -= 0.05;
+-        pianoScene.rot.y = atan2(ctrlR.x - ctrlL.x, ctrlR.z - ctrlL.z) - M_PI/2;
++    auto request=transfer::take();
++    if(request) {
++        switch(request->op) {
++          case 1:
++            importTiles(request->data);
++            waitEnabled=true;
++            timeline.maxVal=importEnd;
++            // fall through
++          case 4:
++            isPaused=true; currentTime=0; gate.seek(0); timeline.set(0); break;
++          case 2: isPaused=false; break;
++          case 3: isPaused=true; break;
++        }
++    }
++    const double limit = imported ? importEnd : midi.getFileDurationInSeconds() + waitTimeBegin;
++    const double advance = isPaused ? 0.0 : dt * playbackSpeed.get();
++    currentTime = std::min(limit, gate.step(currentTime, advance,
++        !isPaused && waitEnabled, frame.changes));
++    if (currentTime >= limit && !isPaused) {
++        isPaused = true;
++        currentTime = 0;
++        gate.seek(0);
+     }
+ 
+-    //update time and tiles
+-    if(!isPaused)
+-        currentTime = std::min(currentTime + 1.0 / 72.0 * playbackSpeed.get(),
+-                               midi.getFileDurationInSeconds() + waitTimeBegin);
+-
++    if (wifi && !frame.changes.empty()) {
++        static unsigned hits=0, releases=0;
++        for (const auto& e : frame.changes) { if (e.down) ++hits; else ++releases; }
++        if (hits <= 10 || hits % 50 == 0)
++            log("WiFi input processed down " + std::to_string(hits) + " up " + std::to_string(releases));
++    }
+     updateTiles();
++    if(request){
++        std::ostringstream out;
++        out<<"OK "<<allTiles.size()<<" "<<gate.count()<<" "<<gate.completed()<<" "
++           <<int(currentTime*1000)<<" "<<(isPaused?"PAUSED":(waitEnabled && gate.waiting(currentTime)?"WAIT":"RUN"))
++           <<" "<<visibleCount<<" "<<(imported?1:0)<<" "<<(waitEnabled?1:0);
++        if(request->op==6){
++            out<<" placed="<<placed<<" yaw="<<pianoScene.rot.y
++               <<" head="<<scene->headValid<<" last="<<lastKey<<" held="<<gate.pressed().count()<<" goal=";
++            for(int n=0;n<128;n++)if(gate.expected()[n])out<<n<<",";
++        }
++        transfer::finish(request,out.str());
++    }
+ }
+ 
+ 
+ void Piarno::render() {
+     auto &mid = pianoKeys[pianoKeys.size()/2];
+-    engine->renderText("WELCOME TO",
++    const bool waiting=!isPaused && waitEnabled && gate.waiting(currentTime);
++    auto noteName=[](int n){
++        static const char* names[]={"C","DB","D","EB","E","F","GB","G","AB","A","BB","B"};
++        return std::string(names[n%12])+std::to_string(n/12-1);
++    };
++    std::string cue="PLAY";
++    if(waiting){
++        int count=0;
++        for(int i=0;i<128 && count<4;i++)if(gate.expected()[i]){
++            cue+=" "+noteName(i);++count;
++        }
++    }
++    engine->renderText(!online ? "NO MIDI" :
++        (isPaused ? (wifi ? "WIFI READY" : "USB READY") : (waiting ? cue : "MIDI ON")),
+                        mid.globalPos(mid.pos + vec3{0, 1.35f + sin(engine->getFrame() / 72.0f) * 0.05f, -2}),
+-                       vec3{0.27, 0.3, 0.3},
++                       vec3{0.14, 0.16, 0.16},
+                        pianoScene.rot,
+-                       color{200, 200, 200, 255});
+-
+-    engine->renderText("PIARNO",
++                       online ? color{80,255,190,255} : color{255,170,70,255});
++
++    std::string readout = imported ? "MIDI  " + std::to_string(gate.completed()) + " OF " + std::to_string(gate.count()) : "P121  73 KEYS";
++    const auto down = gate.pressed();
++    if (online && down.any()) {
++        readout = "MIDI";
++        int shown = 0;
++        for (int note = 0; note < 128 && shown < 5; ++note) {
++            if (!down[note]) continue;
++            readout += " " + std::to_string(note);
++            ++shown;
++        }
++    }
++    if(online && feedback>0 && lastKey>=0)
++        readout="YOU "+noteName(lastKey)+"  MIDI "+std::to_string(lastKey);
++    engine->renderText(readout,
+                        mid.globalPos(mid.pos + vec3{0, 1 + sin(engine->getFrame() / 72.0f) * 0.05f, -2}),
+-                       vec3{0.5, 0.5, 0.3},
++                       vec3{0.095, 0.11, 0.11},
+                        pianoScene.rot,
+-                       color{50, 50, 50, 255});
++                       feedback>0 ? (lastWrong ? color{255,115,100,255}:color{90,255,175,255}) : color{215, 230, 255, 255});
++    engine->renderText("A PLAY PAUSE   B FLIP   X CENTER",
++        mid.globalPos(mid.pos+vec3{0,0.60f,-2}),vec3{0.045f,0.055f,0.05f},
++        pianoScene.rot,color{230,240,255,240});
+ 
+     pianoScene.render();
+ 
++    if(imported) {
++        engine->renderText(isPaused ? "PAUSED   A START" : "IMPORTED MIDI",mid.globalPos(mid.pos+vec3{0,0.78f,-2}),
++            vec3{0.07,0.08,0.08},pianoScene.rot,color{100,220,255,255});
++    }
+     //render song list
+     {
+         float height = 0.05;
+@@ -205,7 +325,7 @@ void Piarno::render() {
+ 
+             color_t a = (1 - std::min(std::abs(songListScroll.get() - i) / (songListScroll.max / height / 1.5f), 1.0f)) * 255;
+             if (0 < a) {
+-                color c = i == round(songListScroll.get()) ?
++                color c = !imported && i == round(songListScroll.get()) ?
+                         color{50, 176, 255, a} : color{255, 255,255, a};
+                 engine->renderText(s, listPos, size, rot, c);
+             }
+@@ -263,17 +383,45 @@ void Piarno::buildPiano() {
+     }
+ 
+     //center
+-    float width = x;
++    float width = x - widthWhite; // span between first and last white-key centres
+     for(auto &k : pianoKeys) {
+         k.pos.x -= width/2;
+     }
+ }
+ 
++void Piarno::importTiles(const std::vector<int>& data) {
++    for(auto& t:allTiles) pianoScene.detach(&t.tile);
++    allTiles.clear();
++    allTiles.resize(data.size()/4);
++    gate.clear(); imported=true; importEnd=0;
++    for(size_t i=0;i<allTiles.size();i++){
++        auto& t=allTiles[i];
++        const int key=data[i*4+2]-offset;
++        t.key=key;
++        t.startTime=waitTimeBegin+data[i*4]/1000.0;
++        t.endTime=waitTimeBegin+data[i*4+1]/1000.0;
++        importEnd=std::max(importEnd,t.endTime+0.25);
++        gate.add(t.startTime,key+offset);
++        auto& o=t.tile;
++        o.geometry=engine->getGeometry(Mesh::rect);
++        o.pos=pianoKeys[key].pos;
++        o.pos.y=(isBlack(key)?blackHover:0)-keyPressDepth;
++        o.rot=vec3{M_PI/2,0,0};
++        o.scl=vec3{(isBlack(key)?widthBlack:widthWhite)-gap,1,1};
++        o.col=tileColor[(data[i*4+3]%(tileColor.size()/2))*2+(isBlack(key)?1:0)];
++        pianoScene.attach(o);
++    }
++    log("Imported tiles " + std::to_string(allTiles.size()));
++}
++
+ void Piarno::createTiles() {
++    imported=false;
+     // count the total number of key presses events (=notes being played)
++    gate.clear();
+     int keyPressNum = 0;
+     for (int i = 0; i < midi.getNumEvents(0); i++) {
+-        int command = midi[0][i][0];
++        if (midi[0][i].size() < 3) continue;
++        int command = midi[0][i][0] & 0xf0;
+         int velocity = midi[0][i][2];
+         if (command == 0x90 && velocity > 0) {
+             keyPressNum++;
+@@ -293,7 +441,8 @@ void Piarno::createTiles() {
+ 
+     int k = 0; //current key press
+     for (int i = 0; i < midi.getNumEvents(0); i++) {
+-        int command = midi[0][i][0];
++        if (midi[0][i].size() < 3) continue;
++        int command = midi[0][i][0] & 0xf0;
+         int key = midi[0][i][1] - offset;
+         int velocity = midi[0][i][2];
+ 
+@@ -308,6 +457,7 @@ void Piarno::createTiles() {
+ //                " at piano key: " + std::to_string(key) + " with vel = " + std::to_string(velocity));
+             allTiles[k].startTime = midi[0][i].seconds + waitTimeBegin;
+             allTiles[k].key = key;
++            gate.add(allTiles[k].startTime, key + offset);
+             currentTile[key] = &allTiles[k]; //register the currently active tile for this lane
+             k++;
+         } else if (command == 0x80 || command == 0x90 && velocity == 0) {
+@@ -358,17 +508,20 @@ void Piarno::createTiles() {
+ }
+ 
+ void Piarno::updateTiles() {
++    visibleCount=0;
+     keyHighlight.assign(numKeys, 0.0f);
+     std::vector<Object*> closestTile(numKeys, nullptr); //ptr to closest tile per key (including currently pressed)
+ 
+     for(auto &[tile, key, start, end] : allTiles) {
++        if (!tile.geometry) continue;
+         float startDist = distFromTime(start - currentTime); //distance in meters to start pos
+         float endDist = distFromTime(end - currentTime); //distance in meters to end pos
+ 
+-        tile.show = endDist > 0; //don't render if tile is already in the past
++        tile.show = endDist > 0 && startDist < 5.0f; //don't render if tile is already in the past
+         if(!tile.show)
+             continue;
+ 
++        ++visibleCount;
+         tile.scl.y = std::max(0.0f, endDist) - std::max(0.0f, startDist); //tile length
+         tile.pos.z = -heightWhite / 2 - (std::max(0.0f, startDist) + tile.scl.y / 2); //center of tile
+ 
+@@ -393,6 +546,17 @@ void Piarno::updateTiles() {
+ 
+         color t = closestTile[k] ? closestTile[k]->col : color{255, 0, 0, 255}; //target color
+         vec3 rgb = (isBlack(k) ? vec3{0,0,0} : vec3{255, 255, 255}) * (1-h) + vec3{(float)t.r(), (float)t.g(), (float)t.b()} * h;
++        const int note = k + offset;
++        const bool waiting = waitEnabled && !isPaused && gate.waiting(currentTime);
++        const bool target = waiting && gate.expected()[note];
++        if (target) rgb = vec3{255,190,35};
++        if (note==lastKey && feedback>1.0 && !target) {
++            rgb=lastWrong ? vec3{255,35,50} : vec3{30,255,130};
++        }
++        if (gate.pressed()[note]) {
++            rgb = waiting && !target ? vec3{255,35,50} : vec3{30,255,130};
++            h = 1;
++        }
+         c.setAll(R, color_t(rgb.x));
+         c.setAll(G, color_t(rgb.y));
+         c.setAll(B, color_t(rgb.z));
+@@ -407,6 +571,18 @@ float Piarno::distFromTime(double time) {
+ 
+ 
+ void Piarno::loadMidi(int i) {
++#ifdef PIARNO_INPUT_TEST
++    // Stationary input checks only. No song assets in the diagnostic APK.
++    midi.clear();
++    midi.setTicksPerQuarterNote(120);
++    for (int trial = 0; trial < 4; ++trial) {
++        const int tick = trial * 360;
++        midi.addNoteOn(0, tick, 0, 60, 80);
++        if (i == 1) midi.addNoteOn(0, tick, 0, 72, 80);
++        midi.addNoteOff(0, tick + 120, 0, 60);
++        if (i == 1) midi.addNoteOff(0, tick + 120, 0, 72);
++    }
++#else
+     std::stringstream file;
+ 
+     switch(i) {
+@@ -568,6 +744,7 @@ void Piarno::loadMidi(int i) {
+     }
+ 
+     midi = smf::MidiFile(file);
++#endif
+     //midi.absoluteTicks();
+     midi.joinTracks();
+     midi.doTimeAnalysis();
+diff --git a/XrSamples/XrPassthrough/Src/Piarno.h b/XrSamples/XrPassthrough/Src/Piarno.h
+index adcea1b..3b38be3 100644
+--- a/XrSamples/XrPassthrough/Src/Piarno.h
++++ b/XrSamples/XrPassthrough/Src/Piarno.h
+@@ -7,8 +7,13 @@
+ #include "Object.h"
+ #include "midi/MidiFile.h"
+ #include <unordered_map>
++#include <chrono>
++#include "WaitGate.h"
+ 
+ const std::vector<std::string> songs = {
++#ifdef PIARNO_INPUT_TEST
++    "ONE KEY", "TWO KEYS"
++#else
+     "Canon",
+     "2AM",
+     "Sweden",
+@@ -40,6 +45,7 @@ const std::vector<std::string> songs = {
+     "Let Her Go",
+     "Take On Me",
+     "Harry Potter"
++#endif
+ };
+ 
+ // Represents a falling tile of a note for song visualization
+@@ -66,6 +72,10 @@ private:
+     void buildPiano();
+     void loadMidi(int index);
+     void createTiles();
++    void importTiles(const std::vector<int>& data);
++    bool imported=false;
++    double importEnd=0;
++    int visibleCount=0;
+     void updateTiles();
+     float distFromTime(double time);
+ 
+@@ -73,7 +83,10 @@ private:
+     ObjectGroup pianoScene;
+     std::vector<Object> pianoKeys;
+     //int numKeys = 49, offset = 24+12;
+-    int numKeys = 88, offset = 12-3;
++    // Yamaha P-121: E1 through E7, 43 white keys.
++    static constexpr int offset = 28, numKeys = 73;
++    static_assert(offset + numKeys - 1 == 100);
++    static_assert(60 - offset == 32); // middle C is physical key 33
+     float widthWhite = 0.0236, widthBlack = 0.011;
+     float heightWhite = 0.126 + 0.01, heightBlack = 0.08 + 0.01;
+     float gap = 0.0005, blackHover = 0.006; //gap between keys and hover amount of black keys
+@@ -103,7 +116,14 @@ private:
+     Slider songListScroll;
+ 
+     bool isPaused = true;
+-    Button pauseButton;
++    bool placed=false, prevA=false, prevB=false, prevX=false;
++    int lastKey=-1;
++    double feedback=0;
++    bool lastWrong=false;
++    Button pauseButton, waitButton;
++    practice::Gate gate;
++    bool waitEnabled = true, online = false, wifi = false;
++    std::chrono::steady_clock::time_point lastFrame{};
+     Slider scrollSpeed{0.05, 0.2, 2}; //min default max of tile velocity, meters per second
+ 
+     Object pianoOutline; //to help aligning
+diff --git a/XrSamples/XrPassthrough/Src/PracticeBridge.h b/XrSamples/XrPassthrough/Src/PracticeBridge.h
+new file mode 100644
+index 0000000..9e41ee8
+--- /dev/null
++++ b/XrSamples/XrPassthrough/Src/PracticeBridge.h
+@@ -0,0 +1,39 @@
++#pragma once
++#include <jni.h>
++#include <condition_variable>
++#include <memory>
++#include <mutex>
++#include <vector>
++#include <string>
++namespace transfer {
++struct Request {
++    int op;
++    std::vector<jint> data;
++    std::string result;
++    std::condition_variable done;
++};
++inline std::mutex lock;
++inline std::shared_ptr<Request> pending;
++inline std::shared_ptr<Request> take(){
++    std::lock_guard<std::mutex> g(lock);
++    auto r=pending;pending.reset();return r;
++}
++inline void finish(const std::shared_ptr<Request>& r,const std::string& result){
++    std::lock_guard<std::mutex> g(lock);
++    r->result=result;r->done.notify_one();
++}
++}
++extern "C" JNIEXPORT jstring JNICALL
++Java_com_oculus_PracticeServer_request(JNIEnv* env,jclass,jint op,jintArray notes){
++    auto r=std::make_shared<transfer::Request>();
++    r->op=op;r->data.resize(env->GetArrayLength(notes));
++    if(!r->data.empty())env->GetIntArrayRegion(notes,0,r->data.size(),r->data.data());
++    std::unique_lock<std::mutex> g(transfer::lock);
++    if(transfer::pending)return env->NewStringUTF("BUSY");
++    transfer::pending=r;
++    if(!r->done.wait_for(g,std::chrono::seconds(3),[&]{return !r->result.empty();})){
++        if(transfer::pending==r)transfer::pending.reset();
++        return env->NewStringUTF("NOT_ACTIVE");
++    }
++    return env->NewStringUTF(r->result.c_str());
++}
+diff --git a/XrSamples/XrPassthrough/Src/WaitGate.h b/XrSamples/XrPassthrough/Src/WaitGate.h
+new file mode 100644
+index 0000000..9a6d314
+--- /dev/null
++++ b/XrSamples/XrPassthrough/Src/WaitGate.h
+@@ -0,0 +1,64 @@
++#pragma once
++#include <algorithm>
++#include <bitset>
++#include <vector>
++#include <cstdint>
++
++namespace practice {
++using Keys = std::bitset<128>;
++struct Change { int note; bool down; };
++struct Target { double time; Keys notes; };
++
++// All times are seconds on the same clock as the visible tiles.
++class Gate {
++    std::vector<Target> targets;
++    size_t next = 0;
++    Keys fresh, held;
++    bool matched = false;
++public:
++    void clear() { targets.clear(); next = 0; resetInput(); }
++    void resetInput() { held.reset(); fresh.reset(); matched = false; }
++    void add(double time, int note) { // chronological input
++        if (note < 0 || note > 127) return;
++        if (targets.empty() || time - targets.back().time > 0.030)
++            targets.push_back({time, {}});
++        targets.back().notes.set(note);
++    }
++    void seek(double time) {
++        next = std::lower_bound(targets.begin(), targets.end(), time - 0.00001,
++            [](const Target& t, double x){ return t.time < x; }) - targets.begin();
++        fresh.reset(); matched = false;
++    }
++    size_t completed() const { return next; }
++    size_t count() const { return targets.size(); }
++    Keys expected() const { return next < targets.size() ? targets[next].notes : Keys{}; }
++    Keys pressed() const { return held; }
++    bool waiting(double time) const {
++        return next < targets.size() && time >= targets[next].time;
++    }
++    double step(double now, double delta, bool active, const std::vector<Change>& input) {
++        const double end = now + delta;
++        const bool armed = active && next < targets.size() && end + 0.10 >= targets[next].time;
++        const Keys required = expected();
++        for (const Change& e : input) {
++            if (e.note < 0 || e.note >= 128) continue;
++            if (!e.down) { held.reset(e.note); fresh.reset(e.note); }
++            else if (!held[e.note]) {
++                held.set(e.note);
++                if (armed) fresh.set(e.note);
++            }
++            // Latch a short strike even when note-off arrives in the same render frame.
++            if (armed && (fresh & required) == required && held == required) matched = true;
++            if (armed && (held & ~required).any()) matched = false;
++        }
++        if (!active) { fresh.reset(); matched = false; return end; }
++        if (!waiting(end)) return end;
++        const double stop = targets[next].time;
++        if (matched) {
++            ++next; matched = false; fresh.reset();
++            return next < targets.size() ? std::min(end, targets[next].time) : end;
++        }
++        return stop;
++    }
++};
++}
+diff --git a/XrSamples/XrPassthrough/Src/XrPassthrough.cpp b/XrSamples/XrPassthrough/Src/XrPassthrough.cpp
+index 3275888..cc808ba 100644
+--- a/XrSamples/XrPassthrough/Src/XrPassthrough.cpp
++++ b/XrSamples/XrPassthrough/Src/XrPassthrough.cpp
+@@ -1155,6 +1155,19 @@ void android_main(struct android_app* androidApp) {
+             OXR(xrLocateSpace(
+                 app.HeadSpace, app.LocalSpace, frameState.predictedDisplayTime, &loc));
+             xfLocalFromHead = loc.pose;
++            auto& sc=app.appRenderer.scene;
++            const auto valid=XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
++            sc.headValid=(loc.locationFlags & valid)==valid;
++            if(sc.headValid){
++                const auto pose=OvrFromXr(loc.pose);
++                sc.headPosition=pose.Translation;
++                sc.headForward=pose.Rotation.Rotate(OVR::Vector3f(0,0,-1));
++                // Looking down at the piano: the horizontal right axis is better conditioned.
++                if(sc.headForward.x*sc.headForward.x+sc.headForward.z*sc.headForward.z<0.12f){
++                    auto right=pose.Rotation.Rotate(OVR::Vector3f(1,0,0));
++                    sc.headForward=OVR::Vector3f(right.z,0,-right.x);
++                }
++            }
+         }
+ 
+         XrViewState viewState = {XR_TYPE_VIEW_STATE, NULL};
+diff --git a/XrSamples/XrPassthrough/Src/XrPassthroughGl.h b/XrSamples/XrPassthrough/Src/XrPassthroughGl.h
+index 85f79ec..cdf5976 100644
+--- a/XrSamples/XrPassthrough/Src/XrPassthroughGl.h
++++ b/XrSamples/XrPassthrough/Src/XrPassthroughGl.h
+@@ -144,6 +144,8 @@ struct Scene {
+     std::vector<Geometry> geometries;
+ 
+     float clearColor[4];
++    bool headValid=false;
++    OVR::Vector3f headPosition{0,0,0}, headForward{0,0,-1};
+     TrackedController trackedController[4]; // left aim, left grip, right aim, right grip
+ 
+     // States for all defined pressing actions
+diff --git a/XrSamples/XrPassthrough/java/com/oculus/MidiInput.java b/XrSamples/XrPassthrough/java/com/oculus/MidiInput.java
+new file mode 100644
+index 0000000..bbcb82f
+--- /dev/null
++++ b/XrSamples/XrPassthrough/java/com/oculus/MidiInput.java
+@@ -0,0 +1,88 @@
++package com.oculus;
++
++import android.content.Context;
++import android.media.midi.*;
++import android.os.Handler;
++import android.os.Looper;
++import android.util.Log;
++import java.io.Closeable;
++import java.io.IOException;
++
++final class MidiInput extends MidiManager.DeviceCallback {
++    private static native void event(int note, boolean down);
++    private final Handler main = new Handler(Looper.getMainLooper());
++    private final MidiManager manager;
++    private int generation, selected = -1;
++    private boolean running;
++    private MidiDevice device;
++    private MidiOutputPort port;
++    private Receiver receiver;
++
++    private static final class Receiver extends MidiReceiver {
++        private final MidiParser parser = new MidiParser(MidiInput::event);
++        private boolean active = true;
++        @Override public synchronized void onSend(byte[] data, int off, int len, long time) {
++            if (active) parser.feed(data, off, len);
++        }
++        @Override public synchronized void onFlush() { if (active) parser.reset(); }
++        synchronized void stop() { active = false; }
++    }
++
++    MidiInput(Context context) { manager = (MidiManager)context.getSystemService(Context.MIDI_SERVICE); }
++    void start() {
++        if (running || manager == null) return;
++        running = true;
++        manager.registerDeviceCallback(this, main);
++        scan();
++    }
++    void stop() {
++        if (!running) return;
++        running = false;
++        manager.unregisterDeviceCallback(this);
++        main.removeCallbacksAndMessages(null);
++        disconnect();
++    }
++    private static void close(Closeable c) {
++        try { if (c != null) c.close(); }
++        catch (IOException e) { Log.w("piARnoMIDI", "close", e); }
++    }
++    private void disconnect() {
++        ++generation;
++        if (receiver != null) receiver.stop();
++        close(port); close(device);
++        receiver = null; port = null; device = null; selected = -1;
++        event(-1, false);
++    }
++    @Override public void onDeviceAdded(MidiDeviceInfo info) { scan(); }
++    @Override public void onDeviceRemoved(MidiDeviceInfo info) {
++        if (info.getId() == selected) { disconnect(); scan(); }
++    }
++    private void scan() {
++        if (!running || selected != -1) return;
++        for (MidiDeviceInfo info : manager.getDevices()) {
++            if (info.getType() != MidiDeviceInfo.TYPE_USB || info.getOutputPortCount() < 1) continue;
++            selected = info.getId();
++            final int ticket = ++generation;
++            try {
++                manager.openDevice(info, d -> {
++                    if (!running || ticket != generation) { close(d); return; }
++                    device = d;
++                    if (d != null) port = d.openOutputPort(0);
++                    if (port == null) { retry(); return; }
++                    receiver = new Receiver();
++                    event(-1, true);
++                    port.connect(receiver);
++                    Log.i("piARnoMIDI", "USB MIDI input connected");
++                }, main);
++            } catch (SecurityException | IllegalArgumentException e) {
++                Log.w("piARnoMIDI", "open", e);
++                retry();
++            }
++            return;
++        }
++    }
++    private void retry() {
++        disconnect();
++        main.postDelayed(this::scan, 2000);
++    }
++}
+diff --git a/XrSamples/XrPassthrough/java/com/oculus/MidiParser.java b/XrSamples/XrPassthrough/java/com/oculus/MidiParser.java
+new file mode 100644
+index 0000000..483acca
+--- /dev/null
++++ b/XrSamples/XrPassthrough/java/com/oculus/MidiParser.java
+@@ -0,0 +1,44 @@
++package com.oculus;
++
++// MIDI 1.0 byte stream. Running status and partial messages survive packet boundaries.
++final class MidiParser {
++    interface Sink { void send(int note, boolean down); }
++    private final Sink sink;
++    private int status, first = -1;
++    private final int[] channels = new int[128];
++    MidiParser(Sink sink) { this.sink = sink; }
++    void feed(byte[] data, int start, int count) {
++        for (int i = start; i < start + count; ++i) {
++            int b = data[i] & 255;
++            if (b >= 248) {
++                if (b == 255) reset();
++                continue;
++            }
++            if (b >= 128) {
++                status = b < 240 ? b : 0;
++                first = -1;
++                continue;
++            }
++            int kind = status >> 4;
++            if (kind == 0 || kind == 12 || kind == 13) continue;
++            if (first < 0) { first = b; continue; }
++            int n = first, mask = 1 << (status & 15);
++            first = -1;
++            if (kind == 8 || kind == 9) {
++                change(n, mask, kind == 9 && b > 0);
++            } else if (kind == 11 && (n == 120 || n >= 123)) {
++                for (int k = 0; k < 128; ++k) change(k, mask, false);
++            }
++        }
++    }
++    void reset() {
++        java.util.Arrays.fill(channels, 0);
++        status = 0; first = -1;
++        sink.send(-2, false);
++    }
++    private void change(int n, int mask, boolean down) {
++        int before = channels[n];
++        channels[n] = down ? before | mask : before & ~mask;
++        if ((before == 0) != (channels[n] == 0)) sink.send(n, channels[n] != 0);
++    }
++}
+diff --git a/XrSamples/XrPassthrough/java/com/oculus/NativeActivity.java b/XrSamples/XrPassthrough/java/com/oculus/NativeActivity.java
+index e8992db..60db483 100644
+--- a/XrSamples/XrPassthrough/java/com/oculus/NativeActivity.java
++++ b/XrSamples/XrPassthrough/java/com/oculus/NativeActivity.java
+@@ -21,6 +21,22 @@ package com.oculus;
+  * libraries have circular dependencies.
+  */
+ public class NativeActivity extends android.app.NativeActivity {
++  private MidiInput input;
++  private WifiKeys wifi;
++  private PracticeServer practice;
++  @Override protected void onResume() {
++    super.onResume();
++    if (input == null) input = new MidiInput(this);
++    input.start();
++    if (practice == null) { practice = new PracticeServer(); practice.start(); }
++    if (wifi == null) { wifi = new WifiKeys(); wifi.start(); }
++  }
++  @Override protected void onPause() {
++    if (practice != null) { practice.shutdown(); practice = null; }
++    if (wifi != null) { wifi.shutdown(); wifi = null; }
++    if (input != null) input.stop();
++    super.onPause();
++  }
+   static {
+     System.loadLibrary("openxr_loader");
+     System.loadLibrary("xrpassthrough");
+diff --git a/XrSamples/XrPassthrough/java/com/oculus/PracticeServer.java b/XrSamples/XrPassthrough/java/com/oculus/PracticeServer.java
+new file mode 100644
+index 0000000..0629eb7
+--- /dev/null
++++ b/XrSamples/XrPassthrough/java/com/oculus/PracticeServer.java
+@@ -0,0 +1,52 @@
++package com.oculus;
++import android.util.Log;
++import java.io.*;
++import java.net.*;
++import java.nio.*;
++import java.nio.charset.StandardCharsets;
++
++// One small, bounded request at a time. A reply is produced by the XR update loop.
++final class PracticeServer extends Thread {
++    private static native String request(int command, int[] notes);
++    private volatile boolean done;
++    private volatile ServerSocket listener;
++    private volatile Socket active;
++    PracticeServer(){ super("PracticeServer"); }
++    void shutdown(){
++        done=true;
++        try { if(listener!=null)listener.close(); } catch(IOException ignored){}
++        try { if(active!=null)active.close(); } catch(IOException ignored){}
++    }
++    @Override public void run(){
++        try(ServerSocket server=new ServerSocket()){
++            listener=server;
++            server.setReuseAddress(true);
++            server.bind(new InetSocketAddress(39422),3);
++            Log.i("PianoImport","Ready");
++            while(!done){
++                try(Socket s=server.accept()){
++                    active=s;
++                    if(done || !s.getInetAddress().isSiteLocalAddress())continue;
++                    s.setSoTimeout(3500);
++                    DataInputStream in=new DataInputStream(new BufferedInputStream(s.getInputStream()));
++                    if(Long.reverseBytes(in.readLong())!=PairId.A || Long.reverseBytes(in.readLong())!=PairId.B)continue;
++                    int op=in.readUnsignedByte(),n=in.readInt();
++                    if(op<1 || op>6 || (op==1 ? n<=0 || n>12000 : n!=0))continue;
++                    int[] notes=new int[n*4];
++                    int prev=0;
++                    for(int i=0;i<n;i++){
++                        int start=in.readInt(),end=in.readInt(),key=in.readUnsignedByte(),part=in.readUnsignedByte();
++                        if(start<prev || end<=start || end>7200000 || key<28 || key>100)throw new IOException("Invalid event");
++                        prev=start;
++                        notes[i*4]=start; notes[i*4+1]=end; notes[i*4+2]=key; notes[i*4+3]=part;
++                    }
++                    if(done)break;
++                    String result=request(op,notes);
++                    s.getOutputStream().write((result+"\n").getBytes(StandardCharsets.US_ASCII));
++                    if(op!=5)Log.i("PianoImport",result);
++                }catch(IOException e){if(!done)Log.w("PianoImport","Transfer interrupted");}
++                finally {active=null;}
++            }
++        }catch(IOException e){if(!done)Log.e("PianoImport","Receiver unavailable",e);}
++    }
++}
+diff --git a/XrSamples/XrPassthrough/java/com/oculus/WifiKeys.java b/XrSamples/XrPassthrough/java/com/oculus/WifiKeys.java
+new file mode 100644
+index 0000000..02770f6
+--- /dev/null
++++ b/XrSamples/XrPassthrough/java/com/oculus/WifiKeys.java
+@@ -0,0 +1,72 @@
++package com.oculus;
++
++import android.os.SystemClock;
++import android.util.Log;
++import java.net.*;
++import java.nio.*;
++
++import java.io.IOException;
++
++// Private LAN, unicast only. A per-build pair ID prevents accidental cross-talk.
++final class WifiKeys extends Thread {
++    private static final String TAG = "PianoWiFi";
++    private static native void state(long low, long high, boolean online);
++    private volatile boolean quit;
++    private volatile DatagramSocket socket;
++    private long session, seq, lastSeen, low, high;
++    private int downs, ups;
++    private boolean linked;
++    WifiKeys() { super(TAG); }
++    void shutdown() {
++        quit = true;
++        DatagramSocket s = socket;
++        if (s != null) s.close();
++        try { join(350); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
++    }
++    private void drop() {
++        if (linked) {
++            state(0,0,false);
++            Log.i(TAG,"Offline down=" + downs + " up=" + ups);
++        }
++        linked = false; low = high = 0;
++    }
++    @Override public void run() {
++        byte[] data = new byte[64];
++        ByteBuffer buf = ByteBuffer.wrap(data).order(ByteOrder.LITTLE_ENDIAN);
++        DatagramPacket p = new DatagramPacket(data, data.length);
++        try (DatagramSocket sock = new DatagramSocket(39421)) {
++            socket = sock;
++            sock.setSoTimeout(150);
++            Log.i(TAG,"Receiver ready");
++            while (!quit) {
++                p.setLength(data.length);
++                boolean received = true;
++                try { sock.receive(p); } catch (SocketTimeoutException e) { received = false; }
++                long now = SystemClock.elapsedRealtime();
++                if (now - lastSeen > 900) { drop(); session = seq = 0; }
++                if (!received || quit || p.getLength()!=49 || !p.getAddress().isSiteLocalAddress()) continue;
++                if (buf.getLong(0)!=PairId.A || buf.getLong(8)!=PairId.B) continue;
++                long id = buf.getLong(16), n = buf.getLong(24);
++                if (id == 0 || n <= 0 || (session != 0 && id != session) || n <= seq) continue;
++                if (session != id) { downs = ups = 0; }
++                session = id; seq = n; lastSeen = now;
++                if (data[48] == 0) drop();
++                else {
++                    long a = buf.getLong(32), b = buf.getLong(40);
++                    if (!linked) Log.i(TAG, "WiFi MIDI online");
++                    if (!linked || low != a || high != b) {
++                        downs += Long.bitCount(a & ~low) + Long.bitCount(b & ~high);
++                        ups += Long.bitCount(low & ~a) + Long.bitCount(high & ~b);
++                        low = a; high = b;
++                        state(a,b,true);
++                        linked = true;
++                    }
++                }
++                buf.putInt(32,downs); buf.putInt(36,ups);
++                p.setLength(40);
++                try { sock.send(p); } catch (IOException ignored) {}
++            }
++        } catch (IOException e) { if (!quit) Log.e(TAG,"Receive failed",e); }
++        finally { drop(); }
++    }
++}
