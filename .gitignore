@@ -1,0 +1,6 @@
+*.jks
+*.keystore
+pair.bin
+PairId.java
+PairId.cs
+*.apk.idsig
