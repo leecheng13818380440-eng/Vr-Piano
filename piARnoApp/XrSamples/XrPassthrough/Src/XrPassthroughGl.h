@@ -3,6 +3,7 @@
 #include <GLES3/gl3.h>
 #include "OVR_Math.h"
 #include <vector>
+#include <deque>
 #include <openxr/openxr.h>
 
 #ifndef NUM_EYES
@@ -144,6 +145,14 @@ struct Scene {
     std::vector<Geometry> geometries;
 
     float clearColor[4];
+    struct OriginChange {
+        XrTime time;
+        bool valid;
+        OVR::Posef newFromOld;
+    };
+    std::deque<OriginChange> originChanges;
+    XrTime displayTime = 0;
+    bool placementInputActive = false;
     bool headValid=false;
     OVR::Vector3f headPosition{0,0,0}, headForward{0,0,-1};
     TrackedController trackedController[4]; // left aim, left grip, right aim, right grip

@@ -126,8 +126,37 @@ void Piarno::update() {
     const bool a=engine->isButtonPressed(IO::aButton);
     const bool b=engine->isButtonPressed(IO::bButton);
     const bool x=engine->isButtonPressed(IO::xButton);
-    const bool playEdge=a && !prevA, flipEdge=b && !prevB, centerEdge=x && !prevX;
-    prevA=a; prevB=b; prevX=x;
+    const bool playEdge=a && !prevA, flipEdge=b && !prevB;
+    prevA=a; prevB=b;
+    // A resumed or reconnected controller may already report a held button.
+    bool centerEdge=false;
+    if (!scene->placementInputActive || !scene->headValid) {
+        centerArmed=false;
+        centerHeld=0;
+    } else if (!x) {
+        centerArmed=true;
+        centerHeld=0;
+    } else if (centerArmed) {
+        centerHeld+=dt;
+        if (centerHeld>=0.65) {
+            centerEdge=true;
+            centerArmed=false;
+        }
+    }
+    while (!scene->originChanges.empty() && scene->originChanges.front().time<=scene->displayTime) {
+        auto change=scene->originChanges.front();
+        scene->originChanges.pop_front();
+        if (placed && change.valid) {
+            const float yaw=pianoScene.rot.y;
+            const auto direction=change.newFromOld.Rotation.Rotate(vec3{-std::sin(yaw),0,-std::cos(yaw)});
+            pianoScene.pos=change.newFromOld.Transform(pianoScene.pos);
+            placed=alignkeys::view(direction.x,direction.z,pianoScene.rot.y);
+            log("LOCAL origin changed: transformed keyboard placement");
+        } else {
+            placed=false;
+            log("LOCAL origin lost: waiting for headset placement");
+        }
+    }
     const auto& head=scene->headPosition;
     const auto& forward=scene->headForward;
     const bool aligning=engine->isButtonPressed(IO::rightTrigger) && engine->isButtonPressed(IO::leftTrigger);
@@ -136,7 +165,7 @@ void Piarno::update() {
         const float yaw=pianoScene.rot.y;
         pianoScene.pos=head-vec3{0.48f*std::sin(yaw),0.42f,0.48f*std::cos(yaw)};
         placed=true;
-        log("Keyboard centered from headset");
+        log(centerEdge ? "Keyboard centered: held X" : "Keyboard centered: initial or recovered origin");
     }
     if(aligning && scene->headValid && controllers[0].show && controllers[1].show){
         auto l=controllers[0].pos, r=controllers[1].pos;
@@ -256,7 +285,7 @@ void Piarno::update() {
            <<int(currentTime*1000)<<" "<<(isPaused?"PAUSED":(waitEnabled && gate.waiting(currentTime)?"WAIT":"RUN"))
            <<" "<<visibleCount<<" "<<(imported?1:0)<<" "<<(waitEnabled?1:0);
         if(request->op==6){
-            out<<" placed="<<placed<<" yaw="<<pianoScene.rot.y
+            out<<" placed="<<placed<<" pos="<<pianoScene.pos.x<<","<<pianoScene.pos.y<<","<<pianoScene.pos.z<<" yaw="<<pianoScene.rot.y
                <<" head="<<scene->headValid<<" last="<<lastKey<<" held="<<gate.pressed().count()<<" goal=";
             for(int n=0;n<128;n++)if(gate.expected()[n])out<<n<<",";
         }

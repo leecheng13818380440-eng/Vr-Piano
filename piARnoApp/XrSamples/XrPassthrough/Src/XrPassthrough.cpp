@@ -434,10 +434,15 @@ void App::HandleXrEvents() {
                     perf_settings_event->fromLevel,
                     perf_settings_event->toLevel);
             } break;
-            case XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING:
-                ALOGV(
-                    "xrPollEvent: received XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING event");
+            case XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING: {
+                const auto& change = *reinterpret_cast<const XrEventDataReferenceSpaceChangePending*>(baseEventHeader);
+                if (change.session == Session && change.referenceSpaceType == XR_REFERENCE_SPACE_TYPE_LOCAL) {
+                    OVR::Posef newFromOld;
+                    if (change.poseValid) newFromOld = OvrFromXr(change.poseInPreviousSpace).Inverted();
+                    appRenderer.scene.originChanges.push_back({change.changeTime, change.poseValid != 0, newFromOld});
+                }
                 break;
+            }
             case XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED: {
                 const XrEventDataSessionStateChanged* session_state_changed_event =
                     (XrEventDataSessionStateChanged*)(baseEventHeader);
@@ -1157,6 +1162,8 @@ void android_main(struct android_app* androidApp) {
             xfLocalFromHead = loc.pose;
             auto& sc=app.appRenderer.scene;
             const auto valid=XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+            sc.displayTime = frameState.predictedDisplayTime;
+            sc.placementInputActive = app.Focused && xButtonPressState.isActive;
             sc.headValid=(loc.locationFlags & valid)==valid;
             if(sc.headValid){
                 const auto pose=OvrFromXr(loc.pose);
@@ -1326,7 +1333,10 @@ void android_main(struct android_app* androidApp) {
             proj_view.subImage.imageArrayIndex = eye;
         }
 
-        app.Layers[app.LayerCount++].Projection = proj_layer;
+        const auto validViews = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
+        if (app.appRenderer.scene.headValid && projectionCountOutput == NUM_EYES &&
+            (viewState.viewStateFlags & validViews) == validViews)
+            app.Layers[app.LayerCount++].Projection = proj_layer;
 
         // Compose the layers for this frame.
         const XrCompositionLayerBaseHeader* layers[MaxLayerCount] = {};
@@ -1338,7 +1348,7 @@ void android_main(struct android_app* androidApp) {
         endFrameInfo.type = XR_TYPE_FRAME_END_INFO;
         endFrameInfo.displayTime = frameState.predictedDisplayTime;
         endFrameInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-        endFrameInfo.layerCount = app.LayerCount;
+        endFrameInfo.layerCount = frameState.shouldRender ? app.LayerCount : 0;
         endFrameInfo.layers = layers;
 
         OXR(xrEndFrame(app.Session, &endFrameInfo));

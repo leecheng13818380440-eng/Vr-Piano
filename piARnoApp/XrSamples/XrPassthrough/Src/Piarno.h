@@ -116,7 +116,9 @@ private:
     Slider songListScroll;
 
     bool isPaused = true;
-    bool placed=false, prevA=false, prevB=false, prevX=false;
+    bool placed=false, prevA=false, prevB=false;
+    bool centerArmed=false;
+    double centerHeld=0;
     int lastKey=-1;
     double feedback=0;
     bool lastWrong=false;
