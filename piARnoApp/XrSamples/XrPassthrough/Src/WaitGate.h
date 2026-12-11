@@ -6,7 +6,7 @@
 
 namespace practice {
 using Keys = std::bitset<128>;
-struct Change { int note; bool down; };
+struct Change { int note; bool down; double receivedAt = 0; };
 struct Target { double time; Keys notes; };
 
 // All times are seconds on the same clock as the visible tiles.

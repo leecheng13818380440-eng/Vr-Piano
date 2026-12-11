@@ -14,10 +14,24 @@
 
 using namespace global;
 
+namespace {
+constexpr int middleC = 60;
+constexpr int startGhostCommand = 7;
+
+std::string noteName(int note) {
+    static const char* names[] = {"C", "DB", "D", "EB", "E", "F", "GB", "G", "AB", "A", "BB", "B"};
+    return std::string(names[note % 12]) + std::to_string(note / 12 - 1);
+}
+}
+
 void Piarno::init() {
     buildPiano();
     log("P121 keys " + std::to_string(pianoKeys.size()) + " first " +
         std::to_string(offset) + " last " + std::to_string(offset + numKeys - 1));
+    ghostPad.geometry = engine->getGeometry(Mesh::rect);
+    ghostPad.rot = {float(M_PI / 2), 0, 0};
+    ghostPad.scl = {widthWhite - 2 * gap, .038f, 1.f};
+    ghostPad.col = color{170, 125, 255, 165};
 
     loadMidi(0);
     createTiles();
@@ -122,6 +136,7 @@ void Piarno::update() {
     if (frame.reset) gate.resetInput();
     auto now = std::chrono::steady_clock::now();
     double dt = std::min(0.05, std::chrono::duration<double>(now - lastFrame).count());
+    const double nowSeconds = std::chrono::duration<double>(now.time_since_epoch()).count();
     lastFrame = now;
     const bool a=engine->isButtonPressed(IO::aButton);
     const bool b=engine->isButtonPressed(IO::bButton);
@@ -143,17 +158,21 @@ void Piarno::update() {
             centerArmed=false;
         }
     }
+    bool placementChanged = false;
     while (!scene->originChanges.empty() && scene->originChanges.front().time<=scene->displayTime) {
         auto change=scene->originChanges.front();
         scene->originChanges.pop_front();
+        placementChanged = true;
         if (placed && change.valid) {
             const float yaw=pianoScene.rot.y;
             const auto direction=change.newFromOld.Rotation.Rotate(vec3{-std::sin(yaw),0,-std::cos(yaw)});
             pianoScene.pos=change.newFromOld.Transform(pianoScene.pos);
             placed=alignkeys::view(direction.x,direction.z,pianoScene.rot.y);
+            keyboardAligned = keyboardAligned && placed;
             log("LOCAL origin changed: transformed keyboard placement");
         } else {
             placed=false;
+            keyboardAligned = false;
             log("LOCAL origin lost: waiting for headset placement");
         }
     }
@@ -165,6 +184,8 @@ void Piarno::update() {
         const float yaw=pianoScene.rot.y;
         pianoScene.pos=head-vec3{0.48f*std::sin(yaw),0.42f,0.48f*std::cos(yaw)};
         placed=true;
+        placementChanged = true;
+        keyboardAligned = false;
         log(centerEdge ? "Keyboard centered: held X" : "Keyboard centered: initial or recovered origin");
     }
     if(aligning && scene->headValid && controllers[0].show && controllers[1].show){
@@ -174,9 +195,13 @@ void Piarno::update() {
             pianoScene.pos=center;
             pianoScene.pos.y-=0.05f;
             placed=true;
+            placementChanged = true;
+            if (!keyboardAligned) log("Keyboard calibrated: both triggers");
+            keyboardAligned = true;
         }
     }else if(flipEdge){
         pianoScene.rot.y=std::remainder(pianoScene.rot.y+float(M_PI),float(2*M_PI));
+        placementChanged = true;
         log("Keyboard manually flipped");
     }
     if(frame.reset){lastKey=-1;feedback=0;}
@@ -185,6 +210,107 @@ void Piarno::update() {
         lastKey=change.note;feedback=1.25;
         lastWrong=waitEnabled && !isPaused && gate.waiting(currentTime) && !gate.expected()[lastKey];
     }
+
+    const bool ghostToggle = playEdge && !aligning && scene->practiceVisible &&
+                             engine->isButtonPressed(IO::rightSqueeze);
+    if (ghostToggle && ghostLesson.active()) endGhost();
+    else if (ghostToggle || (playEdge && !aligning && scene->practiceVisible && ghostLesson.active()))
+        beginGhost();
+    if (!ghostLesson.active())
+        updateSongControls(controllers, aligning, playEdge && !ghostToggle);
+
+    auto request = transfer::take();
+    if (request) {
+        if (request->op >= 1 && request->op <= 4) endGhost();
+        switch (request->op) {
+            case 1:
+                importTiles(request->data);
+                waitEnabled = true;
+                timeline.maxVal = importEnd;
+                [[fallthrough]];
+            case 4:
+                isPaused = true;
+                currentTime = 0;
+                gate.seek(0);
+                timeline.set(0);
+                break;
+            case 2: isPaused = false; break;
+            case 3: isPaused = true; break;
+            case startGhostCommand: beginGhost(); break;
+        }
+    }
+
+    if (ghostLesson.active()) {
+        const bool ready = keyboardAligned && scene->headValid && scene->practiceVisible && !aligning;
+        updateGhost(nowSeconds, dt, ready, frame.reset || placementChanged, frame.changes);
+    } else {
+        auto& hands = engine->hands;
+        auto& demo = hands.demo;
+        const int previousSide = demo.side, previousFinger = demo.finger;
+        const bool previousBones = demo.skeleton;
+        demo.update(scene->demoInputActive && !aligning && placed,
+                    engine->isButtonPressed(IO::yButton), dt, !isPaused);
+        demoKey = -1;
+        if (demo.side) {
+            // Thumb on middle C for either hand. Follow keyboard calibration and recentering.
+            const int thumb = middleC - offset;
+            hands.spacing = widthWhite;
+            hands.demoTransform = translate(pianoScene.pos) * rotate(pianoScene.rot)
+                                * translate({pianoKeys[thumb].pos.x, 0, 0});
+            if (demo.finger) {
+                demoKey = thumb;
+                for (int i = 1; i < demo.finger; ++i) {
+                    do { demoKey += demo.side == 1 ? 1 : -1; } while (isBlack(demoKey));
+                }
+            }
+        }
+        if (previousSide != demo.side || previousFinger != demo.finger || previousBones != demo.skeleton)
+            log("FingerDemo side=" + std::to_string(demo.side) + " finger=" + std::to_string(demo.finger)
+                + " key=" + std::to_string(demoKey) + " bones=" + std::to_string(demo.skeleton));
+    }
+
+    const double limit = imported ? importEnd : midi.getFileDurationInSeconds() + waitTimeBegin;
+    const double advance = isPaused ? 0.0 : dt * playbackSpeed.get();
+    currentTime = std::min(limit, gate.step(currentTime, advance,
+        !isPaused && waitEnabled, frame.changes));
+    if (currentTime >= limit && !isPaused) {
+        isPaused = true;
+        currentTime = 0;
+        gate.seek(0);
+    }
+
+    if (wifi && !frame.changes.empty()) {
+        static unsigned hits=0, releases=0;
+        for (const auto& e : frame.changes) { if (e.down) ++hits; else ++releases; }
+        if (hits <= 10 || hits % 50 == 0)
+            log("WiFi input processed down " + std::to_string(hits) + " up " + std::to_string(releases));
+    }
+    if (ghostLesson.active() && keyboardAligned && !aligning)
+        visibleCount = 0;
+    else
+        updateTiles();
+    if (request) {
+        std::ostringstream out;
+        out << "OK " << allTiles.size() << " " << gate.count() << " " << gate.completed() << " "
+            << int(currentTime * 1000) << " " << (isPaused ? "PAUSED" : (waitEnabled && gate.waiting(currentTime) ? "WAIT" : "RUN"))
+            << " " << visibleCount << " " << (imported ? 1 : 0) << " " << (waitEnabled ? 1 : 0);
+        if (request->op == 6 || request->op == startGhostCommand) {
+            out << " placed=" << placed << " pos=" << pianoScene.pos.x << "," << pianoScene.pos.y << "," << pianoScene.pos.z
+                << " yaw=" << pianoScene.rot.y << " head=" << scene->headValid << " last=" << lastKey
+                << " held=" << gate.pressed().count() << " goal=";
+            for (int n = 0; n < 128; ++n) if (gate.expected()[n]) out << n << ",";
+            out << " aligned=" << keyboardAligned << " ghost=" << ghost::name(ghostLesson.phase())
+                << " step=" << ghostLesson.step() << " online=" << online;
+            if (const auto* target = ghostLesson.target())
+                out << " note=" << target->midi << " finger=" << target->finger;
+            if (ghostLesson.result().verdict != ghost::Verdict::None)
+                out << " verdict=" << ghost::name(ghostLesson.result().verdict);
+        }
+        transfer::finish(request, out.str());
+    }
+}
+
+void Piarno::updateSongControls(const std::vector<Rigid>& controllers, bool aligning, bool playEdge) {
     waitButton.update(controllers);
     if (!aligning && waitButton.isPressed()) {
         waitEnabled = !waitEnabled;
@@ -248,82 +374,116 @@ void Piarno::update() {
         timeline.set(currentTime);
     }
 
-    auto request=transfer::take();
-    if(request) {
-        switch(request->op) {
-          case 1:
-            importTiles(request->data);
-            waitEnabled=true;
-            timeline.maxVal=importEnd;
-            // fall through
-          case 4:
-            isPaused=true; currentTime=0; gate.seek(0); timeline.set(0); break;
-          case 2: isPaused=false; break;
-          case 3: isPaused=true; break;
-        }
-    }
-    auto& hands = engine->hands;
-    auto& demo = hands.demo;
-    const int previousSide = demo.side, previousFinger = demo.finger;
-    const bool previousBones = demo.skeleton;
-    demo.update(scene->demoInputActive && !aligning && placed,
-                engine->isButtonPressed(IO::yButton), dt, !isPaused);
-    demoKey = -1;
-    if (demo.side) {
-        // Thumb on middle C for either hand. Follow keyboard calibration and recentering.
-        const int thumb = 60-offset;
-        hands.spacing = widthWhite;
-        hands.demoTransform = translate(pianoScene.pos) * rotate(pianoScene.rot)
-                            * translate({pianoKeys[thumb].pos.x,0,0});
-        if (demo.finger) {
-            demoKey = thumb;
-            for (int i=1; i<demo.finger; ++i) {
-                do { demoKey += demo.side==1 ? 1 : -1; } while (isBlack(demoKey));
-            }
-        }
-    }
-    if (previousSide!=demo.side || previousFinger!=demo.finger || previousBones!=demo.skeleton)
-        log("FingerDemo side=" + std::to_string(demo.side) + " finger=" + std::to_string(demo.finger)
-            + " key=" + std::to_string(demoKey) + " bones=" + std::to_string(demo.skeleton));
-    const double limit = imported ? importEnd : midi.getFileDurationInSeconds() + waitTimeBegin;
-    const double advance = isPaused ? 0.0 : dt * playbackSpeed.get();
-    currentTime = std::min(limit, gate.step(currentTime, advance,
-        !isPaused && waitEnabled, frame.changes));
-    if (currentTime >= limit && !isPaused) {
-        isPaused = true;
-        currentTime = 0;
-        gate.seek(0);
-    }
-
-    if (wifi && !frame.changes.empty()) {
-        static unsigned hits=0, releases=0;
-        for (const auto& e : frame.changes) { if (e.down) ++hits; else ++releases; }
-        if (hits <= 10 || hits % 50 == 0)
-            log("WiFi input processed down " + std::to_string(hits) + " up " + std::to_string(releases));
-    }
-    updateTiles();
-    if(request){
-        std::ostringstream out;
-        out<<"OK "<<allTiles.size()<<" "<<gate.count()<<" "<<gate.completed()<<" "
-           <<int(currentTime*1000)<<" "<<(isPaused?"PAUSED":(waitEnabled && gate.waiting(currentTime)?"WAIT":"RUN"))
-           <<" "<<visibleCount<<" "<<(imported?1:0)<<" "<<(waitEnabled?1:0);
-        if(request->op==6){
-            out<<" placed="<<placed<<" pos="<<pianoScene.pos.x<<","<<pianoScene.pos.y<<","<<pianoScene.pos.z<<" yaw="<<pianoScene.rot.y
-               <<" head="<<scene->headValid<<" last="<<lastKey<<" held="<<gate.pressed().count()<<" goal=";
-            for(int n=0;n<128;n++)if(gate.expected()[n])out<<n<<",";
-        }
-        transfer::finish(request,out.str());
-    }
 }
 
+void Piarno::beginGhost() {
+    isPaused = true;
+    demoKey = -1;
+    engine->hands.demo.update(false, false, 0, true);
+    ghostLesson.start();
+    log("Ghost lesson started, aligned=" + std::to_string(keyboardAligned));
+}
+
+void Piarno::endGhost() {
+    if (!ghostLesson.active()) return;
+    ghostLesson.stop();
+    engine->hands.demo.update(false, false, 0, true);
+    log("Ghost lesson exited");
+}
+
+void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
+                         const std::vector<practice::Change>& changes) {
+    auto& hands = engine->hands;
+    auto& demo = hands.demo;
+    const auto& thumbKey = pianoKeys[middleC - offset];
+    const auto phase = ghostLesson.phase();
+    const auto* target = ghostLesson.target();
+    const auto& key = target ? pianoKeys[target->midi - offset] : thumbKey;
+    const mat4 worldFromPiano = translate(pianoScene.pos) * rotate(pianoScene.rot);
+    const ghost::Key footprint{key.pos.x, key.pos.z, key.scl.x / 2, key.scl.y / 2};
+    const auto tips = ready && phase == ghost::Phase::Follow
+        ? hands.rightFingertips(worldFromPiano.InvertedHomogeneousTransform()) : ghost::Tips{};
+    if (const auto result = ghostLesson.update({now, dt, ready, online, reset, footprint, tips, changes})) {
+        const auto trackedTips = std::count_if(tips.begin(), tips.end(),
+            [](const auto& tip) { return tip.has_value(); });
+        log(std::string("Ghost verdict=") + ghost::name(result->verdict)
+            + " played=" + std::to_string(result->played)
+            + " expected=" + std::to_string(result->expected.midi)
+            + " expectedFinger=" + std::to_string(result->expected.finger)
+            + " finger=" + std::to_string(result->finger)
+            + " rightTips=" + std::to_string(trackedTips));
+    }
+    if (ghostLesson.phase() != phase)
+        log(std::string("Ghost phase=") + ghost::name(ghostLesson.phase()));
+    target = ghostLesson.target();
+    demo.side = ready && target ? 1 : 0;
+    demo.finger = demo.side ? target->finger : 0;
+    demo.press = demo.side ? ghostLesson.press() : 0.f;
+    hands.spacing = widthWhite;
+    hands.demoTransform = worldFromPiano * translate({thumbKey.pos.x, 0, 0});
+}
+
+void Piarno::renderGhost() {
+    if (!placed) return;
+    const auto& thumbKey = pianoKeys[middleC - offset];
+    const auto* target = ghostLesson.target();
+    const bool aligning = engine->isButtonPressed(IO::rightTrigger) && engine->isButtonPressed(IO::leftTrigger);
+    const bool setup = !keyboardAligned || aligning;
+    const auto phase = ghostLesson.phase();
+    std::string status, cue;
+    color feedbackColor{220, 205, 255, 255};
+    mat4 worldFromPiano = translate(pianoScene.pos) * rotate(pianoScene.rot);
+    if (setup) {
+        status = "ALIGN REAL KEYS";
+        cue = "HOLD BOTH TRIGGERS";
+        for (int k = 0; k < numKeys; ++k) if (!isBlack(k)) pianoKeys[k].render(&worldFromPiano);
+        for (int k = 0; k < numKeys; ++k) if (isBlack(k)) pianoKeys[k].render(&worldFromPiano);
+    } else if (target) {
+        const auto& key = pianoKeys[target->midi - offset];
+        ghostPad.pos = {key.pos.x, .001f, key.pos.z + .038f};
+        ghostPad.render(&worldFromPiano);
+        cue = (phase == ghost::Phase::Watch ? "" : "PLAY ") +
+              noteName(target->midi) + "   FINGER " + std::to_string(target->finger);
+        const auto& result = ghostLesson.result();
+        if (phase == ghost::Phase::Watch) {
+            status = "WATCH RIGHT HAND";
+        } else if (!online) {
+            status = "CONNECT MIDI";
+        } else if (result.verdict == ghost::Verdict::None) {
+            status = "FOLLOW RIGHT HAND";
+        } else {
+            status = ghost::name(result.verdict);
+            if (result.verdict == ghost::Verdict::Match) {
+                feedbackColor = color{90, 255, 175, 255};
+            } else if (result.verdict == ghost::Verdict::FingerUnclear) {
+                feedbackColor = color{255, 211, 95, 255};
+            } else {
+                feedbackColor = color{255, 130, 112, 255};
+                if (result.verdict == ghost::Verdict::WrongFinger)
+                    status += "   USED " + std::to_string(result.finger);
+            }
+        }
+    } else {
+        status = "GHOST COMPLETE";
+        cue = "5 OF 5 MATCH";
+        feedbackColor = color{90, 255, 175, 255};
+    }
+    const vec3 tilt = pianoScene.rot + vec3{-.63f, 0, 0};
+    engine->renderText(status, thumbKey.globalPos(vec3{thumbKey.pos.x, .12f, -.15f}),
+        {.025f, .029f, .025f}, tilt, feedbackColor);
+    engine->renderText(cue, thumbKey.globalPos(vec3{thumbKey.pos.x, .076f, -.132f}),
+        {.022f, .026f, .022f}, tilt, color{230, 243, 255, 255});
+    engine->renderText("A REPLAY   GRIP A EXIT", thumbKey.globalPos(vec3{thumbKey.pos.x, .04f, -.103f}),
+        {.015f, .018f, .015f}, tilt, color{205, 217, 240, 255});
+}
 
 void Piarno::render() {
+    if (ghostLesson.active()) {
+        renderGhost();
+        return;
+    }
     auto &mid = pianoKeys[pianoKeys.size()/2];
     const bool waiting=!isPaused && waitEnabled && gate.waiting(currentTime);
-    auto noteName=[](int n){
-        static const char* names[]={"C","DB","D","EB","E","F","GB","G","AB","A","BB","B"};
-        return std::string(names[n%12])+std::to_string(n/12-1);
-    };
     std::string cue="PLAY";
     if(waiting){
         int count=0;
@@ -356,7 +516,7 @@ void Piarno::render() {
                        vec3{0.095, 0.11, 0.11},
                        pianoScene.rot,
                        feedback>0 ? (lastWrong ? color{255,115,100,255}:color{90,255,175,255}) : color{215, 230, 255, 255});
-    engine->renderText("A PLAY PAUSE   B FLIP   X CENTER",
+    engine->renderText("A PLAY PAUSE   B FLIP   X CENTER   GRIP A GHOST",
         mid.globalPos(mid.pos+vec3{0,0.60f,-2}),vec3{0.045f,0.055f,0.05f},
         pianoScene.rot,color{230,240,255,240});
 

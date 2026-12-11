@@ -10,8 +10,15 @@ namespace {
 constexpr int parent[] = {1, -1, 1,2,3,4, 1,6,7,8,9, 1,11,12,13,14,
                           1,16,17,18,19, 1,21,22,23,24};
 static_assert(sizeof(parent)/sizeof(parent[0]) == XR_HAND_JOINT_COUNT_EXT);
+constexpr XrHandJointEXT fingertip[] = {
+    XR_HAND_JOINT_THUMB_TIP_EXT, XR_HAND_JOINT_INDEX_TIP_EXT, XR_HAND_JOINT_MIDDLE_TIP_EXT,
+    XR_HAND_JOINT_RING_TIP_EXT, XR_HAND_JOINT_LITTLE_TIP_EXT
+};
 bool valid(const XrHandJointLocationEXT& j) {
     return j.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT;
+}
+bool tracked(const XrHandJointLocationEXT& j) {
+    return valid(j) && (j.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT);
 }
 vec3 position(const XrHandJointLocationEXT& j) {
     const auto& p = j.pose.position;
@@ -55,24 +62,39 @@ void HandTracking::update(XrSpace space, XrTime time) {
         const XrResult result = locate(hand.tracker, &info, &frame);
         // Do not draw a stale inferred pose when the hand leaves the cameras.
         const auto& wrist = hand.joints[XR_HAND_JOINT_WRIST_EXT];
-        const bool visible = result == XR_SUCCESS && frame.isActive && valid(wrist) &&
-                             (wrist.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT);
+        const bool visible = result == XR_SUCCESS && frame.isActive && tracked(wrist);
         if (visible != hand.visible || result != hand.result || report) {
             int count = 0;
+            int trackedTips = 0;
             int reach = -1;
             if (visible) {
                 for (const auto& j : hand.joints) count += valid(j);
+                for (auto j : fingertip) trackedTips += tracked(hand.joints[j]);
                 const auto& tip = hand.joints[XR_HAND_JOINT_INDEX_TIP_EXT];
                 const auto& palm = hand.joints[XR_HAND_JOINT_PALM_EXT];
                 if (valid(tip) && valid(palm))
                     reach = int((position(tip) - position(palm)).Length() * 1000);
             }
-            HAND_LOG("%c visible=%d valid=%d indexPalmMm=%d result=%d",
-                     i ? 'R' : 'L', visible, count, reach, result);
+            HAND_LOG("%c visible=%d valid=%d indexPalmMm=%d result=%d trackedTips=%d",
+                     i ? 'R' : 'L', visible, count, reach, result, trackedTips);
         }
         hand.visible = visible;
         hand.result = result;
     }
+}
+
+ghost::Tips HandTracking::rightFingertips(const OVR::Matrix4f& pianoFromWorld) const {
+    ghost::Tips tips{};
+    const auto& right = hands[1];
+    if (!right.visible) return tips;
+    for (size_t i = 0; i < tips.size(); ++i) {
+        const auto& joint = right.joints[fingertip[i]];
+        if (!tracked(joint)) continue;
+        const auto p = pianoFromWorld.Transform(position(joint));
+        if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z))
+            tips[i] = p;
+    }
+    return tips;
 }
 
 void HandTracking::render(Geometry& cube, Geometry& mesh) {

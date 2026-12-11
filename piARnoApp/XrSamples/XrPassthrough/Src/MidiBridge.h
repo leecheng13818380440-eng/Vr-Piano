@@ -1,6 +1,7 @@
 #pragma once
 #include "WaitGate.h"
 #include <mutex>
+#include <chrono>
 #include <jni.h>
 namespace practice {
 struct Frame { bool online = false, wifi = false, reset = false; std::vector<Change> changes; };
@@ -22,8 +23,10 @@ inline void publish(bool reset = false) {
     pending.wifi = wifi;
     const auto diff = current ^ delivered;
     if (diff.any()) {
-        for (int i=0; i<128; ++i) if (diff[i] && !current[i]) pending.changes.push_back({i,false});
-        for (int i=0; i<128; ++i) if (diff[i] && current[i]) pending.changes.push_back({i,true});
+        const double receivedAt = std::chrono::duration<double>(
+            std::chrono::steady_clock::now().time_since_epoch()).count();
+        for (int i=0; i<128; ++i) if (diff[i] && !current[i]) pending.changes.push_back({i,false,receivedAt});
+        for (int i=0; i<128; ++i) if (diff[i] && current[i]) pending.changes.push_back({i,true,receivedAt});
         delivered = current;
     }
 }

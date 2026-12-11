@@ -1123,7 +1123,7 @@ void android_main(struct android_app* androidApp) {
             app.appRenderer.scene.rightTriggerPressed = rightTriggerState.currentState;
 
             app.appRenderer.scene.leftSqueezePressed = leftSqueezeState.currentState;
-            app.appRenderer.scene.rightSqueezePressed = rightSqueezeState.currentState;
+            app.appRenderer.scene.rightSqueezePressed = rightSqueezeState.isActive && rightSqueezeState.currentState;
 
             app.appRenderer.scene.xButtonPressed = xButtonPressState.currentState;
             app.appRenderer.scene.yButtonPressed = yButtonPressState.currentState;
@@ -1202,6 +1202,7 @@ void android_main(struct android_app* androidApp) {
                                (viewState.viewStateFlags & validViews) == validViews;
             projectionState = valid ? ProjectionState::Visible : ProjectionState::ViewsUnavailable;
         }
+        app.appRenderer.scene.practiceVisible = app.Focused && projectionState == ProjectionState::Visible;
 
         // update input information
         XrSpace controllerSpace[] = {

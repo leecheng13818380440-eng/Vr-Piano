@@ -3,12 +3,14 @@
 #include <openxr/openxr.h>
 #include "HandSurface.h"
 #include "FingerDemo.h"
+#include "GhostLesson.h"
 struct Geometry;
 
 class HandTracking {
 public:
     void init(XrInstance instance, XrSession session, bool extension, bool supported);
     void update(XrSpace space, XrTime time);
+    ghost::Tips rightFingertips(const OVR::Matrix4f& pianoFromWorld) const;
     FingerDemo demo;
     OVR::Matrix4f demoTransform;
     float spacing = .0236f;

@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <chrono>
 #include "WaitGate.h"
+#include "GhostLesson.h"
 
 const std::vector<std::string> songs = {
 #ifdef PIARNO_INPUT_TEST
@@ -78,6 +79,12 @@ private:
     int visibleCount=0;
     void updateTiles();
     float distFromTime(double time);
+    void updateSongControls(const std::vector<Rigid>& controllers, bool aligning, bool playEdge);
+    void beginGhost();
+    void endGhost();
+    void updateGhost(double now, double dt, bool ready, bool reset,
+                     const std::vector<practice::Change>& changes);
+    void renderGhost();
 
     //piano overlay
     ObjectGroup pianoScene;
@@ -116,6 +123,9 @@ private:
     Slider songListScroll;
 
     int demoKey = -1;
+    ghost::Lesson ghostLesson;
+    Object ghostPad;
+    bool keyboardAligned = false;
     bool isPaused = true;
     bool placed=false, prevA=false, prevB=false;
     bool centerArmed=false;

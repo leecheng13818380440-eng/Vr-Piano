@@ -243,7 +243,7 @@ void AppInput_init(App& app) {
         bindings.push_back(
                 ActionSuggestedBinding(app, leftSqueezePressAction, "/user/hand/left/input/squeeze"));
         bindings.push_back(
-                ActionSuggestedBinding(app, rightSqueezePressAction, "/user/hand/right/input/squeeze"));
+                ActionSuggestedBinding(app, rightSqueezePressAction, "/user/hand/right/input/squeeze/value"));
 
         bindings.push_back(
                 ActionSuggestedBinding(app, xButtonPressAction, "/user/hand/left/input/x/click"));
