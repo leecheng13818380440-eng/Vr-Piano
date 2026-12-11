@@ -1,9 +1,43 @@
 #include "../XrSamples/XrPassthrough/Src/FingerDemo.h"
 #include "../XrSamples/XrPassthrough/Src/HandSurface.h"
+#include <algorithm>
 #include <cassert>
 #include <iostream>
 
+namespace {
+void checkFingerColors() {
+    using V = FingerDemo::V;
+    FingerDemo demo;
+    demo.side = 1;
+    V pose[26]{};
+    demo.pose(pose, .0236f);
+    HandSurface surface;
+
+    for (int finger = 1; finger <= 5; ++finger) {
+        bool visible[26]{};
+        std::fill_n(visible + 2 + 5 * (finger - 1), 4, true);
+        surface.clear();
+        surface.add(pose, visible, false, 0, true);
+        assert(surface.colors.size() >= 4);
+        const V shaded{float(surface.colors[0]), float(surface.colors[1]), float(surface.colors[2])};
+        const auto opacity = surface.colors[3];
+        const auto tint = FingerDemo::fingerTint(finger);
+        // The mesh shades each vertex, but should retain the hue of its finger.
+        assert((shaded - V{14, 14, 14}).Normalized().Distance(tint.Normalized()) < .08f);
+        for (int previous = 1; previous < finger; ++previous)
+            assert(tint.Distance(FingerDemo::fingerTint(previous)) > 50.f);
+
+        surface.clear();
+        surface.add(pose, visible, false, finger, true);
+        assert(surface.colors.size() >= 4);
+        assert(surface.colors[0] == shaded.x && surface.colors[1] == shaded.y && surface.colors[2] == shaded.z);
+        assert(surface.colors[3] > opacity);
+    }
+}
+}
+
 int main() {
+    checkFingerColors();
     FingerDemo demo;
     auto tick = [&](bool down, int frames, bool active=true) {
         for (int i=0; i<frames; ++i) demo.update(active,down,.01,false);
@@ -58,5 +92,5 @@ int main() {
     tap();
     demo.update(true,false,.01,true);
     assert(!demo.side && !demo.finger);
-    std::cout<<"PASS: controls, both poses, fingertip contacts, mesh, loop and exit\n";
+    std::cout<<"PASS: controls, both poses, fingertip contacts, five finger colors, highlight and exit\n";
 }

@@ -32,6 +32,11 @@ const char* fingerName(int finger) {
     return finger >= 1 && finger <= 5 ? fingers[finger] : "";
 }
 
+color fingerColor(int finger, color_t alpha = 255) {
+    const auto rgb = FingerDemo::fingerTint(finger);
+    return {color_t(rgb.x), color_t(rgb.y), color_t(rgb.z), alpha};
+}
+
 std::string noteName(int note) {
     static const char* names[] = {"C", "DB", "D", "EB", "E", "F", "GB", "G", "AB", "A", "BB", "B"};
     return std::string(names[note % 12]) + std::to_string(note / 12 - 1);
@@ -59,7 +64,6 @@ void Piarno::init(const char* dataPath) {
     ghostPad.geometry = engine->getGeometry(Mesh::rect);
     ghostPad.rot = {float(M_PI / 2), 0, 0};
     ghostPad.scl = {widthWhite - 2 * gap, .014f, 1.f};
-    ghostPad.col = color{172, 132, 255, 224};
     calibrationMark.geometry = engine->getGeometry(Mesh::rect);
     calibrationMark.rot = ghostPad.rot;
     panel.geometry = engine->getGeometry(Mesh::rect);
@@ -771,6 +775,7 @@ void Piarno::renderGhost() {
     const auto noteCount = std::to_string(ghostLesson.noteCount());
     std::string status, cue;
     color feedbackColor{220, 205, 255, 255};
+    color cueColor{230, 243, 255, 255};
     mat4 worldFromPiano = translate(pianoScene.pos) * rotate(pianoScene.rot) * scale(pianoScene.scl);
     renderKeyboardOverlay(worldFromPiano, setup, true);
     if (setup) {
@@ -781,7 +786,8 @@ void Piarno::renderGhost() {
         ghostPad.pos = {key.pos.x, .001f, key.pos.z + heightWhite / 2 - .010f};
         const bool midiFlash = phase == ghost::Phase::Follow && online &&
                                lastKey == target->midi && feedback > 1.02;
-        ghostPad.col = midiFlash ? color{70, 253, 212, 255} : color{172, 132, 255, 224};
+        cueColor = fingerColor(target->finger);
+        ghostPad.col = fingerColor(target->finger, midiFlash ? 255 : 196);
         ghostPad.render(&worldFromPiano);
         cue = (phase == ghost::Phase::Watch ? "" : "请弹 ") +
               noteName(target->midi) + "   右手" + fingerName(target->finger)
@@ -834,7 +840,7 @@ void Piarno::renderGhost() {
     engine->renderText(status, thumbKey.globalPos(vec3{thumbKey.pos.x, .12f, -.15f}),
         {.025f, .029f, .025f}, tilt, feedbackColor);
     engine->renderText(cue, thumbKey.globalPos(vec3{thumbKey.pos.x, .076f, -.132f}),
-        {.022f, .026f, .022f}, tilt, color{230, 243, 255, 255});
+        {.022f, .026f, .022f}, tilt, cueColor);
     engine->renderText(setup ? "E3、E5 双扳机快捷对位    B 按键说明"
         : "A 重播    左 Y 换练习    右握键加 A 退出    B 说明",
         thumbKey.globalPos(vec3{thumbKey.pos.x, .04f, -.103f}),
@@ -910,7 +916,7 @@ void Piarno::render() {
         auto& key = pianoKeys[demoKey];
         engine->renderText(std::to_string(demo.finger),
             key.globalPos({vec3{key.pos.x,.025f,-.083f}}),
-            vec3{.018f,.022f,.018f},pianoScene.rot+vec3{-.55f,0,0},color{105,255,182,255});
+            vec3{.018f,.022f,.018f},pianoScene.rot+vec3{-.55f,0,0},fingerColor(demo.finger));
     }
 
     if(imported) {
@@ -1207,7 +1213,7 @@ void Piarno::updateTiles() {
         const bool playedNow = note == lastKey && feedback > 1.0 && !target;
         if (target) rgb = vec3{255,190,35};
         if (k==demoKey) {
-            rgb = vec3{85,255,166};
+            rgb = FingerDemo::fingerTint(engine->hands.demo.finger);
             h = engine->hands.demo.press;
         }
         if (playedNow) {

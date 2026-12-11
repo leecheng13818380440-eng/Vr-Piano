@@ -5,6 +5,18 @@
 // Silent five-finger exercise, independent of the practice clock and MIDI input.
 struct FingerDemo {
     using V = OVR::Vector3f;
+
+    static V fingerTint(int finger) {
+        static const V palette[] = {
+            {75, 162, 255},   // Thumb
+            {255, 178, 54},   // Index
+            {63, 231, 124},   // Middle
+            {185, 126, 255},  // Ring
+            {255, 97, 162},   // Little
+        };
+        return palette[finger - 1];
+    }
+
     int side = 0; // off, right, left
     int finger = 0; // thumb = 1
     float press = 0;

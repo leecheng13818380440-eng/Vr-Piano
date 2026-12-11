@@ -1,4 +1,5 @@
 #pragma once
+#include "FingerDemo.h"
 #include "OVR_Math.h"
 #include <vector>
 #include <cmath>
@@ -13,7 +14,7 @@ struct HandSurface {
     void clear() { vertices.clear(); colors.clear(); indices.clear(); }
 
     void add(const V* p, const bool* valid, bool left, int highlight = 0, bool teacher = false) {
-        const V tint = teacher ? V{157,136,255} : (left ? V{48,203,245} : V{255,158,59});
+        const V tint = teacher ? V{124,143,170} : (left ? V{48,203,245} : V{255,158,59});
         const int alpha = teacher ? 160 : 115;
         if (valid[1] && valid[7] && valid[12] && valid[17] && valid[22]) {
             const V knuckles = (p[7]+p[12]+p[17]+p[22])*.25f;
@@ -38,11 +39,12 @@ struct HandSurface {
             const int root = 2+5*f;
             const float size = f==0 ? .0105f : (f==4 ? .0074f : .0088f);
             const bool lit = f+1 == highlight;
+            const V fingerTint = teacher ? FingerDemo::fingerTint(f+1) : tint;
             for (int j=root; j<root+3; ++j) {
                 if (!valid[j] || !valid[j+1]) continue;
                 float radius = size*(1.f-.098f*(j-root));
-                link(p[j],p[j+1],radius,radius*.91f,lit ? V{85,255,166} : tint,
-                     lit ? 230 : alpha + 10*(j-root));
+                link(p[j],p[j+1],radius,radius*.91f,fingerTint,
+                     lit ? 248 : alpha + 10*(j-root));
             }
         }
     }
