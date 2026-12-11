@@ -230,10 +230,27 @@ void Piarno::update() {
         keyboardAligned = false;
         log("Keyboard centered: initial or recovered origin");
     }
-    if (calibrationEdge)
+    const bool returnHome = focused &&
+        ((flipEdge && (introPage == IntroPage::Align || introPage == IntroPage::Lesson)) ||
+         (shortX && introPage == IntroPage::Free && calibration == Calibration::Off && !helpOpen));
+    const bool homeInput = returnHome || introPage == IntroPage::Home;
+    if (calibrationEdge && !homeInput) {
+        if (introPage == IntroPage::Lesson) introPage = IntroPage::Align;
         startCalibration(calibration == Calibration::Off ? CalibrationMethod::BlackKeys : calibrationMethod);
-    const bool wasBusy = calibration != Calibration::Off || helpOpen;
-    if (calibration != Calibration::Off) {
+    }
+    const bool wasBusy = homeInput || calibration != Calibration::Off || helpOpen;
+    if (returnHome) {
+        showIntroHome();
+    } else if (introPage == IntroPage::Home) {
+        if (focused && flipEdge) {
+            introPage = IntroPage::Free;
+        } else if (focused && (shortX || calibrationEdge || (playEdge && !keyboardAligned))) {
+            introPage = IntroPage::Align;
+            startCalibration();
+        } else if (focused && playEdge) {
+            beginIntroLesson();
+        }
+    } else if (calibration != Calibration::Off) {
         if (focused && !rightTrigger && !calibrationEdge) calibrationTriggerArmed = true;
         if (!focused) calibrationTriggerArmed = false;
         if (focused && flipEdge) {
@@ -242,7 +259,7 @@ void Piarno::update() {
             log("Keyboard calibration cancelled");
         } else if (calibration == Calibration::Preview) {
             if (focused) {
-                const bool tiltKeyboard = engine->isButtonPressed(IO::rightSqueeze);
+                const bool tiltKeyboard = introPage == IntroPage::Free && engine->isButtonPressed(IO::rightSqueeze);
                 const float lateral = stickAxis(scene->leftStick.x) * float(dt);
                 const float reach = stickAxis(scene->leftStick.y) * float(dt);
                 alignkeys::adjust(preview,
@@ -252,7 +269,7 @@ void Piarno::update() {
                     stickAxis(scene->rightStick.y) * .048f * float(dt),
                     tiltKeyboard ? -.42f * lateral : 0.f);
                 if (tiltKeyboard) preview.center.y += .045f * reach;
-                if (menuEdge) {
+                if (menuEdge && introPage == IntroPage::Free) {
                     alignkeys::adjust(preview, 0, 0, widthWhite - preview.pitch, heightWhite - preview.depth);
                     log("Keyboard preview reset to P-121 reference dimensions");
                 }
@@ -268,12 +285,14 @@ void Piarno::update() {
                     log("Keyboard calibration confirmed pitchMm=" + std::to_string(preview.pitch * 1000.f)
                         + " depthMm=" + std::to_string(preview.depth * 1000.f)
                         + " anchor=" + (placementMethod == CalibrationMethod::BlackKeys ? "C#4" : "C4"));
-                    if (ghostLesson.active()) beginGhost(ghostLesson.exercise());
+                    if (introPage == IntroPage::Align) beginIntroLesson();
+                    else if (ghostLesson.active()) beginGhost(ghostLesson.exercise());
                 }
             }
         } else {
+            const bool quickShortcutHeld = introPage == IntroPage::Free && bothTriggers;
             const bool capture = calibrationTriggerArmed && rightTriggerEdge &&
-                                 !calibrationEdge && !bothTriggers && !placementChanged;
+                                 !calibrationEdge && !quickShortcutHeld && !placementChanged;
             updateCalibration(controllers[1], capture);
             if (rightTrigger) calibrationTriggerArmed = false;
         }
@@ -309,11 +328,12 @@ void Piarno::update() {
                 }
             }
         }
-    } else if (!bothTriggers && focused && (menuEdge || (flipEdge && ghostLesson.active()))) {
+    } else if (introPage == IntroPage::Free && !bothTriggers && focused &&
+               (menuEdge || (flipEdge && ghostLesson.active()))) {
         helpOpen = true;
         visibilityStickCentered = false;
         log("Display help opened");
-    } else if (bothTriggers && focused &&
+    } else if (introPage == IntroPage::Free && bothTriggers && focused &&
                scene->trackedController[0].positionTracked && scene->trackedController[2].positionTracked) {
         const auto& left = controllers[0].pos;
         const auto& right = controllers[1].pos;
@@ -336,7 +356,8 @@ void Piarno::update() {
         keyboardAligned = false;
         log("Keyboard manually flipped");
     }
-    const bool aligning = bothTriggers || wasBusy || calibration != Calibration::Off || helpOpen;
+    const bool aligning = (bothTriggers && introPage == IntroPage::Free) ||
+                          wasBusy || calibration != Calibration::Off || helpOpen;
     if(frame.reset){lastKey=-1;feedback=0;}
     feedback=std::max(0.0,feedback-dt);
     for(const auto& change:frame.changes)if(change.down){
@@ -345,21 +366,34 @@ void Piarno::update() {
     }
 
     const bool lessonInput = !aligning && scene->practiceVisible;
-    const bool ghostToggle = playEdge && lessonInput && engine->isButtonPressed(IO::rightSqueeze);
-    if (ghostToggle && ghostLesson.active()) endGhost();
-    else if (yEdge && lessonInput && scene->demoInputActive && ghostLesson.active()) {
-        const auto exercise = ghostLesson.exercise() == ghost::Exercise::FiveFingers
-            ? ghost::Exercise::ThreeFingers : ghost::Exercise::FiveFingers;
-        beginGhost(exercise);
-    } else if (ghostToggle || (playEdge && lessonInput && ghostLesson.active())) {
-        beginGhost(ghostLesson.exercise());
+    const bool ghostToggle = introPage == IntroPage::Free && playEdge && lessonInput &&
+                             engine->isButtonPressed(IO::rightSqueeze);
+    if (introPage == IntroPage::Lesson && playEdge && lessonInput && focused) {
+        if (!keyboardAligned) {
+            introPage = IntroPage::Align;
+            startCalibration();
+        } else if (ghostLesson.phase() == ghost::Phase::Complete) {
+            beginIntroLesson();
+        }
+    } else if (introPage == IntroPage::Free) {
+        if (ghostToggle && ghostLesson.active()) endGhost();
+        else if (yEdge && lessonInput && scene->demoInputActive && ghostLesson.active()) {
+            freeExercise = freeExercise == ghost::Exercise::FiveFingers
+                ? ghost::Exercise::ThreeFingers : ghost::Exercise::FiveFingers;
+            beginGhost(freeExercise);
+        } else if (ghostToggle || (playEdge && lessonInput && ghostLesson.active())) {
+            beginGhost(freeExercise);
+        }
     }
     if (!ghostLesson.active() && !aligning)
         updateSongControls(controllers, playEdge && !ghostToggle);
 
     auto request = transfer::take();
     if (request) {
-        if (request->op >= 1 && request->op <= 4) endGhost();
+        if (request->op >= 1 && request->op <= 4) {
+            introPage = IntroPage::Free;
+            endGhost();
+        }
         switch (request->op) {
             case 1:
                 importTiles(request->data);
@@ -374,7 +408,11 @@ void Piarno::update() {
                 break;
             case 2: isPaused = false; break;
             case 3: isPaused = true; break;
-            case startGhostCommand: helpOpen = false; beginGhost(ghostLesson.exercise()); break;
+            case startGhostCommand:
+                introPage = IntroPage::Free;
+                helpOpen = false;
+                beginGhost(freeExercise);
+                break;
         }
     }
 
@@ -445,6 +483,8 @@ void Piarno::update() {
                 out << " note=" << target->midi << " finger=" << target->finger;
             if (ghostLesson.result().verdict != ghost::Verdict::None)
                 out << " verdict=" << ghost::name(ghostLesson.result().verdict);
+            static constexpr const char* introPages[] = {"HOME", "ALIGN", "LESSON", "FREE"};
+            out << " intro=" << introPages[static_cast<size_t>(introPage)];
         }
         transfer::finish(request, out.str());
     }
@@ -514,6 +554,22 @@ void Piarno::updateSongControls(const std::vector<Rigid>& controllers, bool play
         timeline.set(currentTime);
     }
 
+}
+
+void Piarno::showIntroHome() {
+    endGhost();
+    introPage = IntroPage::Home;
+    calibration = Calibration::Off;
+    calibrationCursor.reset();
+    helpOpen = false;
+    isPaused = true;
+    log("Beginner home opened");
+}
+
+void Piarno::beginIntroLesson() {
+    introPage = IntroPage::Lesson;
+    beginGhost(ghost::Exercise::ThreeFingers);
+    log("Beginner lesson started");
 }
 
 void Piarno::beginGhost(ghost::Exercise exercise) {
@@ -673,6 +729,18 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
     placeDemoHand(worldFromPiano);
 }
 
+void Piarno::renderIntroHome() {
+    if (keyboardAligned) {
+        renderPanel("右手柄 A 开始跟练",
+            {"跟着幽灵手，弹一小段右手指法"},
+            "左手柄 X 重新对齐    右手柄 B 其他功能");
+    } else {
+        renderPanel("右手柄 A 开始体验",
+            {"坐到钢琴前，拿起左右手柄"},
+            "右手柄 B 其他功能");
+    }
+}
+
 void Piarno::renderCalibration() {
     if (!scene->headValid) return;
     const auto mark = [this](const vec3& pos, const color& ink) {
@@ -685,6 +753,7 @@ void Piarno::renderCalibration() {
     };
     const color saved{65, 230, 255, 255};
     const bool blackKeys = calibrationMethod == CalibrationMethod::BlackKeys;
+    const bool guided = introPage == IntroPage::Align;
     const auto guide = [&](const alignkeys::Keyboard& keyboard) {
         const auto model = translate(keyboard.center) * rotate({0, keyboard.yaw, 0})
             * scale({keyboard.pitch / widthWhite, 1, keyboard.depth / heightWhite});
@@ -693,6 +762,12 @@ void Piarno::renderCalibration() {
     };
     if (calibration == Calibration::Preview) {
         guide(preview);
+        if (guided) {
+            renderPanel("右手柄 A 确认并看示范",
+                {"先看蓝线是否贴合实琴", "右摇杆左右调宽、上下调深"},
+                "B 返回首页");
+            return;
+        }
         std::ostringstream size;
         size << std::fixed << std::setprecision(1) << "白键间距 " << preview.pitch * 1000
              << " 毫米   键面深度 " << preview.depth * 1000 << " 毫米";
@@ -714,8 +789,16 @@ void Piarno::renderCalibration() {
         }
         if (calibrationCursor) mark(*calibrationCursor, yellow);
         const auto instruction = !calibrationCursor ? findCursor
-            : (calibrationError.empty() ? "黄十字放稳后扣一下右扳机" : calibrationError);
-        if (first && blackKeys)
+            : (calibrationError.empty() ? "扣一下右手柄的食指扳机" : calibrationError);
+        if (guided && first)
+            renderPanel("第 1 步   标第一颗黑键",
+                {"键盘中间偏左，两颗一组的黑键，选左边那颗",
+                 "黄十字贴在这颗黑键靠你一端的正中", instruction}, "B 返回首页");
+        else if (guided)
+            renderPanel("第 2 步   标另一颗黑键",
+                {"往左或右约 25 厘米，再选一颗黑键",
+                 "黄十字仍然对准黑键靠你的一端", instruction}, "B 返回首页");
+        else if (first && blackKeys)
             renderPanel("第 1 步   标记 C#4 黑键",
                 {"找中央 C 右边紧挨的黑键", "黄十字贴着黑键顶面，靠琴凳一端的正中", instruction}, startOver);
         else if (first)
@@ -797,7 +880,9 @@ void Piarno::renderGhost() {
     if (!placed) return;
     const auto& thumbKey = pianoKeys[middleC - offset];
     const auto* target = ghostLesson.target();
-    const bool aligning = engine->isButtonPressed(IO::rightTrigger) && engine->isButtonPressed(IO::leftTrigger);
+    const bool guided = introPage == IntroPage::Lesson;
+    const bool aligning = !guided && engine->isButtonPressed(IO::rightTrigger) &&
+                          engine->isButtonPressed(IO::leftTrigger);
     const bool setup = !keyboardAligned || aligning;
     const auto phase = ghostLesson.phase();
     const char* exercise = ghostLesson.exercise() == ghost::Exercise::FiveFingers ? "五指跟练" : "三指热身";
@@ -809,7 +894,7 @@ void Piarno::renderGhost() {
     renderKeyboardOverlay(worldFromPiano, setup, true);
     if (setup) {
         status = "请先对齐真实琴键";
-        cue = "长按左 X 开始黑键对齐";
+        cue = guided ? "按右手柄 A 对齐" : "长按左 X 开始黑键对齐";
     } else if (target) {
         const auto& key = pianoKeys[target->midi - offset];
         ghostPad.pos = {key.pos.x, .001f, key.pos.z + heightWhite / 2 - .010f};
@@ -818,18 +903,19 @@ void Piarno::renderGhost() {
         cueColor = fingerColor(target->finger);
         ghostPad.col = fingerColor(target->finger, midiFlash ? 255 : 196);
         ghostPad.render(&worldFromPiano);
-        cue = (phase == ghost::Phase::Watch ? "" : "请弹 ") +
-              noteName(target->midi) + "   右手" + fingerName(target->finger)
-              + "   " + std::to_string(ghostLesson.step() + 1) + "/" + noteCount;
+        cue = std::string("右手") + fingerName(target->finger)
+            + "   " + std::to_string(ghostLesson.step() + 1) + "/" + noteCount;
+        if (!guided)
+            cue = (phase == ghost::Phase::Watch ? "" : "请弹 ") + noteName(target->midi) + "   " + cue;
         const auto& result = ghostLesson.result();
         if (phase == ghost::Phase::Watch) {
-            status = std::string(exercise) + "    先看示范";
+            status = guided ? "先看幽灵手示范" : std::string(exercise) + "    先看示范";
         } else if (!online) {
             status = "请连接 MIDI";
         } else if (ghostLesson.checkingFinger()) {
-            status = "已收到 " + noteName(target->midi) + "，正在识别指法";
+            status = guided ? "正在看你用哪根手指" : "已收到 " + noteName(target->midi) + "，正在识别指法";
         } else if (result.verdict == ghost::Verdict::None) {
-            status = "跟着幽灵手弹";
+            status = guided ? "用提示的手指弹亮起的琴键" : "跟着幽灵手弹";
         } else {
             switch (result.verdict) {
                 case ghost::Verdict::Match:
@@ -837,23 +923,29 @@ void Piarno::renderGhost() {
                     feedbackColor = color{90, 255, 175, 255};
                     break;
                 case ghost::Verdict::FingerUnclear:
-                    status = "已收到 " + noteName(target->midi);
-                    if (result.evidence == ghost::Evidence::OutsideKey)
-                        status += "，指尖偏离目标键";
-                    else if (result.evidence == ghost::Evidence::WeakMotion)
-                        status += "，下压动作没看清";
-                    else if (result.evidence == ghost::Evidence::Ambiguous)
-                        status += "，分不清是哪根手指";
-                    else
-                        status += "，右手没看清";
+                    if (guided) {
+                        status = result.evidence == ghost::Evidence::Tracking
+                            ? "把手柄放下，让右手进入视野" : "抬起手指，再弹一次亮键";
+                    } else {
+                        status = "已收到 " + noteName(target->midi);
+                        if (result.evidence == ghost::Evidence::OutsideKey)
+                            status += "，指尖偏离目标键";
+                        else if (result.evidence == ghost::Evidence::WeakMotion)
+                            status += "，下压动作没看清";
+                        else if (result.evidence == ghost::Evidence::Ambiguous)
+                            status += "，分不清是哪根手指";
+                        else
+                            status += "，右手没看清";
+                    }
                     feedbackColor = color{255, 211, 95, 255};
                     break;
                 case ghost::Verdict::WrongFinger:
-                    status = std::string("琴键正确，用的是") + fingerName(result.finger);
+                    status = guided ? "换成提示的手指再弹一次"
+                        : std::string("琴键正确，用的是") + fingerName(result.finger);
                     feedbackColor = color{255, 130, 112, 255};
                     break;
                 case ghost::Verdict::WrongKey:
-                    status = "弹错键了，刚才弹的是 " + noteName(result.played);
+                    status = guided ? "请弹亮起来的那颗琴键" : "弹错键了，刚才弹的是 " + noteName(result.played);
                     feedbackColor = color{255, 130, 112, 255};
                     break;
                 case ghost::Verdict::None:
@@ -861,7 +953,7 @@ void Piarno::renderGhost() {
             }
         }
     } else {
-        status = std::string(exercise) + "完成";
+        status = guided ? "跟练完成" : std::string(exercise) + "完成";
         cue = noteCount + " 个音的琴键和指法都匹配";
         feedbackColor = color{90, 255, 175, 255};
     }
@@ -870,13 +962,24 @@ void Piarno::renderGhost() {
         {.025f, .029f, .025f}, tilt, feedbackColor);
     engine->renderText(cue, thumbKey.globalPos(vec3{thumbKey.pos.x, .076f, -.132f}),
         {.022f, .026f, .022f}, tilt, cueColor);
-    engine->renderText(setup ? "E3、E5 双扳机快捷对位    B 按键说明"
-        : "A 重播    左 Y 换练习    右握键加 A 退出    B 说明",
+    const char* controls = setup ? "E3、E5 双扳机快捷对位    B 按键说明"
+        : "A 重播    左 Y 换练习    短按左 X 回首页    B 说明";
+    if (guided) {
+        controls = "B 返回首页";
+        if (!setup && phase == ghost::Phase::Watch) controls = "看完示范后放下手柄    B 返回首页";
+        if (!setup && phase == ghost::Phase::Follow) controls = "放下手柄，用右手跟弹    B 返回首页";
+        if (!setup && phase == ghost::Phase::Complete) controls = "A 再练一次    B 返回首页";
+    }
+    engine->renderText(controls,
         thumbKey.globalPos(vec3{thumbKey.pos.x, .04f, -.103f}),
         {.015f, .018f, .015f}, tilt, color{205, 217, 240, 255});
 }
 
 void Piarno::render() {
+    if (introPage == IntroPage::Home) {
+        renderIntroHome();
+        return;
+    }
     if (calibration != Calibration::Off) {
         renderCalibration();
         return;
@@ -924,7 +1027,7 @@ void Piarno::render() {
                        vec3{0.095, 0.11, 0.11},
                        pianoScene.rot,
                        feedback>0 ? (lastWrong ? color{255,115,100,255}:color{90,255,175,255}) : color{215, 230, 255, 255});
-    engine->renderText("A 播放或暂停    长按左 X 黑键对齐    按下右摇杆查看说明",
+    engine->renderText("A 播放或暂停    短按左 X 回首页    按下右摇杆查看说明",
         mid.globalPos(mid.pos+vec3{0,0.60f,-2}),vec3{0.045f,0.055f,0.05f},
         pianoScene.rot,color{230,240,255,240});
 
