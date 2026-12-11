@@ -16,11 +16,20 @@ constexpr float minDepth = .085f, maxDepth = .185f;
 constexpr float maxHeightDifference = .026f;
 constexpr int middleCToMiddleE = 2; // white-key steps
 
+struct Anchor {
+    float acrossKeys;    // White-key centre intervals from the centre of the keyboard.
+    float height;        // Metres above the white-key surface.
+    float depthFraction; // Fraction of the white-key depth from the centre towards the player.
+};
+
+constexpr Anchor middleCFront{-float(middleCToMiddleE), 0, .5f};
+
 struct Keyboard {
     OVR::Vector3f center;
     float yaw;
     float pitch;
     float depth;
+    Anchor anchor = middleCFront;
 };
 
 inline bool plausiblePitch(float pitch) {
@@ -68,23 +77,27 @@ inline std::optional<Keyboard> measure(const OVR::Vector3f& left,
     return Keyboard{center, std::atan2(-along.z, along.x), pitch, depth};
 }
 
+inline OVR::Vector3f anchorOffset(const Keyboard& keyboard, const OVR::Vector3f& along) {
+    const OVR::Vector3f towardPlayer{-along.z, 0, along.x};
+    return along * (keyboard.anchor.acrossKeys * keyboard.pitch)
+        + OVR::Vector3f{0, keyboard.anchor.height, 0}
+        + towardPlayer * (keyboard.anchor.depthFraction * keyboard.depth);
+}
+
+inline OVR::Vector3f anchorPosition(const Keyboard& keyboard) {
+    return keyboard.center + anchorOffset(keyboard, {std::cos(keyboard.yaw), 0, -std::sin(keyboard.yaw)});
+}
+
 inline void adjust(Keyboard& keyboard, float sideways, float forward,
                    float pitchDelta, float depthDelta, float yawDelta = 0) {
     if (!sideways && !forward && !pitchDelta && !depthDelta && !yawDelta) return;
-    const OVR::Vector3f previousAlong{std::cos(keyboard.yaw), 0, -std::sin(keyboard.yaw)};
-    const OVR::Vector3f previousToward{-previousAlong.z, 0, previousAlong.x};
-    const auto reference = keyboard.center - previousAlong * (middleCToMiddleE * keyboard.pitch)
-        + previousToward * (keyboard.depth / 2.f);
-    const float pitch = std::clamp(keyboard.pitch + pitchDelta, minPitch, maxPitch);
-    const float depth = std::clamp(keyboard.depth + depthDelta, minDepth, maxDepth);
-    // Keep the central C and the measured front edge fixed when resizing.
+    const auto reference = anchorPosition(keyboard);
+    keyboard.pitch = std::clamp(keyboard.pitch + pitchDelta, minPitch, maxPitch);
+    keyboard.depth = std::clamp(keyboard.depth + depthDelta, minDepth, maxDepth);
     keyboard.yaw = std::remainder(keyboard.yaw + yawDelta, 6.28318531f);
     const OVR::Vector3f along{std::cos(keyboard.yaw), 0, -std::sin(keyboard.yaw)};
     const OVR::Vector3f towardPlayer{-along.z, 0, along.x};
-    keyboard.center = reference + along * (sideways + middleCToMiddleE * pitch)
-        + towardPlayer * (forward - depth / 2.f);
-    keyboard.pitch = pitch;
-    keyboard.depth = depth;
+    keyboard.center = reference + along * sideways + towardPlayer * forward - anchorOffset(keyboard, along);
 }
 
 // The player's side is local +Z. Either controller can be on the left.
@@ -98,18 +111,18 @@ inline bool fit(float dx,float dz,float toHeadX,float toHeadZ,float& yaw){
     return true;
 }
 
-// Anchor the front of middle C. A second point anywhere along the front edge supplies yaw.
+// The second point lies on the same row of key fronts and supplies yaw.
 inline std::optional<Keyboard> placeFromFront(const OVR::Vector3f& anchor,
                                               const OVR::Vector3f& edge,
                                               const OVR::Vector3f& head,
-                                              float pitch, float depth) {
+                                              float pitch, float depth, Anchor keyAnchor = middleCFront) {
     float yaw;
     if (!fit(edge.x - anchor.x, edge.z - anchor.z, head.x - anchor.x, head.z - anchor.z, yaw))
         return {};
     const OVR::Vector3f along{std::cos(yaw), 0, -std::sin(yaw)};
-    const OVR::Vector3f towardPlayer{-along.z, 0, along.x};
-    return Keyboard{anchor + along * (middleCToMiddleE * pitch) - towardPlayer * (depth / 2.f),
-        yaw, pitch, depth};
+    Keyboard keyboard{anchor, yaw, pitch, depth, keyAnchor};
+    keyboard.center -= anchorOffset(keyboard, along);
+    return keyboard;
 }
 
 inline bool view(float x,float z,float& yaw){

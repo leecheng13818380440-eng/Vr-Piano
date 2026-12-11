@@ -4,6 +4,7 @@
 int main(){
   float yaw=0;
   constexpr float pitch=.0241f, depth=.149f;
+  constexpr alignkeys::Anchor blackFront{-1.56f,.006f,.162f};
   const OVR::Vector3f centre{.27f,.73f,-.64f};
   for(int d=-180;d<=180;d++){
     float a=d*3.14159265f/180, s=std::sin(a),c=std::cos(a);
@@ -26,6 +27,8 @@ int main(){
     assert(!alignkeys::measure(left,right+OVR::Vector3f{0,.04f,0},back));
     const auto cFront=front-along*(2*pitch), cBack=back-along*(2*pitch);
     const auto head=cFront+player*.4f+OVR::Vector3f{0,.5f,0};
+    const auto cSharpFront=centre + along*(blackFront.acrossKeys*pitch)
+        + player*(blackFront.depthFraction*depth) + OVR::Vector3f{0,blackFront.height,0};
     for (float span : {-.38f,-.22f,.22f,.38f}) {
       const auto edge=cFront+along*span+OVR::Vector3f{0,.04f,0};
       auto placed=alignkeys::placeFromFront(cFront,edge,head,pitch,depth);
@@ -35,6 +38,16 @@ int main(){
       const auto anchorAfterReset=placed->center-along*(2*placed->pitch)+player*(placed->depth/2);
       assert(anchorAfterReset.Distance(cFront)<.0001f);
       assert(placed->pitch==alignkeys::nominalPitch && placed->depth==alignkeys::nominalDepth);
+
+      const auto nextBlack=cSharpFront+along*span+OVR::Vector3f{0,.01f,0};
+      auto fromBlack=alignkeys::placeFromFront(cSharpFront,nextBlack,head,pitch,depth,blackFront);
+      assert(fromBlack && std::cos(fromBlack->yaw-a)>.9999);
+      assert(fromBlack->center.Distance(centre)<.0001f && fromBlack->pitch==pitch && fromBlack->depth==depth);
+      assert(alignkeys::anchorPosition(*fromBlack).Distance(cSharpFront)<.0001f);
+      alignkeys::adjust(*fromBlack,0,0,.0007f,.012f,.08f);
+      assert(alignkeys::anchorPosition(*fromBlack).Distance(cSharpFront)<.0001f);
+      assert(std::abs(fromBlack->pitch-(pitch+.0007f))<.0001f);
+      assert(std::abs(fromBlack->depth-(depth+.012f))<.0001f);
     }
     assert(!alignkeys::placeFromFront(cFront,cFront+along*.10f,head,pitch,depth));
     assert(!alignkeys::placeFromFront(cFront,cFront+along*.25f,cFront+along*.6f,pitch,depth));
@@ -64,5 +77,5 @@ int main(){
   assert(!alignkeys::fit(0,0,0,.3,yaw));
   assert(!alignkeys::fit(.3,0,0,.01,yaw));
   assert(!alignkeys::view(0,0,yaw));
-  std::cout<<"Alignment OK: 361 headings, either front-edge direction, short-span rejection, three-point measurement and reference size reset\n";
+  std::cout<<"Alignment OK: 361 headings, white and raised black key anchors, pinned size trim and three-point measurement\n";
 }
