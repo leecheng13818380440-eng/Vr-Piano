@@ -20,7 +20,7 @@
 
 跟弹用 P-121 的 MIDI 判定琴键，再用 Quest 右手指尖追踪判断指法。看到 PLAY C4 FINGER 1 后，分别弹 D4、用右食指弹 C4、右手移出视野后用左手弹 C4。预期依次显示 WRONG KEY、WRONG FINGER、FINGER NOT SEEN。每次弹完松键并间隔一秒，三种情况都停在 C4。最后用右拇指弹 C4 应显示 MATCH 并进入 D4。对位后顺便核对幽灵手指尖与实际琴键的落点。
 
-构建和签名通过。Quest 2 已启动应用并初始化双手追踪，Windows 转发器已识别 Digital Piano。Windows 原生测试通过，包括 GhostLessonTest、FingerDemoTest、GateTest、OrientationTest。GhostLessonTest 覆盖错键优先、错指、无追踪、指尖遮挡或归属不清、对位重置及五次匹配通关。佩戴后的视觉对位和三种真琴试验待确认。用 adb logcat 查看 PIARNO 与 PiarnoHands，核对 Ghost verdict 和 trackedTips。确认首版后再扩展到真人教师录制。
+构建和签名通过。Quest 2 已启动应用并初始化双手追踪，Windows 转发器已识别 Digital Piano。Windows 原生测试通过，包括 GhostLessonTest、FingerDemoTest、GateTest、OrientationTest。GhostLessonTest 也已编译成 Android ARM64 程序并用 ADB 在 Quest 2 本机运行通过，使用模拟 MIDI 和指尖坐标覆盖错键优先、错指、无追踪、指尖遮挡或归属不清、对位重置及五次匹配通关。佩戴后的视觉对位和三种真琴试验待确认。用 adb logcat 查看 PIARNO 与 PiarnoHands，核对 Ghost verdict 和 trackedTips。确认首版后再扩展到真人教师录制。
 
 2026-12-11　V0.3 已安装到 Quest 2，APK 1.6.1-Fingers（8）。打开 piARno MIDI，放下手柄后伸出双手，默认显示 V0.2 的关节点和骨骼连线，左手青色、右手橙色。长按左手柄 Y 约 0.7 秒可在骨骼和半透明手之间切换。
 
