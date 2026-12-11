@@ -16,7 +16,12 @@ struct Note {
     int finger; // 1 thumb, 5 little finger
 };
 
-inline constexpr std::array<Note, 5> phrase{{{60, 1}, {62, 2}, {64, 3}, {62, 2}, {60, 1}}};
+enum class Exercise { ThreeFingers, FiveFingers };
+
+inline constexpr std::array<Note, 5> threeFingerPhrase{{{60, 1}, {62, 2}, {64, 3}, {62, 2}, {60, 1}}};
+inline constexpr std::array<Note, 9> fiveFingerPhrase{{
+    {60, 1}, {62, 2}, {64, 3}, {65, 4}, {67, 5}, {65, 4}, {64, 3}, {62, 2}, {60, 1}
+}};
 
 using Tips = std::array<std::optional<OVR::Vector3f>, 5>;
 
@@ -87,8 +92,11 @@ public:
         const std::vector<practice::Change>& changes;
     };
 
-    void start() {
+    explicit Lesson(Exercise exercise = Exercise::ThreeFingers) : exercise_(exercise) {}
+
+    void start(Exercise exercise) {
         stop();
+        exercise_ = exercise;
         phase_ = Phase::Watch;
     }
 
@@ -102,12 +110,16 @@ public:
 
     Phase phase() const { return phase_; }
     bool active() const { return phase_ != Phase::Off; }
+    Exercise exercise() const { return exercise_; }
+    size_t noteCount() const {
+        return exercise_ == Exercise::FiveFingers ? fiveFingerPhrase.size() : threeFingerPhrase.size();
+    }
     size_t step() const { return step_; }
     const Result& result() const { return last_; }
     bool checkingFinger() const { return pending_.has_value(); }
 
     const Note* target() const {
-        return (phase_ == Phase::Watch || phase_ == Phase::Follow) ? &phrase[step_] : nullptr;
+        return (phase_ == Phase::Watch || phase_ == Phase::Follow) ? &currentNote() : nullptr;
     }
 
     float press() const {
@@ -125,7 +137,7 @@ public:
         }
         elapsed_ += input.delta;
         if (phase_ == Phase::Watch) {
-            if (elapsed_ >= secondsPerNote * phrase.size()) {
+            if (elapsed_ >= secondsPerNote * noteCount()) {
                 phase_ = Phase::Follow;
                 step_ = 0;
                 elapsed_ = 0;
@@ -144,13 +156,14 @@ public:
             [](const auto& tip) { return tip.has_value(); })});
         while (samples_.front().time < input.time - historySeconds)
             samples_.pop_front();
+        const auto& expected = currentNote();
         if (!input.reset) {
             const auto currentStrike = [&](const auto& change) {
                 return change.down && change.receivedAt >= input.time - historySeconds;
             };
             // Reject any extra strike in this MIDI batch before considering a match.
             for (const auto& change : input.changes) {
-                if (currentStrike(change) && change.note != phrase[step_].midi) {
+                if (currentStrike(change) && change.note != expected.midi) {
                     pending_.reset();
                     return report(Verdict::WrongKey, change.note, 0, Evidence::Midi);
                 }
@@ -165,14 +178,14 @@ public:
         const auto contact = identifyFinger(input.key, *pending_);
         pending_.reset();
         if (contact.finger == 0)
-            return report(Verdict::FingerUnclear, phrase[step_].midi, 0, contact.evidence, contact.nearest);
-        if (contact.finger != phrase[step_].finger)
-            return report(Verdict::WrongFinger, phrase[step_].midi, contact.finger, contact.evidence, contact.nearest);
+            return report(Verdict::FingerUnclear, expected.midi, 0, contact.evidence, contact.nearest);
+        if (contact.finger != expected.finger)
+            return report(Verdict::WrongFinger, expected.midi, contact.finger, contact.evidence, contact.nearest);
 
-        const Result match = report(Verdict::Match, phrase[step_].midi, contact.finger, contact.evidence, contact.nearest);
+        const Result match = report(Verdict::Match, expected.midi, contact.finger, contact.evidence, contact.nearest);
         ++step_;
         elapsed_ = 0;
-        if (step_ == phrase.size()) {
+        if (step_ == noteCount()) {
             phase_ = Phase::Complete;
             clearInput();
         }
@@ -193,6 +206,7 @@ private:
 
     std::deque<Sample> samples_;
     std::optional<double> pending_;
+    Exercise exercise_;
     Phase phase_ = Phase::Off;
     Result last_;
     size_t step_ = 0;
@@ -205,8 +219,12 @@ private:
 
     Result report(Verdict verdict, int played, int finger, Evidence evidence,
                   std::optional<FingerTrace> nearest = {}) {
-        last_ = {verdict, played, phrase[step_], finger, evidence, nearest};
+        last_ = {verdict, played, currentNote(), finger, evidence, nearest};
         return last_;
+    }
+
+    const Note& currentNote() const {
+        return exercise_ == Exercise::FiveFingers ? fiveFingerPhrase[step_] : threeFingerPhrase[step_];
     }
 
     struct Contact {

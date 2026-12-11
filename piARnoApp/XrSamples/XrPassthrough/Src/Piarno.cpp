@@ -170,7 +170,7 @@ void Piarno::update() {
     prevRightTrigger = rightTrigger;
     const bool playEdge=a && !prevA, flipEdge=b && !prevB;
     prevA=a; prevB=b;
-    const bool measureSizeEdge = y && !prevY;
+    const bool yEdge = y && !prevY;
     prevY = y;
     const bool menuEdge = scene->rightStickClick && !prevMenu;
     prevMenu = scene->rightStickClick;
@@ -259,7 +259,7 @@ void Piarno::update() {
                     saveDisplaySettings();
                     log("Keyboard calibration confirmed pitchMm=" + std::to_string(preview.pitch * 1000.f)
                         + " depthMm=" + std::to_string(preview.depth * 1000.f));
-                    if (ghostLesson.active()) beginGhost();
+                    if (ghostLesson.active()) beginGhost(ghostLesson.exercise());
                 }
             }
         } else {
@@ -272,7 +272,7 @@ void Piarno::update() {
         if (focused && (menuEdge || flipEdge)) {
             helpOpen = false;
             log("Display help closed");
-        } else if (focused && measureSizeEdge) {
+        } else if (focused && yEdge) {
             startCalibration(true);
         } else if (focused && playEdge) {
             helpOpen = false;
@@ -332,11 +332,16 @@ void Piarno::update() {
         lastWrong=waitEnabled && !isPaused && gate.waiting(currentTime) && !gate.expected()[lastKey];
     }
 
-    const bool ghostToggle = playEdge && !aligning && scene->practiceVisible &&
-                             engine->isButtonPressed(IO::rightSqueeze);
+    const bool lessonInput = !aligning && scene->practiceVisible;
+    const bool ghostToggle = playEdge && lessonInput && engine->isButtonPressed(IO::rightSqueeze);
     if (ghostToggle && ghostLesson.active()) endGhost();
-    else if (ghostToggle || (playEdge && !aligning && scene->practiceVisible && ghostLesson.active()))
-        beginGhost();
+    else if (yEdge && lessonInput && scene->demoInputActive && ghostLesson.active()) {
+        const auto exercise = ghostLesson.exercise() == ghost::Exercise::FiveFingers
+            ? ghost::Exercise::ThreeFingers : ghost::Exercise::FiveFingers;
+        beginGhost(exercise);
+    } else if (ghostToggle || (playEdge && lessonInput && ghostLesson.active())) {
+        beginGhost(ghostLesson.exercise());
+    }
     if (!ghostLesson.active() && !aligning)
         updateSongControls(controllers, playEdge && !ghostToggle);
 
@@ -357,7 +362,7 @@ void Piarno::update() {
                 break;
             case 2: isPaused = false; break;
             case 3: isPaused = true; break;
-            case startGhostCommand: helpOpen = false; beginGhost(); break;
+            case startGhostCommand: helpOpen = false; beginGhost(ghostLesson.exercise()); break;
         }
     }
 
@@ -499,12 +504,13 @@ void Piarno::updateSongControls(const std::vector<Rigid>& controllers, bool play
 
 }
 
-void Piarno::beginGhost() {
+void Piarno::beginGhost(ghost::Exercise exercise) {
     isPaused = true;
     demoKey = -1;
     engine->hands.demo.update(false, false, 0, true);
-    ghostLesson.start();
-    log("Ghost lesson started, aligned=" + std::to_string(keyboardAligned));
+    ghostLesson.start(exercise);
+    log("Ghost lesson started, aligned=" + std::to_string(keyboardAligned)
+        + " notes=" + std::to_string(ghostLesson.noteCount()));
 }
 
 void Piarno::endGhost() {
@@ -718,7 +724,7 @@ void Piarno::renderHelp() {
         "长按左 X 两点对齐    左 Y 三点测量",
         "双扳机快捷对位，手柄对准 E3 和 E5 白键中部",
         "握住右手柄侧键再按 A 进入或退出幽灵手",
-        "普通模式 A 播放或暂停    幽灵手 A 重播",
+        "A 播放、暂停或重播    幽灵手左 Y 换练习",
         "普通模式 B 翻转键盘",
         "普通模式短按左 Y 切换右手、左手或关闭示范",
         "普通模式长按左 Y 切换骨骼线与半透明手"},
@@ -761,6 +767,8 @@ void Piarno::renderGhost() {
     const bool aligning = engine->isButtonPressed(IO::rightTrigger) && engine->isButtonPressed(IO::leftTrigger);
     const bool setup = !keyboardAligned || aligning;
     const auto phase = ghostLesson.phase();
+    const char* exercise = ghostLesson.exercise() == ghost::Exercise::FiveFingers ? "五指跟练" : "三指热身";
+    const auto noteCount = std::to_string(ghostLesson.noteCount());
     std::string status, cue;
     color feedbackColor{220, 205, 255, 255};
     mat4 worldFromPiano = translate(pianoScene.pos) * rotate(pianoScene.rot) * scale(pianoScene.scl);
@@ -776,10 +784,11 @@ void Piarno::renderGhost() {
         ghostPad.col = midiFlash ? color{70, 253, 212, 255} : color{172, 132, 255, 224};
         ghostPad.render(&worldFromPiano);
         cue = (phase == ghost::Phase::Watch ? "" : "请弹 ") +
-              noteName(target->midi) + "   右手" + fingerName(target->finger);
+              noteName(target->midi) + "   右手" + fingerName(target->finger)
+              + "   " + std::to_string(ghostLesson.step() + 1) + "/" + noteCount;
         const auto& result = ghostLesson.result();
         if (phase == ghost::Phase::Watch) {
-            status = "先看右手示范";
+            status = std::string(exercise) + "    先看示范";
         } else if (!online) {
             status = "请连接 MIDI";
         } else if (ghostLesson.checkingFinger()) {
@@ -817,8 +826,8 @@ void Piarno::renderGhost() {
             }
         }
     } else {
-        status = "幽灵手练习完成";
-        cue = "5 个音的琴键和指法都匹配";
+        status = std::string(exercise) + "完成";
+        cue = noteCount + " 个音的琴键和指法都匹配";
         feedbackColor = color{90, 255, 175, 255};
     }
     const vec3 tilt = pianoScene.rot + vec3{-.63f, 0, 0};
@@ -826,7 +835,8 @@ void Piarno::renderGhost() {
         {.025f, .029f, .025f}, tilt, feedbackColor);
     engine->renderText(cue, thumbKey.globalPos(vec3{thumbKey.pos.x, .076f, -.132f}),
         {.022f, .026f, .022f}, tilt, color{230, 243, 255, 255});
-    engine->renderText(setup ? "E3、E5 双扳机快捷对位    B 按键说明" : "A 重播    右握键加 A 退出    B 按键说明",
+    engine->renderText(setup ? "E3、E5 双扳机快捷对位    B 按键说明"
+        : "A 重播    左 Y 换练习    右握键加 A 退出    B 说明",
         thumbKey.globalPos(vec3{thumbKey.pos.x, .04f, -.103f}),
         {.015f, .018f, .015f}, tilt, color{205, 217, 240, 255});
 }

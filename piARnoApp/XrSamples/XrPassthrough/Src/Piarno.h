@@ -83,7 +83,7 @@ private:
     void updateTiles();
     float distFromTime(double time);
     void updateSongControls(const std::vector<Rigid>& controllers, bool playEdge);
-    void beginGhost();
+    void beginGhost(ghost::Exercise exercise);
     void endGhost();
     void updateGhost(double now, double dt, bool ready, bool reset,
                      const std::vector<practice::Change>& changes);
@@ -135,7 +135,7 @@ private:
     Slider songListScroll;
 
     int demoKey = -1;
-    ghost::Lesson ghostLesson;
+    ghost::Lesson ghostLesson{ghost::Exercise::FiveFingers};
     Object ghostPad;
     enum class Calibration { Off, Left, Right, Back, Preview, CenterFront, AlongFront };
     Calibration calibration = Calibration::Off;

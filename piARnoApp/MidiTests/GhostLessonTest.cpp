@@ -6,6 +6,7 @@ namespace {
 using ghost::Phase;
 using ghost::Verdict;
 using ghost::Evidence;
+using ghost::Exercise;
 
 class Practice {
 public:
@@ -18,13 +19,17 @@ public:
         return lesson.update({time, delta, ready, online, reset, key(), tips, midi});
     }
 
-    void watch() {
-        lesson.start();
+    void watch(Exercise exercise = Exercise::ThreeFingers) {
+        lesson.start(exercise);
         for (int i = 0; i < 100; ++i)
             assert(!frame(.05, {}, {{62, true, time}}, false));
         assert(lesson.phase() == Phase::Watch && lesson.step() == 0);
-        for (int i = 0; i < 86; ++i)
+        size_t watched = 0;
+        for (int i = 0; i < 200 && lesson.phase() == Phase::Watch; ++i) {
+            watched = std::max(watched, lesson.step() + 1);
             assert(!frame(.05, {}, {{62, true, time}}, true, false));
+        }
+        assert(watched == lesson.noteCount());
         assert(lesson.phase() == Phase::Follow && lesson.step() == 0);
     }
 
@@ -103,8 +108,8 @@ int main() {
     assert(!practice.lesson.checkingFinger());
     assert(practice.lesson.step() == 0);
 
-    for (size_t i = 0; i < ghost::phrase.size(); ++i) {
-        const auto note = ghost::phrase[i];
+    for (size_t i = 0; i < ghost::threeFingerPhrase.size(); ++i) {
+        const auto note = ghost::threeFingerPhrase[i];
         assert(practice.lesson.target()->midi == note.midi);
         result = practice.strike(note.midi, note.finger);
         assert(result && result->verdict == Verdict::Match && result->finger == note.finger);
@@ -131,5 +136,28 @@ int main() {
 
     practice.lesson.stop();
     assert(practice.lesson.phase() == Phase::Off && !practice.lesson.active());
-    std::cout << "PASS ghost verdicts, visible pending strike, adjacent key rejection, light contact and five matches\n";
+
+    practice.watch(Exercise::FiveFingers);
+    constexpr std::array<int, 9> fiveFingerNotes{60, 62, 64, 65, 67, 65, 64, 62, 60};
+    constexpr std::array<int, 9> fingers{1, 2, 3, 4, 5, 4, 3, 2, 1};
+    assert(practice.lesson.noteCount() == fiveFingerNotes.size());
+    for (size_t i = 0; i < fiveFingerNotes.size(); ++i) {
+        const auto* target = practice.lesson.target();
+        assert(target && target->midi == fiveFingerNotes[i] && target->finger == fingers[i]);
+        if (i == 3) {
+            result = practice.strike(65, 3);
+            assert(result && result->verdict == Verdict::WrongFinger && practice.lesson.step() == i);
+        }
+        if (i == 4) {
+            result = practice.strike(67, 0);
+            assert(result && result->verdict == Verdict::FingerUnclear && practice.lesson.step() == i);
+        }
+        result = practice.strike(fiveFingerNotes[i], fingers[i]);
+        assert(result && result->verdict == Verdict::Match && result->finger == fingers[i]);
+        assert(practice.lesson.step() == i + 1);
+    }
+    assert(practice.lesson.phase() == Phase::Complete && !practice.lesson.target());
+    practice.watch();
+    assert(practice.lesson.noteCount() == 5 && practice.lesson.result().verdict == Verdict::None);
+    std::cout << "PASS ghost verdicts, light contact, five-note warm-up and nine-note five-finger lesson\n";
 }
