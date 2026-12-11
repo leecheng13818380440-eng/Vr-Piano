@@ -129,6 +129,7 @@ void Engine::update() {
 
 void Engine::render() {
     piarno.render();
+    hands.render(*getGeometry(Mesh::cube));
 
     //render controllers
     for(auto &c : controllers)

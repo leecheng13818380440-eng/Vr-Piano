@@ -10,6 +10,7 @@
 #include "Global.h"
 #include "XrPassthroughGl.h"
 #include "Piarno.h"
+#include "HandTracking.h"
 
 //DEBUG LOGGING
 #include "android/log.h"
@@ -62,6 +63,7 @@ public:
     /**************** YOU ARE NOW ENTERING LOW LEVEL ****************/
 
     //API calls for lower level stuff (OpenXR and OpenGL)
+    HandTracking hands;
     Engine(Scene *scene);
     void update();
     void render();

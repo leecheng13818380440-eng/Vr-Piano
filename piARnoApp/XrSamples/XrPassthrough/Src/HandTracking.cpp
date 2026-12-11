@@ -1,0 +1,107 @@
+#include "HandTracking.h"
+#include "Object.h"
+#include <android/log.h>
+#include <cmath>
+
+#define HAND_LOG(...) __android_log_print(ANDROID_LOG_INFO, "PiarnoHands", __VA_ARGS__)
+
+namespace {
+// OpenXR default joint order. Wrist is the root, followed by five finger chains.
+constexpr int parent[] = {1, -1, 1,2,3,4, 1,6,7,8,9, 1,11,12,13,14,
+                          1,16,17,18,19, 1,21,22,23,24};
+static_assert(sizeof(parent)/sizeof(parent[0]) == XR_HAND_JOINT_COUNT_EXT);
+bool valid(const XrHandJointLocationEXT& j) {
+    return j.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT;
+}
+vec3 position(const XrHandJointLocationEXT& j) {
+    const auto& p = j.pose.position;
+    return {p.x, p.y, p.z};
+}
+}
+
+void HandTracking::init(XrInstance instance, XrSession session, bool extension, bool supported) {
+    HAND_LOG("extension=%d supported=%d", extension, supported);
+    if (!extension || !supported) return;
+    PFN_xrCreateHandTrackerEXT create = nullptr;
+    if (XR_FAILED(xrGetInstanceProcAddr(instance, "xrCreateHandTrackerEXT", (PFN_xrVoidFunction*)&create)) ||
+        XR_FAILED(xrGetInstanceProcAddr(instance, "xrDestroyHandTrackerEXT", (PFN_xrVoidFunction*)&destroy)) ||
+        XR_FAILED(xrGetInstanceProcAddr(instance, "xrLocateHandJointsEXT", (PFN_xrVoidFunction*)&locate)) ||
+        !create || !destroy || !locate) {
+        HAND_LOG("Missing hand tracking entry points");
+        return;
+    }
+    for (int i = 0; i < 2; ++i) {
+        XrHandTrackerCreateInfoEXT info{XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT};
+        info.hand = i ? XR_HAND_RIGHT_EXT : XR_HAND_LEFT_EXT;
+        info.handJointSet = XR_HAND_JOINT_SET_DEFAULT_EXT;
+        const XrResult result = create(session, &info, &hands[i].tracker);
+        if (XR_FAILED(result)) hands[i].tracker = XR_NULL_HANDLE;
+        HAND_LOG("%c create=%d", i ? 'R' : 'L', result);
+    }
+}
+
+void HandTracking::update(XrSpace space, XrTime time) {
+    XrHandJointsLocateInfoEXT info{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT};
+    info.baseSpace = space;
+    info.time = time;
+    const bool report = time >= nextReport;
+    if (report) nextReport = time + 2000000000LL;
+    for (int i = 0; i < 2; ++i) {
+        Hand& hand = hands[i];
+        if (!hand.tracker) continue;
+        XrHandJointLocationsEXT frame{XR_TYPE_HAND_JOINT_LOCATIONS_EXT};
+        frame.jointCount = XR_HAND_JOINT_COUNT_EXT;
+        frame.jointLocations = hand.joints;
+        const XrResult result = locate(hand.tracker, &info, &frame);
+        // Do not draw a stale inferred pose when the hand leaves the cameras.
+        const auto& wrist = hand.joints[XR_HAND_JOINT_WRIST_EXT];
+        const bool visible = result == XR_SUCCESS && frame.isActive && valid(wrist) &&
+                             (wrist.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT);
+        if (visible != hand.visible || result != hand.result || report) {
+            int count = 0;
+            int reach = -1;
+            if (visible) {
+                for (const auto& j : hand.joints) count += valid(j);
+                const auto& tip = hand.joints[XR_HAND_JOINT_INDEX_TIP_EXT];
+                const auto& palm = hand.joints[XR_HAND_JOINT_PALM_EXT];
+                if (valid(tip) && valid(palm))
+                    reach = int((position(tip) - position(palm)).Length() * 1000);
+            }
+            HAND_LOG("%c visible=%d valid=%d indexPalmMm=%d result=%d",
+                     i ? 'R' : 'L', visible, count, reach, result);
+        }
+        hand.visible = visible;
+        hand.result = result;
+    }
+}
+
+void HandTracking::render(Geometry& cube) const {
+    static const std::vector<color_t> colors[] = {{39,221,255,255}, {255,173,46,255}};
+    for (int i = 0; i < 2; ++i) {
+        if (!hands[i].visible) continue;
+        cube.updateColors(colors[i]);
+        const auto* joints = hands[i].joints;
+        for (int j = 0; j < XR_HAND_JOINT_COUNT_EXT; ++j) {
+            if (!valid(joints[j])) continue;
+            const vec3 p = position(joints[j]);
+            // Unit cube spans [-1,1]. Give fingertips a larger marker.
+            const float r = (j >= 5 && j % 5 == 0) ? 0.0045f : 0.0025f;
+            cube.render(translate(p) * scale({r,r,r}));
+            if (parent[j] < 0 || !valid(joints[parent[j]])) continue;
+            const vec3 d = position(joints[parent[j]]) - p;
+            const float len = d.Length();
+            if (len < 0.0001f) continue;
+            const float yaw = atan2f(d.x, d.z);
+            const float pitch = -atan2f(d.y, hypotf(d.x, d.z));
+            cube.render(translate(p + d * 0.5f) * mat4::RotationY(yaw) *
+                        mat4::RotationX(pitch) * scale({0.0015f,0.0015f,len * 0.5f}));
+        }
+    }
+}
+
+void HandTracking::shutdown() {
+    for (auto& hand : hands) {
+        if (hand.tracker) destroy(hand.tracker);
+        hand = Hand{};
+    }
+}

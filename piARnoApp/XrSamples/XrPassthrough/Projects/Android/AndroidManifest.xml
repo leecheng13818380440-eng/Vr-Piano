@@ -2,8 +2,8 @@
 <manifest
     xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.oculus.xrpassthrough"
-    android:versionCode="5"
-    android:versionName="1.4-Align"
+    android:versionCode="6"
+    android:versionName="1.5-Hands"
     android:installLocation="auto"
     >
   <!-- Tell the system this app requires OpenGL ES 3.1. -->
@@ -20,6 +20,8 @@
   <uses-feature android:name="com.oculus.experimental.enabled" android:required="true" />
   <uses-feature android:name="com.oculus.feature.PASSTHROUGH" android:required="true" />
 
+  <uses-feature android:name="oculus.software.handtracking" android:required="false" />
+  <uses-permission android:name="com.oculus.permission.HAND_TRACKING" />
   <uses-feature android:name="android.software.midi" android:required="false" />
   <uses-feature android:name="android.hardware.usb.host" android:required="false" />
   <uses-permission android:name="android.permission.INTERNET" />
@@ -31,6 +33,7 @@
       android:allowBackup="false"
       android:label="piARno MIDI"
       >
+    <meta-data android:name="com.oculus.handtracking.version" android:value="V2.0" />
     <meta-data android:name="com.oculus.supportedDevices" android:value="all" />
     <!-- launchMode is set to singleTask because there should never be multiple copies of the app running -->
     <!-- Theme.Black.NoTitleBar.Fullscreen gives solid black instead of a (bad stereoscopic) gradient on app transition -->

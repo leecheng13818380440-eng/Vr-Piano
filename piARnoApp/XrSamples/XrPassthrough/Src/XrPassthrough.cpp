@@ -627,6 +627,9 @@ void android_main(struct android_app* androidApp) {
         XR_FB_TRIANGLE_MESH_EXTENSION_NAME};
     const uint32_t numRequiredExtensions =
         sizeof(requiredExtensionNames) / sizeof(requiredExtensionNames[0]);
+    std::vector<const char*> enabledExtensions(
+        requiredExtensionNames, requiredExtensionNames + numRequiredExtensions);
+    bool handExtension = false;
 
     // Check the list of required extensions against what is supported by the runtime.
     {
@@ -660,6 +663,10 @@ void android_main(struct android_app* androidApp) {
             NULL, numInputExtensions, &numOutputExtensions, extensionProperties));
         for (uint32_t i = 0; i < numOutputExtensions; i++) {
             ALOGV("Extension #%d = '%s'.", i, extensionProperties[i].extensionName);
+            if (!strcmp(extensionProperties[i].extensionName, XR_EXT_HAND_TRACKING_EXTENSION_NAME)) {
+                handExtension = true;
+                enabledExtensions.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
+            }
         }
 
         for (uint32_t i = 0; i < numRequiredExtensions; i++) {
@@ -695,8 +702,8 @@ void android_main(struct android_app* androidApp) {
     instanceCreateInfo.applicationInfo = appInfo;
     instanceCreateInfo.enabledApiLayerCount = 0;
     instanceCreateInfo.enabledApiLayerNames = NULL;
-    instanceCreateInfo.enabledExtensionCount = numRequiredExtensions;
-    instanceCreateInfo.enabledExtensionNames = requiredExtensionNames;
+    instanceCreateInfo.enabledExtensionCount = enabledExtensions.size();
+    instanceCreateInfo.enabledExtensionNames = enabledExtensions.data();
 
     XrResult initResult;
     OXR(initResult = xrCreateInstance(&instanceCreateInfo, &app.Instance));
@@ -732,6 +739,8 @@ void android_main(struct android_app* androidApp) {
 
     XrSystemProperties systemProperties = {};
     systemProperties.type = XR_TYPE_SYSTEM_PROPERTIES;
+    XrSystemHandTrackingPropertiesEXT handProperties{XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT};
+    if (handExtension) systemProperties.next = &handProperties;
     OXR(xrGetSystemProperties(app.Instance, systemId, &systemProperties));
 
     ALOGV(
@@ -1075,6 +1084,7 @@ void android_main(struct android_app* androidApp) {
 
     //create Engine obj and initialize it
     Engine engine{&app.appRenderer.scene};
+    engine.hands.init(app.Instance, app.Session, handExtension, handProperties.supportsHandTracking);
 
     while (androidApp->destroyRequested == 0) {
         frameCount++;
@@ -1226,6 +1236,7 @@ void android_main(struct android_app* androidApp) {
 
 
         //UPDATE
+        engine.hands.update(app.LocalSpace, frameState.predictedDisplayTime);
         engine.update();
 
 
@@ -1354,6 +1365,7 @@ void android_main(struct android_app* androidApp) {
         OXR(xrEndFrame(app.Session, &endFrameInfo));
     }
 
+    engine.hands.shutdown();
     app.appRenderer.destroy();
 
     AppInput_shutdown();
