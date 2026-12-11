@@ -1,11 +1,11 @@
 #include "../XrSamples/XrPassthrough/Src/GhostLesson.h"
 #include <cassert>
 #include <iostream>
-#include <string_view>
 
 namespace {
 using ghost::Phase;
 using ghost::Verdict;
+using ghost::Evidence;
 
 class Practice {
 public:
@@ -82,10 +82,10 @@ int main() {
 
     result = practice.strike(60, 0);
     assert(result && result->verdict == Verdict::FingerUnclear);
-    assert(std::string_view(result->evidence) == "tracking");
+    assert(result->evidence == Evidence::Tracking);
     result = practice.strike(60, 1, true);
     assert(result && result->verdict == Verdict::FingerUnclear);
-    assert(std::string_view(result->evidence) == "multiple_fingers");
+    assert(result->evidence == Evidence::Ambiguous);
     result = practice.strike(60, 1, false, true);
     assert(result && result->verdict == Verdict::FingerUnclear);
     assert(!practice.strike(60, 1, false, false, true));
@@ -95,9 +95,12 @@ int main() {
         still[i] = OVR::Vector3f{.024f * i, .008f, .04f};
     for (int i = 0; i < 7; ++i) assert(!practice.frame(.020, still));
     assert(!practice.frame(.010, still, {{60, true, practice.time + .010}}));
-    result = practice.frame(.070, still);
+    assert(practice.lesson.checkingFinger());
+    result = practice.frame(.080, still);
     assert(result && result->verdict == Verdict::FingerUnclear);
-    assert(std::string_view(result->evidence) == "weak_motion");
+    assert(result->evidence == Evidence::WeakMotion);
+    assert(result->nearest && result->nearest->descent == 0);
+    assert(!practice.lesson.checkingFinger());
     assert(practice.lesson.step() == 0);
 
     for (size_t i = 0; i < ghost::phrase.size(); ++i) {
@@ -109,7 +112,24 @@ int main() {
     }
     assert(practice.lesson.phase() == Phase::Complete && !practice.lesson.target());
     practice.watch();
+    ghost::Tips offset = still;
+    for (auto& tip : offset) tip->x += .025f;
+    for (int i = 0; i < 7; ++i) assert(!practice.frame(.020, offset));
+    assert(!practice.frame(.010, offset, {{60, true, practice.time + .010}}));
+    result = practice.frame(.080, offset);
+    assert(result && result->verdict == Verdict::FingerUnclear && result->evidence == Evidence::OutsideKey);
+    assert(result->nearest && result->nearest->offset.x > .024f);
+
+    auto light = still;
+    light[0]->y += .0022f;
+    for (int i = 0; i < 8; ++i) assert(!practice.frame(.020, light));
+    assert(!practice.frame(.010, light, {{60, true, practice.time + .010}}));
+    assert(practice.lesson.checkingFinger());
+    for (int i = 0; i < 3; ++i) assert(!practice.frame(.016, still));
+    result = practice.frame(.032, still);
+    assert(result && result->verdict == Verdict::Match && result->finger == 1);
+
     practice.lesson.stop();
     assert(practice.lesson.phase() == Phase::Off && !practice.lesson.active());
-    std::cout << "PASS ghost watch, wrong pitch, wrong finger, unclear tracking, calibration reset and five matches\n";
+    std::cout << "PASS ghost verdicts, visible pending strike, adjacent key rejection, light contact and five matches\n";
 }

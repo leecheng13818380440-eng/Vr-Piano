@@ -590,13 +590,19 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
     if (const auto result = ghostLesson.update({now, dt, ready, online, reset, footprint, tips, changes})) {
         const auto trackedTips = std::count_if(tips.begin(), tips.end(),
             [](const auto& tip) { return tip.has_value(); });
-        log(std::string("Ghost verdict=") + ghost::name(result->verdict)
-            + " played=" + std::to_string(result->played)
-            + " expected=" + std::to_string(result->expected.midi)
-            + " expectedFinger=" + std::to_string(result->expected.finger)
-            + " finger=" + std::to_string(result->finger)
-            + " rightTips=" + std::to_string(trackedTips)
-            + " evidence=" + result->evidence);
+        std::ostringstream detail;
+        detail << "Ghost verdict=" << ghost::name(result->verdict)
+            << " played=" << result->played << " expected=" << result->expected.midi
+            << " expectedFinger=" << result->expected.finger << " finger=" << result->finger
+            << " rightTips=" << trackedTips << " evidence=" << ghost::name(result->evidence);
+        if (const auto& nearest = result->nearest) {
+            detail << " nearestFinger=" << nearest->finger << " offsetMm="
+                << std::lround(nearest->offset.x * 1000) << ","
+                << std::lround(nearest->offset.y * 1000) << ","
+                << std::lround(nearest->offset.z * 1000)
+                << " descentMm=" << std::fixed << std::setprecision(1) << nearest->descent * 1000;
+        }
+        log(detail.str());
     }
     if (ghostLesson.phase() != phase)
         log(std::string("Ghost phase=") + ghost::name(ghostLesson.phase()));
@@ -710,6 +716,9 @@ void Piarno::renderGhost() {
     } else if (target) {
         const auto& key = pianoKeys[target->midi - offset];
         ghostPad.pos = {key.pos.x, .001f, key.pos.z + heightWhite / 2 - .010f};
+        const bool midiFlash = phase == ghost::Phase::Follow && online &&
+                               lastKey == target->midi && feedback > 1.02;
+        ghostPad.col = midiFlash ? color{70, 253, 212, 255} : color{172, 132, 255, 224};
         ghostPad.render(&worldFromPiano);
         cue = (phase == ghost::Phase::Watch ? "" : "请弹 ") +
               noteName(target->midi) + "   右手" + fingerName(target->finger);
@@ -718,6 +727,8 @@ void Piarno::renderGhost() {
             status = "先看右手示范";
         } else if (!online) {
             status = "请连接 MIDI";
+        } else if (ghostLesson.checkingFinger()) {
+            status = "已收到 " + noteName(target->midi) + "，正在识别指法";
         } else if (result.verdict == ghost::Verdict::None) {
             status = "跟着幽灵手弹";
         } else {
@@ -727,7 +738,15 @@ void Piarno::renderGhost() {
                     feedbackColor = color{90, 255, 175, 255};
                     break;
                 case ghost::Verdict::FingerUnclear:
-                    status = "指法未识别，请再弹一次";
+                    status = "已收到 " + noteName(target->midi);
+                    if (result.evidence == ghost::Evidence::OutsideKey)
+                        status += "，指尖偏离目标键";
+                    else if (result.evidence == ghost::Evidence::WeakMotion)
+                        status += "，下压动作没看清";
+                    else if (result.evidence == ghost::Evidence::Ambiguous)
+                        status += "，分不清是哪根手指";
+                    else
+                        status += "，右手没看清";
                     feedbackColor = color{255, 211, 95, 255};
                     break;
                 case ghost::Verdict::WrongFinger:
