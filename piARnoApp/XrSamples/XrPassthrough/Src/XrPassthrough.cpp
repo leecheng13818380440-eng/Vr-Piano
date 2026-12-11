@@ -1059,10 +1059,9 @@ void android_main(struct android_app* androidApp) {
 
     bool stageBoundsDirty = true;
 
-    double startTimeInSeconds = -1.0;
-
-    int frameCount = -1;
-    int framesCyclePaused = 0;
+    enum class ProjectionState { RuntimeHidden, ViewsUnavailable, SwapchainError, Visible };
+    auto previousProjection = ProjectionState::RuntimeHidden;
+    bool previousFocus = false;
 
     //color of the clear color of the layer on top of passthrough but just use the one in scene directly?
     //float clearColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -1087,8 +1086,6 @@ void android_main(struct android_app* androidApp) {
     engine.hands.init(app.Instance, app.Session, handExtension, handProperties.supportsHandTracking);
 
     while (androidApp->destroyRequested == 0) {
-        frameCount++;
-
         // Read all pending events.
         for (;;) {
             int events;
@@ -1112,8 +1109,8 @@ void android_main(struct android_app* androidApp) {
         app.HandleXrEvents();
 
         if (app.SessionActive == false) {
-            frameCount = -1;
-            framesCyclePaused = 0;
+            previousProjection = ProjectionState::RuntimeHidden;
+            previousFocus = false;
             continue;
         }
 
@@ -1164,12 +1161,10 @@ void android_main(struct android_app* androidApp) {
         beginFrameDesc.next = NULL;
         OXR(xrBeginFrame(app.Session, &beginFrameDesc));
 
-        XrPosef xfLocalFromHead;
         {
             XrSpaceLocation loc = {XR_TYPE_SPACE_LOCATION};
             OXR(xrLocateSpace(
                 app.HeadSpace, app.LocalSpace, frameState.predictedDisplayTime, &loc));
-            xfLocalFromHead = loc.pose;
             auto& sc=app.appRenderer.scene;
             const auto valid=XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
             sc.displayTime = frameState.predictedDisplayTime;
@@ -1188,24 +1183,25 @@ void android_main(struct android_app* androidApp) {
             }
         }
 
-        XrViewState viewState = {XR_TYPE_VIEW_STATE, NULL};
+        XrViewState viewState{XR_TYPE_VIEW_STATE};
+        const bool shouldRender = frameState.shouldRender == XR_TRUE;
+        auto projectionState = ProjectionState::RuntimeHidden;
+        if (shouldRender) {
+            XrViewLocateInfo viewInfo{XR_TYPE_VIEW_LOCATE_INFO};
+            viewInfo.viewConfigurationType = app.ViewportConfig.viewConfigurationType;
+            viewInfo.displayTime = frameState.predictedDisplayTime;
+            viewInfo.space = app.LocalSpace;
 
-        XrViewLocateInfo projectionInfo = {};
-        projectionInfo.type = XR_TYPE_VIEW_LOCATE_INFO;
-        projectionInfo.viewConfigurationType = app.ViewportConfig.viewConfigurationType;
-        projectionInfo.displayTime = frameState.predictedDisplayTime;
-        projectionInfo.space = app.HeadSpace;
-
-        uint32_t projectionCapacityInput = NUM_EYES;
-        uint32_t projectionCountOutput = projectionCapacityInput;
-
-        OXR(xrLocateViews(
-            app.Session,
-            &projectionInfo,
-            &viewState,
-            projectionCapacityInput,
-            &projectionCountOutput,
-            projections));
+            uint32_t viewCount = 0;
+            const XrResult result = xrLocateViews(
+                app.Session, &viewInfo, &viewState, NUM_EYES, &viewCount, projections);
+            OXR(result);
+            constexpr XrViewStateFlags validViews =
+                XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
+            const bool valid = XR_SUCCEEDED(result) && viewCount == NUM_EYES &&
+                               (viewState.viewStateFlags & validViews) == validViews;
+            projectionState = valid ? ProjectionState::Visible : ProjectionState::ViewsUnavailable;
+        }
 
         // update input information
         XrSpace controllerSpace[] = {
@@ -1229,126 +1225,93 @@ void android_main(struct android_app* androidApp) {
             }
         }
 
-        // Simple animation
-        double timeInSeconds = FromXrTime(frameState.predictedDisplayTime);
-        if (startTimeInSeconds < 0.0) {
-            startTimeInSeconds = timeInSeconds;
-        }
-
-
-        //UPDATE
         engine.hands.update(app.LocalSpace, frameState.predictedDisplayTime);
         engine.update();
-
-
-        //RENDER START
-        AppRenderer::FrameIn frameIn;
-        uint32_t chainIndex = 0;
-        XrSwapchainImageAcquireInfo acquireInfo = {XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO, NULL};
-        OXR(xrAcquireSwapchainImage(app.ColorSwapChain, &acquireInfo, &chainIndex));
-        frameIn.swapChainIndex = int(chainIndex);
-
-        XrPosef xfLocalFromEye[NUM_EYES];
-
-        for (int eye = 0; eye < NUM_EYES; eye++) {
-            // LOG_POSE( "viewTransform", &projectionInfo.projections[eye].viewTransform );
-            XrPosef xfHeadFromEye = projections[eye].pose;
-            xfLocalFromEye[eye] = XrPosef_Multiply(xfLocalFromHead, xfHeadFromEye);
-
-            XrPosef xfEyeFromLocal = XrPosef_Inverse(xfLocalFromEye[eye]);
-
-            XrMatrix4x4f viewMat = XrMatrix4x4f_CreateFromRigidTransform(&xfEyeFromLocal);
-
-            const XrFovf fov = projections[eye].fov;
-            XrMatrix4x4f projMat;
-            XrMatrix4x4f_CreateProjectionFov(&projMat, GRAPHICS_OPENGL_ES, fov, 0.1f, 0.0f);
-
-            frameIn.view[eye] = OvrFromXr(viewMat);
-            frameIn.proj[eye] = OvrFromXr(projMat);
-        }
-
-        if (app.StageSpace != XR_NULL_HANDLE) {
-            XrSpaceLocation loc = {XR_TYPE_SPACE_LOCATION};
-            OXR(xrLocateSpace(
-                app.StageSpace, app.LocalSpace, frameState.predictedDisplayTime, &loc));
-            XrPosef xfLocalFromStage = loc.pose;
-
-            frameIn.hasStage = true;
-            frameIn.stagePose = OvrFromXr(xfLocalFromStage);
-            frameIn.stageScale = app.StageBounds;
-        } else {
-            frameIn.hasStage = false;
-        }
-
-        XrSwapchainImageWaitInfo waitInfo;
-        waitInfo.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO;
-        waitInfo.next = NULL;
-        waitInfo.timeout = 1000000000; /* timeout in nanoseconds */
-        XrResult res = xrWaitSwapchainImage(app.ColorSwapChain, &waitInfo);
-        int retry = 0;
-        while (res == XR_TIMEOUT_EXPIRED) {
-            res = xrWaitSwapchainImage(app.ColorSwapChain, &waitInfo);
-            retry++;
-            ALOGV(
-                " Retry xrWaitSwapchainImage %d times due to XR_TIMEOUT_EXPIRED (duration %f seconds)",
-                retry,
-                waitInfo.timeout * (1E-9));
-        }
-
-        app.appRenderer.renderFrame(frameIn, engine);
-
-        XrSwapchainImageReleaseInfo releaseInfo = {XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO, NULL};
-        OXR(xrReleaseSwapchainImage(app.ColorSwapChain, &releaseInfo));
-
-        // Set-up the compositor layers for this frame.
-        // NOTE: Multiple independent layers are allowed, but they need to be added
-        // in a depth consistent order.
-
-        XrCompositionLayerProjectionView proj_views[2] = {};
 
         app.LayerCount = 0;
         memset(app.Layers, 0, sizeof(CompositionLayerUnion) * MaxLayerCount);
 
-        // FB_passthrough sample begin
-        // passthrough layer is backmost layer (if available)
-        if (passthroughLayer != XR_NULL_HANDLE) {
-            XrCompositionLayerPassthroughFB passthrough_layer = {};
-            passthrough_layer.type = XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB;
-            passthrough_layer.layerHandle = passthroughLayer;
-            passthrough_layer.flags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-            passthrough_layer.space = XR_NULL_HANDLE;
-            app.Layers[app.LayerCount++].Passthrough = passthrough_layer;
-        }
-        // FB_passthrough sample end
-
-        XrCompositionLayerProjection proj_layer = {};
-        proj_layer.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION;
-        proj_layer.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
-        proj_layer.layerFlags |= XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT;
-        proj_layer.layerFlags |= XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
-        proj_layer.space = app.LocalSpace;
-        proj_layer.viewCount = NUM_EYES;
-        proj_layer.views = proj_views;
-
-        for (int eye = 0; eye < NUM_EYES; eye++) {
-            XrCompositionLayerProjectionView& proj_view = proj_views[eye];
-            proj_view = {};
-            proj_view.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
-            proj_view.pose = xfLocalFromEye[eye];
-            proj_view.fov = projections[eye].fov;
-
-            proj_view.subImage.swapchain = app.ColorSwapChain;
-            proj_view.subImage.imageRect.offset.x = 0;
-            proj_view.subImage.imageRect.offset.y = 0;
-            proj_view.subImage.imageRect.extent.width = width;
-            proj_view.subImage.imageRect.extent.height = height;
-            proj_view.subImage.imageArrayIndex = eye;
+        // Passthrough is below the projection layer.
+        if (shouldRender && passthroughLayer != XR_NULL_HANDLE) {
+            XrCompositionLayerPassthroughFB passthroughLayerInfo{XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB};
+            passthroughLayerInfo.layerHandle = passthroughLayer;
+            passthroughLayerInfo.flags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+            app.Layers[app.LayerCount++].Passthrough = passthroughLayerInfo;
         }
 
-        const auto validViews = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
-        if (app.appRenderer.scene.headValid && projectionCountOutput == NUM_EYES &&
-            (viewState.viewStateFlags & validViews) == validViews)
-            app.Layers[app.LayerCount++].Projection = proj_layer;
+        XrCompositionLayerProjectionView projectionViews[NUM_EYES]{};
+        if (projectionState == ProjectionState::Visible) {
+            uint32_t chainIndex = 0;
+            XrSwapchainImageAcquireInfo acquireInfo{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
+            XrResult imageResult = xrAcquireSwapchainImage(app.ColorSwapChain, &acquireInfo, &chainIndex);
+            OXR(imageResult);
+            if (XR_SUCCEEDED(imageResult)) {
+                XrSwapchainImageWaitInfo waitInfo{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+                waitInfo.timeout = 1000000000; // nanoseconds
+                do {
+                    imageResult = xrWaitSwapchainImage(app.ColorSwapChain, &waitInfo);
+                } while (imageResult == XR_TIMEOUT_EXPIRED);
+                OXR(imageResult);
+            }
+
+            if (XR_SUCCEEDED(imageResult)) {
+                AppRenderer::FrameIn frameIn{};
+                frameIn.swapChainIndex = static_cast<int>(chainIndex);
+                for (int eye = 0; eye < NUM_EYES; ++eye) {
+                    const auto inversePose = XrPosef_Inverse(projections[eye].pose);
+                    frameIn.view[eye] = OvrFromXr(XrMatrix4x4f_CreateFromRigidTransform(&inversePose));
+                    XrMatrix4x4f projectionMatrix;
+                    XrMatrix4x4f_CreateProjectionFov(
+                        &projectionMatrix, GRAPHICS_OPENGL_ES, projections[eye].fov, 0.1f, 0.0f);
+                    frameIn.proj[eye] = OvrFromXr(projectionMatrix);
+
+                    auto& view = projectionViews[eye];
+                    view.type = XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
+                    view.pose = projections[eye].pose;
+                    view.fov = projections[eye].fov;
+                    view.subImage.swapchain = app.ColorSwapChain;
+                    view.subImage.imageRect.extent = {width, height};
+                }
+
+                if (app.StageSpace != XR_NULL_HANDLE) {
+                    XrSpaceLocation stage{XR_TYPE_SPACE_LOCATION};
+                    OXR(xrLocateSpace(app.StageSpace, app.LocalSpace, frameState.predictedDisplayTime, &stage));
+                    constexpr XrSpaceLocationFlags validStage =
+                        XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+                    frameIn.hasStage = (stage.locationFlags & validStage) == validStage;
+                    if (frameIn.hasStage) {
+                        frameIn.stagePose = OvrFromXr(stage.pose);
+                        frameIn.stageScale = app.StageBounds;
+                    }
+                }
+
+                app.appRenderer.renderFrame(frameIn, engine);
+
+                XrSwapchainImageReleaseInfo releaseInfo{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO};
+                imageResult = xrReleaseSwapchainImage(app.ColorSwapChain, &releaseInfo);
+                OXR(imageResult);
+                if (XR_SUCCEEDED(imageResult)) {
+                    XrCompositionLayerProjection projection{XR_TYPE_COMPOSITION_LAYER_PROJECTION};
+                    projection.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT |
+                        XR_COMPOSITION_LAYER_CORRECT_CHROMATIC_ABERRATION_BIT |
+                        XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT;
+                    projection.space = app.LocalSpace;
+                    projection.viewCount = NUM_EYES;
+                    projection.views = projectionViews;
+                    app.Layers[app.LayerCount++].Projection = projection;
+                }
+            }
+            if (XR_FAILED(imageResult)) projectionState = ProjectionState::SwapchainError;
+        }
+
+        if (projectionState != previousProjection || app.Focused != previousFocus) {
+            __android_log_print(ANDROID_LOG_INFO, "PiarnoFrame",
+                "shouldRender=%d projection=%d focus=%d headValid=%d viewFlags=0x%llx",
+                shouldRender, projectionState == ProjectionState::Visible, app.Focused,
+                app.appRenderer.scene.headValid, static_cast<unsigned long long>(viewState.viewStateFlags));
+            previousProjection = projectionState;
+            previousFocus = app.Focused;
+        }
 
         // Compose the layers for this frame.
         const XrCompositionLayerBaseHeader* layers[MaxLayerCount] = {};
@@ -1360,8 +1323,8 @@ void android_main(struct android_app* androidApp) {
         endFrameInfo.type = XR_TYPE_FRAME_END_INFO;
         endFrameInfo.displayTime = frameState.predictedDisplayTime;
         endFrameInfo.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-        endFrameInfo.layerCount = frameState.shouldRender ? app.LayerCount : 0;
-        endFrameInfo.layers = layers;
+        endFrameInfo.layerCount = app.LayerCount;
+        endFrameInfo.layers = app.LayerCount ? layers : nullptr;
 
         OXR(xrEndFrame(app.Session, &endFrameInfo));
     }

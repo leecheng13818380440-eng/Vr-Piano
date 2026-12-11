@@ -20,7 +20,7 @@ vec3 position(const XrHandJointLocationEXT& j) {
 }
 
 void HandTracking::init(XrInstance instance, XrSession session, bool extension, bool supported) {
-    HAND_LOG("extension=%d supported=%d", extension, supported);
+    HAND_LOG("extension=%d supported=%d liveView=%s", extension, supported, demo.skeleton ? "bones" : "surface");
     if (!extension || !supported) return;
     PFN_xrCreateHandTrackerEXT create = nullptr;
     if (XR_FAILED(xrGetInstanceProcAddr(instance, "xrCreateHandTrackerEXT", (PFN_xrVoidFunction*)&create)) ||

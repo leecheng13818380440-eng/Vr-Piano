@@ -522,7 +522,6 @@ void Geometry::updateVertices(const std::vector<vertex_t> &vertexPositions) {
 
 void Geometry::updateColors(const std::vector<color_t> &colors) {
     if(!global_color) {
-        GL(glBindVertexArray(vertexArrayObject));
         GL(glBindBuffer(GL_ARRAY_BUFFER, colorBuffer));
         GL(glBufferData(GL_ARRAY_BUFFER, colors.size() * sizeof(unsigned char), colors.data(),
                         GL_DYNAMIC_DRAW));
@@ -537,10 +536,11 @@ void Geometry::updateColors(const std::vector<color_t> &colors) {
 
 void Geometry::updateIndices(const std::vector<index_t> &indices) {
     indexCount = indices.size();
-    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBuffer));
-    GL(glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(unsigned short),
+    // Upload without changing the element buffer recorded by the current VAO.
+    GL(glBindBuffer(GL_COPY_WRITE_BUFFER, indexBuffer));
+    GL(glBufferData(GL_COPY_WRITE_BUFFER, indices.size() * sizeof(index_t),
                     indices.data(), GL_STATIC_DRAW));
-    GL(glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));
+    GL(glBindBuffer(GL_COPY_WRITE_BUFFER, 0));
 }
 
 void Geometry::render(const Matrix4f &transform) {
@@ -558,7 +558,7 @@ void Geometry::render(const Matrix4f &transform) {
     glUniformMatrix4fv(program->uniformLocation[Uniform::Index::MODEL_MATRIX], 1,
                        GL_TRUE, &transform.M[0][0]);
 
-    glDrawElements(draw_mode, indexCount, GL_UNSIGNED_SHORT, NULL);
+    GL(glDrawElements(draw_mode, indexCount, GL_UNSIGNED_SHORT, nullptr));
 
     glBindVertexArray(0);
     glUseProgram(0);

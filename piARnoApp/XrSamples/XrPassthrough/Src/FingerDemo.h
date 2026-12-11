@@ -8,7 +8,7 @@ struct FingerDemo {
     int side = 0; // off, right, left
     int finger = 0; // thumb = 1
     float press = 0;
-    bool skeleton = false;
+    bool skeleton = true;
     double elapsed = 0;
     double held = 0;
     bool armed = false;
