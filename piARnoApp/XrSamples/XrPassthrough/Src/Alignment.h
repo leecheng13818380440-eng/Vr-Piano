@@ -7,6 +7,7 @@
 namespace alignkeys {
 constexpr int endKeyGaps = 42;
 constexpr int innerKeyGaps = 14;
+constexpr int octaveKeyGaps = 7;
 constexpr float nominalPitch = .0236f;
 constexpr float nominalDepth = .136f;
 constexpr float cursorDrop = .05f;
@@ -37,40 +38,51 @@ inline std::optional<float> quickPitch(float span) {
 
 inline bool validFront(const OVR::Vector3f& left, const OVR::Vector3f& right) {
     const float span = std::hypot(right.x - left.x, right.z - left.z);
-    return quickPitch(span).has_value() && std::abs(right.y - left.y) <= maxHeightDifference;
+    return (plausiblePitch(span / octaveKeyGaps) || quickPitch(span).has_value())
+        && std::abs(right.y - left.y) <= maxHeightDifference;
 }
 
-// The nearby marks are C3/C5 with a rear mark at C4. A full-span E1/E7
-// placement uses E4 for the rear mark, as in the original calibration.
+// The rear mark identifies C4 at either end of a one-octave pair, or the
+// midpoint of C3/C5. Full-span E1/E7 uses the rear of E4.
 inline std::optional<Keyboard> measure(const OVR::Vector3f& left,
                                        const OVR::Vector3f& right,
                                        const OVR::Vector3f& back) {
     if (!validFront(left, right)) return {};
-    const auto front = (left + right) / 2.f;
+    const auto middle = (left + right) / 2.f;
+    auto front = middle;
     const float span = std::hypot(right.x - left.x, right.z - left.z);
     const OVR::Vector3f along{(right.x - left.x) / span, 0, (right.z - left.z) / span};
     const OVR::Vector3f towardPlayer{-along.z, 0, along.x};
+    const bool octave = plausiblePitch(span / octaveKeyGaps);
+    const bool inner = plausiblePitch(span / innerKeyGaps);
+    if (octave) front = (back - middle).Dot(along) < 0.f ? left : right;
     const auto rearward = front - back;
     const float depth = rearward.Dot(towardPlayer);
     if (!(depth >= minDepth && depth <= maxDepth &&
           std::abs(rearward.Dot(along)) <= .047f && std::abs(rearward.y) <= maxHeightDifference))
         return {};
     auto center = front - towardPlayer * (depth / 2.f);
-    center.y = (front.y + back.y) / 2.f;
-    const bool inner = plausiblePitch(span / innerKeyGaps);
-    const float pitch = span / (inner ? innerKeyGaps : endKeyGaps);
-    if (inner) center += along * (middleCToMiddleE * pitch);
+    center.y = (middle.y + back.y) / 2.f;
+    const float pitch = span / (octave ? octaveKeyGaps : (inner ? innerKeyGaps : endKeyGaps));
+    if (octave || inner) center += along * (middleCToMiddleE * pitch);
     return Keyboard{center, std::atan2(-along.z, along.x), pitch, depth};
 }
 
-inline void adjust(Keyboard& keyboard, float sideways, float forward, float pitchDelta, float depthDelta) {
-    const OVR::Vector3f along{std::cos(keyboard.yaw), 0, -std::sin(keyboard.yaw)};
-    const OVR::Vector3f towardPlayer{-along.z, 0, along.x};
+inline void adjust(Keyboard& keyboard, float sideways, float forward,
+                   float pitchDelta, float depthDelta, float yawDelta = 0) {
+    if (!sideways && !forward && !pitchDelta && !depthDelta && !yawDelta) return;
+    const OVR::Vector3f previousAlong{std::cos(keyboard.yaw), 0, -std::sin(keyboard.yaw)};
+    const OVR::Vector3f previousToward{-previousAlong.z, 0, previousAlong.x};
+    const auto reference = keyboard.center - previousAlong * (middleCToMiddleE * keyboard.pitch)
+        + previousToward * (keyboard.depth / 2.f);
     const float pitch = std::clamp(keyboard.pitch + pitchDelta, minPitch, maxPitch);
     const float depth = std::clamp(keyboard.depth + depthDelta, minDepth, maxDepth);
     // Keep the central C and the measured front edge fixed when resizing.
-    keyboard.center += along * (sideways + middleCToMiddleE * (pitch - keyboard.pitch))
-        + towardPlayer * (forward - (depth - keyboard.depth) / 2.f);
+    keyboard.yaw = std::remainder(keyboard.yaw + yawDelta, 6.28318531f);
+    const OVR::Vector3f along{std::cos(keyboard.yaw), 0, -std::sin(keyboard.yaw)};
+    const OVR::Vector3f towardPlayer{-along.z, 0, along.x};
+    keyboard.center = reference + along * (sideways + middleCToMiddleE * pitch)
+        + towardPlayer * (forward - depth / 2.f);
     keyboard.pitch = pitch;
     keyboard.depth = depth;
 }

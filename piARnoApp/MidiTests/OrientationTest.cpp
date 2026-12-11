@@ -27,6 +27,15 @@ int main(){
     const auto cFront=front-along*(2*pitch), cBack=back-along*(2*pitch);
     auto inner=alignkeys::measure(cFront-along*(7*pitch),cFront+along*(7*pitch),cBack);
     assert(inner && inner->center.Distance(centre)<.0001f && std::abs(inner->depth-depth)<.0001f);
+    auto octave=alignkeys::measure(cFront,cFront+along*(7*pitch),cBack);
+    const auto lowerOctave=alignkeys::measure(cFront-along*(7*pitch),cFront,cBack);
+    assert(octave && lowerOctave && octave->center.Distance(centre)<.0001f);
+    assert(lowerOctave->center.Distance(centre)<.0001f);
+    assert(!alignkeys::measure(cFront,cFront+along*(7*pitch),cBack+along*(3.5f*pitch)));
+    alignkeys::adjust(*octave,0,0,0,0,.12f);
+    const OVR::Vector3f turn{std::cos(octave->yaw),0,-std::sin(octave->yaw)};
+    const OVR::Vector3f turnedPlayer{-turn.z,0,turn.x};
+    assert((octave->center-turn*(2*octave->pitch)+turnedPlayer*(octave->depth/2)).Distance(cFront)<.0001f);
     alignkeys::adjust(*inner,.006f,-.011f,.0004f,.009f);
     const auto newCFront=inner->center-along*(2*inner->pitch)+player*(inner->depth/2);
     assert(newCFront.Distance(cFront+along*.006f-player*.011f)<.0001f);
@@ -42,5 +51,5 @@ int main(){
   assert(!alignkeys::fit(0,0,0,.3,yaw));
   assert(!alignkeys::fit(.3,0,0,.01,yaw));
   assert(!alignkeys::view(0,0,yaw));
-  std::cout<<"Alignment OK: 361 headings, nearby and full-span anchors, measured dimensions and manual trim\n";
+  std::cout<<"Alignment OK: 361 headings, one-octave and wide anchors, manual trim holds middle C at the front\n";
 }
