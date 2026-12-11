@@ -88,8 +88,9 @@ private:
     void updateGhost(double now, double dt, bool ready, bool reset,
                      const std::vector<practice::Change>& changes);
     void renderGhost();
-    void startCalibration();
+    void startCalibration(bool measureSize = false);
     void updateCalibration(const Rigid& right, bool triggerEdge);
+    std::optional<alignkeys::Keyboard> previewAtFront(const vec3& edge) const;
     void saveDisplaySettings() const;
     void renderCalibration();
     void renderHelp();
@@ -136,18 +137,19 @@ private:
     int demoKey = -1;
     ghost::Lesson ghostLesson;
     Object ghostPad;
-    enum class Calibration { Off, Left, Right, Back, Preview };
+    enum class Calibration { Off, Left, Right, Back, Preview, CenterFront, AlongFront };
     Calibration calibration = Calibration::Off;
     alignkeys::Keyboard preview{};
-    vec3 frontLeft{}, frontRight{};
+    vec3 frontAnchor{}, frontRight{};
     std::optional<vec3> calibrationCursor;
     Object calibrationMark, panel;
     std::string calibrationError;
     bool helpOpen = false;
+    bool measuringSize = false;
     bool savedSize = false;
     int keyVisibility = 2;
     std::string settingsPath;
-    bool prevRightTrigger = false, prevMenu = false;
+    bool prevRightTrigger = false, prevMenu = false, prevY = false;
     bool calibrationTriggerArmed = false;
     bool visibilityStickCentered = false;
     bool keyboardAligned = false;

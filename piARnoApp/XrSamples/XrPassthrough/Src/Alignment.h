@@ -90,13 +90,28 @@ inline void adjust(Keyboard& keyboard, float sideways, float forward,
 // The player's side is local +Z. Either controller can be on the left.
 inline bool fit(float dx,float dz,float toHeadX,float toHeadZ,float& yaw){
     float span=std::hypot(dx,dz);
-    if(span<0.16f || span>1.8f) return false;
+    if(!(span>=0.16f && span<=1.8f)) return false;
     float side=(dx*toHeadZ-dz*toHeadX)/span;
-    if(std::abs(side)<0.065f)return false;
+    if(!(std::abs(side)>=0.065f))return false;
     if(side<0){dx=-dx;dz=-dz;}
     yaw=std::atan2(-dz,dx);
     return true;
 }
+
+// Anchor the front of middle C. A second point anywhere along the front edge supplies yaw.
+inline std::optional<Keyboard> placeFromFront(const OVR::Vector3f& anchor,
+                                              const OVR::Vector3f& edge,
+                                              const OVR::Vector3f& head,
+                                              float pitch, float depth) {
+    float yaw;
+    if (!fit(edge.x - anchor.x, edge.z - anchor.z, head.x - anchor.x, head.z - anchor.z, yaw))
+        return {};
+    const OVR::Vector3f along{std::cos(yaw), 0, -std::sin(yaw)};
+    const OVR::Vector3f towardPlayer{-along.z, 0, along.x};
+    return Keyboard{anchor + along * (middleCToMiddleE * pitch) - towardPlayer * (depth / 2.f),
+        yaw, pitch, depth};
+}
+
 inline bool view(float x,float z,float& yaw){
     if(std::hypot(x,z)<0.15f)return false;
     yaw=std::atan2(-x,-z);

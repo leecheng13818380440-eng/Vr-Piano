@@ -25,6 +25,19 @@ int main(){
     assert(!alignkeys::measure(left,right,front));
     assert(!alignkeys::measure(left,right+OVR::Vector3f{0,.04f,0},back));
     const auto cFront=front-along*(2*pitch), cBack=back-along*(2*pitch);
+    const auto head=cFront+player*.4f+OVR::Vector3f{0,.5f,0};
+    for (float span : {-.38f,-.22f,.22f,.38f}) {
+      const auto edge=cFront+along*span+OVR::Vector3f{0,.04f,0};
+      auto placed=alignkeys::placeFromFront(cFront,edge,head,pitch,depth);
+      assert(placed && std::cos(placed->yaw-a)>.9999 && placed->center.Distance(centre)<.0001f);
+      assert(placed->pitch==pitch && placed->depth==depth);
+      alignkeys::adjust(*placed,0,0,alignkeys::nominalPitch-pitch,alignkeys::nominalDepth-depth);
+      const auto anchorAfterReset=placed->center-along*(2*placed->pitch)+player*(placed->depth/2);
+      assert(anchorAfterReset.Distance(cFront)<.0001f);
+      assert(placed->pitch==alignkeys::nominalPitch && placed->depth==alignkeys::nominalDepth);
+    }
+    assert(!alignkeys::placeFromFront(cFront,cFront+along*.10f,head,pitch,depth));
+    assert(!alignkeys::placeFromFront(cFront,cFront+along*.25f,cFront+along*.6f,pitch,depth));
     auto inner=alignkeys::measure(cFront-along*(7*pitch),cFront+along*(7*pitch),cBack);
     assert(inner && inner->center.Distance(centre)<.0001f && std::abs(inner->depth-depth)<.0001f);
     auto octave=alignkeys::measure(cFront,cFront+along*(7*pitch),cBack);
@@ -51,5 +64,5 @@ int main(){
   assert(!alignkeys::fit(0,0,0,.3,yaw));
   assert(!alignkeys::fit(.3,0,0,.01,yaw));
   assert(!alignkeys::view(0,0,yaw));
-  std::cout<<"Alignment OK: 361 headings, one-octave and wide anchors, manual trim holds middle C at the front\n";
+  std::cout<<"Alignment OK: 361 headings, either front-edge direction, short-span rejection, three-point measurement and reference size reset\n";
 }

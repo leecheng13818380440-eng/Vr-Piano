@@ -164,16 +164,19 @@ void Piarno::update() {
     const bool a=engine->isButtonPressed(IO::aButton);
     const bool b=engine->isButtonPressed(IO::bButton);
     const bool x=engine->isButtonPressed(IO::xButton);
+    const bool y=engine->isButtonPressed(IO::yButton);
     const bool rightTrigger = engine->isButtonPressed(IO::rightTrigger);
     const bool rightTriggerEdge = rightTrigger && !prevRightTrigger;
     prevRightTrigger = rightTrigger;
     const bool playEdge=a && !prevA, flipEdge=b && !prevB;
     prevA=a; prevB=b;
+    const bool measureSizeEdge = y && !prevY;
+    prevY = y;
     const bool menuEdge = scene->rightStickClick && !prevMenu;
     prevMenu = scene->rightStickClick;
     const bool focused = scene->practiceVisible && scene->headValid;
     // A resumed or reconnected controller may already report a held button.
-    bool measureEdge = false;
+    bool calibrationEdge = false;
     if (!scene->placementInputActive || !focused) {
         xArmed = false;
         xHeld = 0;
@@ -183,7 +186,7 @@ void Piarno::update() {
     } else if (xArmed) {
         xHeld += dt;
         if (xHeld >= .65) {
-            measureEdge = true;
+            calibrationEdge = true;
             xArmed = false;
         }
     }
@@ -193,11 +196,8 @@ void Piarno::update() {
         scene->originChanges.pop_front();
         placementChanged = true;
         if (calibration != Calibration::Off) {
-            calibration = Calibration::Left;
-            calibrationCursor.reset();
-            calibrationTriggerArmed = false;
-            calibrationError.clear();
-            log("Keyboard measurement restarted: LOCAL origin changed");
+            startCalibration(measuringSize);
+            log("Keyboard calibration restarted: LOCAL origin changed");
         }
         if (placed && change.valid) {
             const float yaw=pianoScene.rot.y;
@@ -224,15 +224,15 @@ void Piarno::update() {
         keyboardAligned = false;
         log("Keyboard centered: initial or recovered origin");
     }
-    if (measureEdge) startCalibration();
+    if (calibrationEdge) startCalibration(calibration != Calibration::Off && measuringSize);
     const bool wasBusy = calibration != Calibration::Off || helpOpen;
     if (calibration != Calibration::Off) {
-        if (focused && !rightTrigger && !measureEdge) calibrationTriggerArmed = true;
+        if (focused && !rightTrigger && !calibrationEdge) calibrationTriggerArmed = true;
         if (!focused) calibrationTriggerArmed = false;
         if (focused && flipEdge) {
             calibration = Calibration::Off;
             calibrationCursor.reset();
-            log("Keyboard measurement cancelled");
+            log("Keyboard calibration cancelled");
         } else if (calibration == Calibration::Preview) {
             if (focused) {
                 const bool tiltKeyboard = engine->isButtonPressed(IO::rightSqueeze);
@@ -245,6 +245,10 @@ void Piarno::update() {
                     stickAxis(scene->rightStick.y) * .048f * float(dt),
                     tiltKeyboard ? -.42f * lateral : 0.f);
                 if (tiltKeyboard) preview.center.y += .045f * reach;
+                if (menuEdge) {
+                    alignkeys::adjust(preview, 0, 0, widthWhite - preview.pitch, heightWhite - preview.depth);
+                    log("Keyboard preview reset to P-121 reference dimensions");
+                }
                 if (playEdge) {
                     pianoScene.pos = preview.center;
                     pianoScene.rot.y = preview.yaw;
@@ -260,7 +264,7 @@ void Piarno::update() {
             }
         } else {
             const bool capture = calibrationTriggerArmed && rightTriggerEdge &&
-                                 !measureEdge && !bothTriggers && !placementChanged;
+                                 !calibrationEdge && !bothTriggers && !placementChanged;
             updateCalibration(controllers[1], capture);
             if (rightTrigger) calibrationTriggerArmed = false;
         }
@@ -268,12 +272,15 @@ void Piarno::update() {
         if (focused && (menuEdge || flipEdge)) {
             helpOpen = false;
             log("Display help closed");
+        } else if (focused && measureSizeEdge) {
+            startCalibration(true);
         } else if (focused && playEdge) {
             helpOpen = false;
             if (placed) {
                 preview = {pianoScene.pos, pianoScene.rot.y, widthWhite * pianoScene.scl.x,
                     heightWhite * pianoScene.scl.z};
                 calibration = Calibration::Preview;
+                measuringSize = false;
                 log("Keyboard adjustment preview opened");
             } else {
                 startCalibration();
@@ -362,8 +369,7 @@ void Piarno::update() {
         auto& demo = hands.demo;
         const int previousSide = demo.side, previousFinger = demo.finger;
         const bool previousBones = demo.skeleton;
-        demo.update(scene->demoInputActive && !aligning && placed,
-                    engine->isButtonPressed(IO::yButton), dt, !isPaused || aligning);
+        demo.update(scene->demoInputActive && !aligning && placed, y, dt, !isPaused || aligning);
         demoKey = -1;
         if (demo.side) {
             // Thumb on middle C for either hand. Follow keyboard calibration and recentering.
@@ -510,13 +516,19 @@ void Piarno::endGhost() {
     log("Ghost lesson exited");
 }
 
-void Piarno::startCalibration() {
+void Piarno::startCalibration(bool measureSize) {
     helpOpen = false;
-    calibration = Calibration::Left;
+    measuringSize = measureSize;
+    calibration = measureSize ? Calibration::Left : Calibration::CenterFront;
     calibrationCursor.reset();
     calibrationTriggerArmed = false;
     calibrationError.clear();
-    log("Keyboard measurement started");
+    log(measureSize ? "Keyboard measurement started" : "Keyboard two-point alignment started");
+}
+
+std::optional<alignkeys::Keyboard> Piarno::previewAtFront(const vec3& edge) const {
+    return alignkeys::placeFromFront(frontAnchor, edge, scene->headPosition,
+        widthWhite * pianoScene.scl.x, heightWhite * pianoScene.scl.z);
 }
 
 void Piarno::updateCalibration(const Rigid& right, bool triggerEdge) {
@@ -528,23 +540,41 @@ void Piarno::updateCalibration(const Rigid& right, bool triggerEdge) {
     if (!triggerEdge) return;
     const auto point = *calibrationCursor;
     calibrationError.clear();
-    if (calibration == Calibration::Left) {
-        frontLeft = point;
+    if (calibration == Calibration::CenterFront) {
+        frontAnchor = point;
+        calibration = Calibration::AlongFront;
+        log("Keyboard two-point alignment marked C4 front");
+    } else if (calibration == Calibration::AlongFront) {
+        const auto delta = point - frontAnchor;
+        const auto span = std::hypot(delta.x, delta.z);
+        if (const auto keyboard = previewAtFront(point)) {
+            preview = *keyboard;
+            calibration = Calibration::Preview;
+            calibrationCursor.reset();
+            log("Keyboard two-point alignment preview spanMm=" + std::to_string(span * 1000.f)
+                + " pitchMm=" + std::to_string(preview.pitch * 1000.f)
+                + " depthMm=" + std::to_string(preview.depth * 1000.f));
+        } else {
+            calibrationError = "沿白键前沿移开约 20 至 35 厘米";
+            log("Keyboard two-point alignment rejected front spanMm=" + std::to_string(span * 1000.f));
+        }
+    } else if (calibration == Calibration::Left) {
+        frontAnchor = point;
         calibration = Calibration::Right;
         log("Keyboard measurement marked left");
     } else if (calibration == Calibration::Right) {
-        if (alignkeys::validFront(frontLeft, point)) {
+        if (alignkeys::validFront(frontAnchor, point)) {
             frontRight = point;
             calibration = Calibration::Back;
             log("Keyboard measurement marked right");
         } else {
-            const auto delta = point - frontLeft;
+            const auto delta = point - frontAnchor;
             calibrationError = std::abs(delta.y) > alignkeys::maxHeightDifference
                 ? "让两次的黄十字都贴在键面上" : "右边的 C 离中央 C 约 16 厘米";
             log("Keyboard measurement rejected front pair spanMm=" + std::to_string(std::hypot(delta.x, delta.z) * 1000.f)
                 + " heightDifferenceMm=" + std::to_string(std::abs(delta.y) * 1000.f));
         }
-    } else if (const auto keyboard = alignkeys::measure(frontLeft, frontRight, point)) {
+    } else if (const auto keyboard = alignkeys::measure(frontAnchor, frontRight, point)) {
         preview = *keyboard;
         calibration = Calibration::Preview;
         calibrationCursor.reset();
@@ -615,18 +645,6 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
 
 void Piarno::renderCalibration() {
     if (!scene->headValid) return;
-    if (calibration == Calibration::Preview) {
-        const auto model = translate(preview.center) * rotate({0, preview.yaw, 0})
-            * scale({preview.pitch / widthWhite, 1, preview.depth / heightWhite});
-        renderKeyboardOverlay(model, true, false);
-        std::ostringstream size;
-        size << std::fixed << std::setprecision(1) << "白键间距 " << preview.pitch * 1000
-             << " 毫米   键面深度 " << preview.depth * 1000 << " 毫米";
-        renderPanel("对齐预览", {size.str(), "左摇杆移动键盘    右摇杆左右调宽、上下调深",
-            "握住右侧键，左摇杆左右转方向、上下调高度"},
-            "A 确认    B 取消    长按左 X 重测");
-        return;
-    }
     const auto mark = [this](const vec3& pos, const color& ink) {
         calibrationMark.pos = pos + vec3{0, .002f, 0};
         calibrationMark.col = ink;
@@ -636,22 +654,59 @@ void Piarno::renderCalibration() {
         calibrationMark.render();
     };
     const color saved{65, 230, 255, 255};
+    const auto guide = [&](const alignkeys::Keyboard& keyboard) {
+        const auto model = translate(keyboard.center) * rotate({0, keyboard.yaw, 0})
+            * scale({keyboard.pitch / widthWhite, 1, keyboard.depth / heightWhite});
+        renderKeyboardOverlay(model, true, false);
+        mark(model.Transform({pianoKeys[middleC - offset].pos.x, 0, heightWhite / 2}), saved);
+    };
+    if (calibration == Calibration::Preview) {
+        guide(preview);
+        std::ostringstream size;
+        size << std::fixed << std::setprecision(1) << "白键间距 " << preview.pitch * 1000
+             << " 毫米   键面深度 " << preview.depth * 1000 << " 毫米";
+        renderPanel("核对琴键边线", {size.str(), "左摇杆移动键盘    右摇杆左右调宽、上下调深",
+            "握住右侧键，左摇杆左右转方向、上下调高度", "按下右摇杆恢复 P-121 参考尺寸"},
+            "A 确认    B 取消    长按左 X 重来");
+        return;
+    }
+    const char* findCursor = "把右手柄移到眼前，找到黄色十字";
+    const char* startOver = "长按左 X 重来    B 取消";
+    const color yellow{255, 208, 50, 255};
+    if (calibration == Calibration::CenterFront || calibration == Calibration::AlongFront) {
+        const bool first = calibration == Calibration::CenterFront;
+        if (!first) {
+            const auto keyboard = calibrationCursor ? previewAtFront(*calibrationCursor) : std::nullopt;
+            if (keyboard) guide(*keyboard);
+            else mark(frontAnchor, saved);
+        }
+        if (calibrationCursor) mark(*calibrationCursor, yellow);
+        const auto instruction = !calibrationCursor ? findCursor
+            : (calibrationError.empty() ? "黄十字放稳后扣一下右扳机" : calibrationError);
+        if (first)
+            renderPanel("第 1 步   找到中央 C",
+                {"从左数第 20 个白键", "黄十字对准靠琴凳的前沿正中", instruction}, startOver);
+        else
+            renderPanel("第 2 步   对齐整排琴键",
+                {"沿同一条前沿往左或右移约 25 厘米", instruction}, startOver);
+        return;
+    }
     if (placed && keyboardAligned)
         renderKeyboardOverlay(translate(pianoScene.pos) * rotate(pianoScene.rot) * scale(pianoScene.scl), true, false);
-    if (calibration != Calibration::Left) mark(frontLeft, saved);
+    if (calibration != Calibration::Left) mark(frontAnchor, saved);
     if (calibration == Calibration::Back) mark(frontRight, saved);
-    if (calibrationCursor) mark(*calibrationCursor, color{255, 208, 50, 255});
+    if (calibrationCursor) mark(*calibrationCursor, yellow);
 
-    const bool fullWidth = calibration == Calibration::Back && frontLeft.Distance(frontRight) > .6f;
+    const bool fullWidth = calibration == Calibration::Back && frontAnchor.Distance(frontRight) > .6f;
     const char* heading = calibration == Calibration::Left ? "第 1 点   中央 C 前沿"
         : (calibration == Calibration::Right ? "第 2 点   C5 前沿"
             : (fullWidth ? "第 3 点   中央 E 后沿" : "第 3 点   中央 C 后沿"));
     const char* location = calibration == Calibration::Left ? "中央 C 靠琴凳的一端"
         : (calibration == Calibration::Right ? "中央 C 往右一个八度，靠琴凳的一端"
             : "对准靠琴身的一端，黄十字贴在白键面上");
-    const auto instruction = !calibrationCursor ? "把右手柄移到眼前，找到黄色十字"
+    const auto instruction = !calibrationCursor ? findCursor
         : (calibrationError.empty() ? "黄十字对准白键边缘的中央，扣一次右扳机" : calibrationError);
-    renderPanel(heading, {location, instruction}, "长按左 X 重来    B 取消");
+    renderPanel(heading, {location, instruction}, startOver);
 }
 
 void Piarno::renderHelp() {
@@ -660,7 +715,7 @@ void Piarno::renderHelp() {
     renderPanel("显示与按键说明", {
         std::string("琴键显示   ") + keyVisibilityName[keyVisibility] + "    右摇杆左右切换",
         "A 直接预览并调整键盘",
-        "长按左 X 三点校准",
+        "长按左 X 两点对齐    左 Y 三点测量",
         "双扳机快捷对位，手柄对准 E3 和 E5 白键中部",
         "握住右手柄侧键再按 A 进入或退出幽灵手",
         "普通模式 A 播放或暂停    幽灵手 A 重播",
@@ -712,7 +767,7 @@ void Piarno::renderGhost() {
     renderKeyboardOverlay(worldFromPiano, setup, true);
     if (setup) {
         status = "请先对齐真实琴键";
-        cue = "长按左 X 开始三点校准";
+        cue = "长按左 X 开始两点对齐";
     } else if (target) {
         const auto& key = pianoKeys[target->midi - offset];
         ghostPad.pos = {key.pos.x, .001f, key.pos.z + heightWhite / 2 - .010f};
