@@ -7,7 +7,6 @@
 #include "Piarno.h"
 #include "MidiBridge.h"
 #include "PracticeBridge.h"
-#include "Alignment.h"
 #include <iomanip>
 #include "Engine.h"
 #include "XrPassthroughGl.h"
@@ -30,8 +29,10 @@ void Piarno::init() {
         std::to_string(offset) + " last " + std::to_string(offset + numKeys - 1));
     ghostPad.geometry = engine->getGeometry(Mesh::rect);
     ghostPad.rot = {float(M_PI / 2), 0, 0};
-    ghostPad.scl = {widthWhite - 2 * gap, .038f, 1.f};
-    ghostPad.col = color{170, 125, 255, 165};
+    ghostPad.scl = {widthWhite - 2 * gap, .014f, 1.f};
+    ghostPad.col = color{172, 132, 255, 224};
+    calibrationMark.geometry = engine->getGeometry(Mesh::rect);
+    calibrationMark.rot = ghostPad.rot;
 
     loadMidi(0);
     createTiles();
@@ -42,6 +43,7 @@ void Piarno::init() {
     pianoOutline.pos = vec3{0, 0, 0};
     pianoOutline.scl = pianoKeys.back().pos - pianoKeys.front().pos + vec3{widthWhite, 0.5, heightWhite};
     pianoOutline.col = color{0, 0, 255, 255};
+    pianoOutline.show = false;
     pianoScene.attach(pianoOutline);
 
 
@@ -141,6 +143,9 @@ void Piarno::update() {
     const bool a=engine->isButtonPressed(IO::aButton);
     const bool b=engine->isButtonPressed(IO::bButton);
     const bool x=engine->isButtonPressed(IO::xButton);
+    const bool rightTrigger = engine->isButtonPressed(IO::rightTrigger);
+    const bool rightTriggerEdge = rightTrigger && !prevRightTrigger;
+    prevRightTrigger = rightTrigger;
     const bool playEdge=a && !prevA, flipEdge=b && !prevB;
     prevA=a; prevB=b;
     // A resumed or reconnected controller may already report a held button.
@@ -163,6 +168,11 @@ void Piarno::update() {
         auto change=scene->originChanges.front();
         scene->originChanges.pop_front();
         placementChanged = true;
+        if (calibration != Calibration::Off) {
+            calibration = Calibration::Left;
+            calibrationRetry = false;
+            log("Keyboard measurement restarted: LOCAL origin changed");
+        }
         if (placed && change.valid) {
             const float yaw=pianoScene.rot.y;
             const auto direction=change.newFromOld.Rotation.Rotate(vec3{-std::sin(yaw),0,-std::cos(yaw)});
@@ -178,8 +188,15 @@ void Piarno::update() {
     }
     const auto& head=scene->headPosition;
     const auto& forward=scene->headForward;
-    const bool aligning=engine->isButtonPressed(IO::rightTrigger) && engine->isButtonPressed(IO::leftTrigger);
-    if(scene->headValid && (!placed || centerEdge) &&
+    const bool bothTriggers = rightTrigger && engine->isButtonPressed(IO::leftTrigger);
+    const bool startCalibration = centerEdge && ghostLesson.active();
+    if (startCalibration) {
+        calibration = Calibration::Left;
+        calibrationRetry = false;
+        log("Keyboard measurement started");
+    }
+    const bool aligning = bothTriggers || calibration != Calibration::Off;
+    if(scene->headValid && (!placed || (centerEdge && !startCalibration)) &&
         alignkeys::view(forward.x,forward.z,pianoScene.rot.y)){
         const float yaw=pianoScene.rot.y;
         pianoScene.pos=head-vec3{0.48f*std::sin(yaw),0.42f,0.48f*std::cos(yaw)};
@@ -188,20 +205,36 @@ void Piarno::update() {
         keyboardAligned = false;
         log(centerEdge ? "Keyboard centered: held X" : "Keyboard centered: initial or recovered origin");
     }
-    if(aligning && scene->headValid && controllers[0].show && controllers[1].show){
+    if (calibration != Calibration::Off) {
+        if (flipEdge) {
+            calibration = Calibration::Off;
+            calibrationCursor.reset();
+            log("Keyboard measurement cancelled");
+        } else if (updateCalibration(controllers[1], rightTriggerEdge && !startCalibration && !placementChanged)) {
+            placementChanged = true;
+            beginGhost();
+        }
+    } else if (bothTriggers && scene->headValid && scene->practiceVisible &&
+               scene->trackedController[0].positionTracked && scene->trackedController[2].positionTracked) {
         auto l=controllers[0].pos, r=controllers[1].pos;
         auto center=(l+r)/2;
         if(alignkeys::fit(r.x-l.x,r.z-l.z,head.x-center.x,head.z-center.z,pianoScene.rot.y)){
             pianoScene.pos=center;
-            pianoScene.pos.y-=0.05f;
+            pianoScene.pos.y-=alignkeys::cursorDrop;
             placed=true;
             placementChanged = true;
-            if (!keyboardAligned) log("Keyboard calibrated: both triggers");
-            keyboardAligned = true;
+            const auto pitch = alignkeys::quickPitch(std::hypot(r.x - l.x, r.z - l.z));
+            const bool validPitch = pitch && std::abs(r.y - l.y) <= .026f;
+            if (validPitch) {
+                pianoScene.scl.x = *pitch / widthWhite;
+                if (!keyboardAligned) log("Keyboard quick alignment pitchMm=" + std::to_string(*pitch * 1000.f));
+            }
+            keyboardAligned = validPitch;
         }
-    }else if(flipEdge){
+    } else if (flipEdge && !bothTriggers && (!ghostLesson.active() || !keyboardAligned)) {
         pianoScene.rot.y=std::remainder(pianoScene.rot.y+float(M_PI),float(2*M_PI));
         placementChanged = true;
+        keyboardAligned = false;
         log("Keyboard manually flipped");
     }
     if(frame.reset){lastKey=-1;feedback=0;}
@@ -254,9 +287,7 @@ void Piarno::update() {
         if (demo.side) {
             // Thumb on middle C for either hand. Follow keyboard calibration and recentering.
             const int thumb = middleC - offset;
-            hands.spacing = widthWhite;
-            hands.demoTransform = translate(pianoScene.pos) * rotate(pianoScene.rot)
-                                * translate({pianoKeys[thumb].pos.x, 0, 0});
+            placeDemoHand(translate(pianoScene.pos) * rotate(pianoScene.rot));
             if (demo.finger) {
                 demoKey = thumb;
                 for (int i = 1; i < demo.finger; ++i) {
@@ -300,7 +331,10 @@ void Piarno::update() {
                 << " held=" << gate.pressed().count() << " goal=";
             for (int n = 0; n < 128; ++n) if (gate.expected()[n]) out << n << ",";
             out << " aligned=" << keyboardAligned << " ghost=" << ghost::name(ghostLesson.phase())
-                << " step=" << ghostLesson.step() << " online=" << online;
+                << " step=" << ghostLesson.step() << " online=" << online
+                << " calibrating=" << static_cast<int>(calibration)
+                << " pitchMm=" << widthWhite * pianoScene.scl.x * 1000.f
+                << " depthMm=" << heightWhite * pianoScene.scl.z * 1000.f;
             if (const auto* target = ghostLesson.target())
                 out << " note=" << target->midi << " finger=" << target->finger;
             if (ghostLesson.result().verdict != ghost::Verdict::None)
@@ -387,8 +421,56 @@ void Piarno::beginGhost() {
 void Piarno::endGhost() {
     if (!ghostLesson.active()) return;
     ghostLesson.stop();
+    calibration = Calibration::Off;
+    calibrationCursor.reset();
     engine->hands.demo.update(false, false, 0, true);
     log("Ghost lesson exited");
+}
+
+bool Piarno::updateCalibration(const Rigid& right, bool triggerEdge) {
+    calibrationCursor.reset();
+    if (!scene->practiceVisible || !scene->headValid || !right.show ||
+        !scene->trackedController[2].positionTracked)
+        return false;
+    calibrationCursor = right.pos - vec3{0, alignkeys::cursorDrop, 0};
+    if (!triggerEdge) return false;
+    const auto point = *calibrationCursor;
+    calibrationRetry = false;
+    if (calibration == Calibration::Left) {
+        frontLeft = point;
+        calibration = Calibration::Right;
+        log("Keyboard measurement marked left");
+    } else if (calibration == Calibration::Right) {
+        if (alignkeys::validFront(frontLeft, point)) {
+            frontRight = point;
+            calibration = Calibration::Back;
+            log("Keyboard measurement marked right");
+        } else {
+            calibrationRetry = true;
+            log("Keyboard measurement rejected front pair");
+        }
+    } else if (const auto keyboard = alignkeys::measure(frontLeft, frontRight, point)) {
+        pianoScene.pos = keyboard->center;
+        pianoScene.rot.y = keyboard->yaw;
+        pianoScene.scl = {keyboard->pitch / widthWhite, 1, keyboard->depth / heightWhite};
+        calibration = Calibration::Off;
+        calibrationCursor.reset();
+        placed = keyboardAligned = true;
+        log("Keyboard measured pitchMm=" + std::to_string(keyboard->pitch * 1000.f)
+            + " depthMm=" + std::to_string(keyboard->depth * 1000.f));
+        return true;
+    } else {
+        calibrationRetry = true;
+        log("Keyboard measurement rejected rear point");
+    }
+    return false;
+}
+
+void Piarno::placeDemoHand(const mat4& worldFromPiano) {
+    auto& hands = engine->hands;
+    const float thumb = pianoKeys[middleC - offset].pos.x * pianoScene.scl.x;
+    hands.spacing = widthWhite * pianoScene.scl.x;
+    hands.demoTransform = worldFromPiano * translate({thumb, 0, 0}) * scale({1, 1, pianoScene.scl.z});
 }
 
 void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
@@ -400,7 +482,8 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
     const auto* target = ghostLesson.target();
     const auto& key = target ? pianoKeys[target->midi - offset] : thumbKey;
     const mat4 worldFromPiano = translate(pianoScene.pos) * rotate(pianoScene.rot);
-    const ghost::Key footprint{key.pos.x, key.pos.z, key.scl.x / 2, key.scl.y / 2};
+    const ghost::Key footprint{key.pos.x * pianoScene.scl.x, key.pos.z * pianoScene.scl.z,
+        key.scl.x * pianoScene.scl.x / 2, key.scl.y * pianoScene.scl.z / 2};
     const auto tips = ready && phase == ghost::Phase::Follow
         ? hands.rightFingertips(worldFromPiano.InvertedHomogeneousTransform()) : ghost::Tips{};
     if (const auto result = ghostLesson.update({now, dt, ready, online, reset, footprint, tips, changes})) {
@@ -411,7 +494,8 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
             + " expected=" + std::to_string(result->expected.midi)
             + " expectedFinger=" + std::to_string(result->expected.finger)
             + " finger=" + std::to_string(result->finger)
-            + " rightTips=" + std::to_string(trackedTips));
+            + " rightTips=" + std::to_string(trackedTips)
+            + " evidence=" + result->evidence);
     }
     if (ghostLesson.phase() != phase)
         log(std::string("Ghost phase=") + ghost::name(ghostLesson.phase()));
@@ -419,11 +503,48 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
     demo.side = ready && target ? 1 : 0;
     demo.finger = demo.side ? target->finger : 0;
     demo.press = demo.side ? ghostLesson.press() : 0.f;
-    hands.spacing = widthWhite;
-    hands.demoTransform = worldFromPiano * translate({thumbKey.pos.x, 0, 0});
+    placeDemoHand(worldFromPiano);
+}
+
+void Piarno::renderCalibration() {
+    if (!scene->headValid) return;
+    const auto mark = [this](const vec3& pos, const color& ink) {
+        calibrationMark.pos = pos + vec3{0, .002f, 0};
+        calibrationMark.col = ink;
+        calibrationMark.scl = {.024f, .004f, 1};
+        calibrationMark.render();
+        calibrationMark.scl = {.004f, .024f, 1};
+        calibrationMark.render();
+    };
+    const color saved{65, 230, 255, 255};
+    if (calibration != Calibration::Left) mark(frontLeft, saved);
+    if (calibration == Calibration::Back) mark(frontRight, saved);
+    if (calibrationCursor) mark(*calibrationCursor, color{255, 208, 50, 255});
+
+    const char* heading = calibration == Calibration::Left ? "1 LOWEST WHITE KEY"
+        : (calibration == Calibration::Right ? "2 HIGHEST WHITE KEY" : "3 CENTER E KEY");
+    const char* edge = calibration == Calibration::Back ? "BACK EDGE CENTER" : "FRONT EDGE CENTER";
+    const auto& look = scene->headViewForward;
+    float yaw = pianoScene.rot.y;
+    alignkeys::view(scene->headForward.x, scene->headForward.z, yaw);
+    const vec3 rot{std::asin(std::clamp(look.y, -1.f, 1.f)), yaw, 0};
+    const auto up = rotate(rot).Transform(vec3{0, 1, 0});
+    const auto pos = scene->headPosition + .68f * look + .17f * up;
+    const color white{240, 248, 255, 255};
+    engine->renderText(heading, pos, {.023f, .027f, .023f}, rot, white);
+    engine->renderText(edge, pos - .040f * up, {.020f, .023f, .020f}, rot, white);
+    const char* instruction = !calibrationCursor ? "SHOW RIGHT CONTROLLER"
+        : (calibrationRetry ? "CHECK POINT AND TRY AGAIN" : "RIGHT TRIGGER MARK   B CANCEL");
+    engine->renderText(instruction,
+        pos - .075f * up, {.014f, .018f, .014f}, rot,
+        calibrationRetry ? color{255, 192, 70, 255} : white);
 }
 
 void Piarno::renderGhost() {
+    if (calibration != Calibration::Off) {
+        renderCalibration();
+        return;
+    }
     if (!placed) return;
     const auto& thumbKey = pianoKeys[middleC - offset];
     const auto* target = ghostLesson.target();
@@ -432,15 +553,15 @@ void Piarno::renderGhost() {
     const auto phase = ghostLesson.phase();
     std::string status, cue;
     color feedbackColor{220, 205, 255, 255};
-    mat4 worldFromPiano = translate(pianoScene.pos) * rotate(pianoScene.rot);
+    mat4 worldFromPiano = translate(pianoScene.pos) * rotate(pianoScene.rot) * scale(pianoScene.scl);
     if (setup) {
         status = "ALIGN REAL KEYS";
-        cue = "HOLD BOTH TRIGGERS";
+        cue = "HOLD X TO MEASURE";
         for (int k = 0; k < numKeys; ++k) if (!isBlack(k)) pianoKeys[k].render(&worldFromPiano);
         for (int k = 0; k < numKeys; ++k) if (isBlack(k)) pianoKeys[k].render(&worldFromPiano);
     } else if (target) {
         const auto& key = pianoKeys[target->midi - offset];
-        ghostPad.pos = {key.pos.x, .001f, key.pos.z + .038f};
+        ghostPad.pos = {key.pos.x, .001f, key.pos.z + heightWhite / 2 - .010f};
         ghostPad.render(&worldFromPiano);
         cue = (phase == ghost::Phase::Watch ? "" : "PLAY ") +
               noteName(target->midi) + "   FINGER " + std::to_string(target->finger);
@@ -473,7 +594,8 @@ void Piarno::renderGhost() {
         {.025f, .029f, .025f}, tilt, feedbackColor);
     engine->renderText(cue, thumbKey.globalPos(vec3{thumbKey.pos.x, .076f, -.132f}),
         {.022f, .026f, .022f}, tilt, color{230, 243, 255, 255});
-    engine->renderText("A REPLAY   GRIP A EXIT", thumbKey.globalPos(vec3{thumbKey.pos.x, .04f, -.103f}),
+    engine->renderText(setup ? "E3 E5 BOTH TRIGGERS FOR QUICK ALIGN" : "HOLD X ALIGN   A REPLAY   GRIP A EXIT",
+        thumbKey.globalPos(vec3{thumbKey.pos.x, .04f, -.103f}),
         {.015f, .018f, .015f}, tilt, color{205, 217, 240, 255});
 }
 
@@ -579,7 +701,7 @@ void Piarno::buildPiano() {
 
     for (int i = 0; i < numKeys; i++) {
         auto &k = pianoKeys[i];
-        k.geometry = engine->getGeometry(Mesh::rectGradient);
+        k.geometry = engine->getGeometry(Mesh::rect);
 
         k.rot = vec3{M_PI / 2, 0, 0};
 
@@ -587,8 +709,7 @@ void Piarno::buildPiano() {
         {
             k.pos = vec3{x, 0, 0};
             k.scl = vec3{widthWhite - gap, heightWhite, 1};
-            k.col = color{255, 255, 255, 50, k.geometry};
-            k.col.a(0) = k.col.a(1) = 230; //make top parts more solid
+            k.col = color{235, 245, 255, 82};
 
             x += widthWhite;
 
@@ -597,8 +718,7 @@ void Piarno::buildPiano() {
         {
             k.pos = vec3{x - widthWhite / 2 + keyOffset[(i + offset) % 12], blackHover, - heightWhite/2 + heightBlack/2};
             k.scl = vec3{widthBlack - gap, heightBlack, 1};
-            k.col = color{0, 0, 0, 50, k.geometry};
-            k.col.a(0) = k.col.a(1) = 230; //make top parts more solid
+            k.col = color{0, 0, 0, 48};
         }
     }
 
@@ -744,7 +864,7 @@ void Piarno::updateTiles() {
         float startDist = distFromTime(start - currentTime); //distance in meters to start pos
         float endDist = distFromTime(end - currentTime); //distance in meters to end pos
 
-        tile.show = endDist > 0 && startDist < 5.0f; //don't render if tile is already in the past
+        tile.show = endDist > 0 && startDist * pianoScene.scl.z < 5.0f;
         if(!tile.show)
             continue;
 
@@ -766,38 +886,44 @@ void Piarno::updateTiles() {
         }
     }
 
-    //apply highlight (turn red & press down)
+    const bool waiting = waitEnabled && !isPaused && gate.waiting(currentTime);
+    const auto expected = gate.expected();
+    const auto pressed = gate.pressed();
+    // Keep unlit keys translucent enough to see the real edges below the overlay.
     for(int k=0; k<numKeys; k++) {
         float h = std::max(0.0f, keyHighlight[k]);
         auto &c = pianoKeys[k].col;
 
         color t = closestTile[k] ? closestTile[k]->col : color{255, 0, 0, 255}; //target color
-        vec3 rgb = (isBlack(k) ? vec3{0,0,0} : vec3{255, 255, 255}) * (1-h) + vec3{(float)t.r(), (float)t.g(), (float)t.b()} * h;
+        vec3 rgb = (isBlack(k) ? vec3{0,0,0} : vec3{235, 245, 255}) * (1-h) + vec3{(float)t.r(), (float)t.g(), (float)t.b()} * h;
         const int note = k + offset;
-        const bool waiting = waitEnabled && !isPaused && gate.waiting(currentTime);
-        const bool target = waiting && gate.expected()[note];
+        const bool target = waiting && expected[note];
+        const bool playedNow = note == lastKey && feedback > 1.0 && !target;
         if (target) rgb = vec3{255,190,35};
         if (k==demoKey) {
             rgb = vec3{85,255,166};
             h = engine->hands.demo.press;
         }
-        if (note==lastKey && feedback>1.0 && !target) {
+        if (playedNow) {
             rgb=lastWrong ? vec3{255,35,50} : vec3{30,255,130};
         }
-        if (gate.pressed()[note]) {
+        if (pressed[note]) {
             rgb = waiting && !target ? vec3{255,35,50} : vec3{30,255,130};
             h = 1;
         }
         c.setAll(R, color_t(rgb.x));
         c.setAll(G, color_t(rgb.y));
         c.setAll(B, color_t(rgb.z));
+        const int restingAlpha = isBlack(k) ? 48 : 82;
+        const bool highlighted = target || k == demoKey || playedNow || pressed[note];
+        c.setAll(A, highlighted ? 224 : color_t(restingAlpha + 112 * std::clamp(h, 0.f, 1.f)));
 
         pianoKeys[k].pos.y = (isBlack(k) ? blackHover : 0) - h * keyPressDepth;
     }
 }
 
 float Piarno::distFromTime(double time) {
-    return scrollSpeed.get() * time;
+    return scrollSpeed.get() * time / pianoScene.scl.z;
 }
 
 

@@ -709,6 +709,7 @@ TrackedController
 
 void TrackedController::clear() {
     active = false;
+    positionTracked = false;
     pose = OVR::Posef::Identity();
 }
 

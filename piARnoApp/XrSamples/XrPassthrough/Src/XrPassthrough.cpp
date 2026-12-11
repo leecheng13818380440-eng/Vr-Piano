@@ -1062,6 +1062,7 @@ void android_main(struct android_app* androidApp) {
     enum class ProjectionState { RuntimeHidden, ViewsUnavailable, SwapchainError, Visible };
     auto previousProjection = ProjectionState::RuntimeHidden;
     bool previousFocus = false;
+    bool reportedStereo = false;
 
     //color of the clear color of the layer on top of passthrough but just use the one in scene directly?
     //float clearColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -1174,7 +1175,8 @@ void android_main(struct android_app* androidApp) {
             if(sc.headValid){
                 const auto pose=OvrFromXr(loc.pose);
                 sc.headPosition=pose.Translation;
-                sc.headForward=pose.Rotation.Rotate(OVR::Vector3f(0,0,-1));
+                sc.headViewForward=pose.Rotation.Rotate(OVR::Vector3f(0,0,-1));
+                sc.headForward=sc.headViewForward;
                 // Looking down at the piano: the horizontal right axis is better conditioned.
                 if(sc.headForward.x*sc.headForward.x+sc.headForward.z*sc.headForward.z<0.12f){
                     auto right=pose.Rotation.Rotate(OVR::Vector3f(1,0,0));
@@ -1218,9 +1220,10 @@ void android_main(struct android_app* androidApp) {
                 XrSpaceLocation loc = {XR_TYPE_SPACE_LOCATION};
                 OXR(xrLocateSpace(
                     controllerSpace[i], app.LocalSpace, frameState.predictedDisplayTime, &loc));
-                app.appRenderer.scene.trackedController[i].active =
-                    (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0;
-                app.appRenderer.scene.trackedController[i].pose = OvrFromXr(loc.pose);
+                auto& controller = app.appRenderer.scene.trackedController[i];
+                controller.active = (loc.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0;
+                controller.positionTracked = (loc.locationFlags & XR_SPACE_LOCATION_POSITION_TRACKED_BIT) != 0;
+                controller.pose = OvrFromXr(loc.pose);
             } else {
                 app.appRenderer.scene.trackedController[i].clear();
             }
@@ -1272,6 +1275,7 @@ void android_main(struct android_app* androidApp) {
                     view.fov = projections[eye].fov;
                     view.subImage.swapchain = app.ColorSwapChain;
                     view.subImage.imageRect.extent = {width, height};
+                    view.subImage.imageArrayIndex = static_cast<uint32_t>(eye);
                 }
 
                 if (app.StageSpace != XR_NULL_HANDLE) {
@@ -1300,6 +1304,12 @@ void android_main(struct android_app* androidApp) {
                     projection.viewCount = NUM_EYES;
                     projection.views = projectionViews;
                     app.Layers[app.LayerCount++].Projection = projection;
+                    if (!reportedStereo) {
+                        __android_log_print(ANDROID_LOG_INFO, "PiarnoFrame", "Stereo %dx%d leftLayer=%u rightLayer=%u",
+                            width, height, projectionViews[0].subImage.imageArrayIndex,
+                            projectionViews[1].subImage.imageArrayIndex);
+                        reportedStereo = true;
+                    }
                 }
             }
             if (XR_FAILED(imageResult)) projectionState = ProjectionState::SwapchainError;

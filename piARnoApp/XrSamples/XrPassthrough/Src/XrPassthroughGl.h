@@ -119,6 +119,7 @@ struct TrackedController {
     void clear();
 
     bool active;
+    bool positionTracked;
     OVR::Posef pose;
 };
 
@@ -157,6 +158,7 @@ struct Scene {
     bool practiceVisible = false;
     bool headValid=false;
     OVR::Vector3f headPosition{0,0,0}, headForward{0,0,-1};
+    OVR::Vector3f headViewForward{0,0,-1};
     TrackedController trackedController[4]; // left aim, left grip, right aim, right grip
 
     // States for all defined pressing actions

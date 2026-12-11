@@ -10,6 +10,7 @@
 #include <chrono>
 #include "WaitGate.h"
 #include "GhostLesson.h"
+#include "Alignment.h"
 
 const std::vector<std::string> songs = {
 #ifdef PIARNO_INPUT_TEST
@@ -85,6 +86,9 @@ private:
     void updateGhost(double now, double dt, bool ready, bool reset,
                      const std::vector<practice::Change>& changes);
     void renderGhost();
+    bool updateCalibration(const Rigid& right, bool triggerEdge);
+    void renderCalibration();
+    void placeDemoHand(const mat4& worldFromPiano);
 
     //piano overlay
     ObjectGroup pianoScene;
@@ -94,10 +98,9 @@ private:
     static constexpr int offset = 28, numKeys = 73;
     static_assert(offset + numKeys - 1 == 100);
     static_assert(60 - offset == 32); // middle C is physical key 33
-    float widthWhite = 0.0236, widthBlack = 0.011;
-    float heightWhite = 0.126 + 0.01, heightBlack = 0.08 + 0.01;
-    float gap = 0.0005, blackHover = 0.006; //gap between keys and hover amount of black keys
-    float overlayOpacity = 0.6;
+    static constexpr float widthWhite = alignkeys::nominalPitch, heightWhite = alignkeys::nominalDepth;
+    float widthBlack = 0.011f, heightBlack = 0.09f;
+    float gap = 0.0012f, blackHover = 0.006f;
 
     //song visualization
     std::vector<Tile> allTiles; //tile objects and their start time in seconds
@@ -125,6 +128,13 @@ private:
     int demoKey = -1;
     ghost::Lesson ghostLesson;
     Object ghostPad;
+    enum class Calibration { Off, Left, Right, Back };
+    Calibration calibration = Calibration::Off;
+    vec3 frontLeft{}, frontRight{};
+    std::optional<vec3> calibrationCursor;
+    Object calibrationMark;
+    bool calibrationRetry = false;
+    bool prevRightTrigger = false;
     bool keyboardAligned = false;
     bool isPaused = true;
     bool placed=false, prevA=false, prevB=false;

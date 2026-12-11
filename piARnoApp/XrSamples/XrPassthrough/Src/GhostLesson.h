@@ -51,6 +51,7 @@ struct Result {
     int played = -1;
     Note expected{-1, 0};
     int finger = 0;
+    const char* evidence = "none";
 };
 
 class Lesson {
@@ -122,26 +123,31 @@ public:
         while (samples_.front().time < input.time - historySeconds)
             samples_.pop_front();
         if (!input.reset) {
+            const auto currentStrike = [&](const auto& change) {
+                return change.down && change.receivedAt >= input.time - historySeconds;
+            };
             // Reject any extra strike in this MIDI batch before considering a match.
             for (const auto& change : input.changes) {
-                if (change.down && change.note != phrase[step_].midi) {
+                if (currentStrike(change) && change.note != phrase[step_].midi) {
                     pending_.reset();
-                    return report(Verdict::WrongKey, change.note);
+                    return report(Verdict::WrongKey, change.note, 0, "midi");
                 }
             }
             for (const auto& change : input.changes) {
-                if (change.down && !pending_)
+                if (currentStrike(change) && !pending_)
                     pending_ = change.receivedAt;
             }
         }
 
         if (!pending_ || input.time < *pending_ + settleSeconds) return {};
-        const int finger = identifyFinger(input.key, *pending_);
+        const auto contact = identifyFinger(input.key, *pending_);
         pending_.reset();
-        if (finger == 0) return report(Verdict::FingerUnclear, phrase[step_].midi);
-        if (finger != phrase[step_].finger) return report(Verdict::WrongFinger, phrase[step_].midi, finger);
+        if (contact.finger == 0)
+            return report(Verdict::FingerUnclear, phrase[step_].midi, 0, contact.evidence);
+        if (contact.finger != phrase[step_].finger)
+            return report(Verdict::WrongFinger, phrase[step_].midi, contact.finger, contact.evidence);
 
-        const Result match = report(Verdict::Match, phrase[step_].midi, finger);
+        const Result match = report(Verdict::Match, phrase[step_].midi, contact.finger, contact.evidence);
         ++step_;
         elapsed_ = 0;
         clearInput();
@@ -171,12 +177,17 @@ private:
         pending_.reset();
     }
 
-    Result report(Verdict verdict, int played, int finger = 0) {
-        last_ = {verdict, played, phrase[step_], finger};
+    Result report(Verdict verdict, int played, int finger, const char* evidence) {
+        last_ = {verdict, played, phrase[step_], finger, evidence};
         return last_;
     }
 
-    int identifyFinger(const Key& key, double strike) const {
+    struct Contact {
+        int finger;
+        const char* evidence;
+    };
+
+    Contact identifyFinger(const Key& key, double strike) const {
         // Use a common, headset-local clock even for MIDI forwarded over Wi-Fi.
         constexpr float tolerance = .007f;
         constexpr float minDescent = .003f;
@@ -184,6 +195,7 @@ private:
         int chosen = 0;
         float best = std::numeric_limits<float>::infinity();
         float second = best;
+        bool handSeen = false, tipNearKey = false;
         for (size_t f = 0; f < Tips{}.size(); ++f) {
             float beforeY = -std::numeric_limits<float>::infinity();
             float cost = std::numeric_limits<float>::infinity();
@@ -199,12 +211,15 @@ private:
                     !std::all_of(sample.tips.begin(), sample.tips.end(),
                                  [](const auto& tip) { return tip.has_value(); }))
                     continue;
+                handSeen = true;
                 const float x = std::abs(position.x - key.x);
                 const float z = std::max(0.f, std::abs(position.z - key.z) - key.halfDepth);
-                const float descent = beforeY - position.y;
                 if (x > key.halfWidth + tolerance || z > tolerance ||
-                    position.y < -.025f || position.y > .035f || descent < minDescent)
+                    position.y < -.025f || position.y > .035f)
                     continue;
+                tipNearKey = true;
+                const float descent = beforeY - position.y;
+                if (descent < minDescent) continue;
                 ++contacts;
                 cost = std::min(cost, x + 1.5f * z + .55f * std::abs(position.y - .008f)
                                              - .50f * std::min(descent, .025f));
@@ -218,7 +233,11 @@ private:
                 second = std::min(second, cost);
             }
         }
-        return chosen && second - best >= scoreMargin ? chosen : 0;
+        if (!handSeen) return {0, "tracking"};
+        if (!tipNearKey) return {0, "outside_key"};
+        if (!chosen) return {0, "weak_motion"};
+        if (second - best < scoreMargin) return {0, "multiple_fingers"};
+        return {chosen, "contact"};
     }
 };
 

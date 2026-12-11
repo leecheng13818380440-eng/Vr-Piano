@@ -1,6 +1,7 @@
 #include "../XrSamples/XrPassthrough/Src/GhostLesson.h"
 #include <cassert>
 #include <iostream>
+#include <string_view>
 
 namespace {
 using ghost::Phase;
@@ -67,6 +68,7 @@ private:
 int main() {
     Practice practice;
     practice.watch();
+    assert(!practice.frame(.020, {}, {{62, true, practice.time - 1}}));
 
     // Pitch is independent of the camera. A simultaneous extra note also fails this attempt.
     auto result = practice.strike(62, 0);
@@ -80,11 +82,22 @@ int main() {
 
     result = practice.strike(60, 0);
     assert(result && result->verdict == Verdict::FingerUnclear);
+    assert(std::string_view(result->evidence) == "tracking");
     result = practice.strike(60, 1, true);
     assert(result && result->verdict == Verdict::FingerUnclear);
+    assert(std::string_view(result->evidence) == "multiple_fingers");
     result = practice.strike(60, 1, false, true);
     assert(result && result->verdict == Verdict::FingerUnclear);
     assert(!practice.strike(60, 1, false, false, true));
+
+    ghost::Tips still;
+    for (size_t i = 0; i < still.size(); ++i)
+        still[i] = OVR::Vector3f{.024f * i, .008f, .04f};
+    for (int i = 0; i < 7; ++i) assert(!practice.frame(.020, still));
+    assert(!practice.frame(.010, still, {{60, true, practice.time + .010}}));
+    result = practice.frame(.070, still);
+    assert(result && result->verdict == Verdict::FingerUnclear);
+    assert(std::string_view(result->evidence) == "weak_motion");
     assert(practice.lesson.step() == 0);
 
     for (size_t i = 0; i < ghost::phrase.size(); ++i) {
