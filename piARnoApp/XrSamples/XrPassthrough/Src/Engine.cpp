@@ -129,7 +129,7 @@ void Engine::update() {
 
 void Engine::render() {
     piarno.render();
-    hands.render(*getGeometry(Mesh::cube));
+    hands.render(*getGeometry(Mesh::cube), *getGeometry(Mesh::handSurface));
 
     //render controllers
     for(auto &c : controllers)
@@ -154,6 +154,7 @@ std::array<float, 38> Engine::fontWidth;
 
 std::vector <Geometry> Engine::loadGeometries() {
     std::vector <Geometry> g((size_t) Mesh::NUM);
+    g[(size_t)Mesh::handSurface].create(false);
 
     {
 #include "models/alphanum.h"

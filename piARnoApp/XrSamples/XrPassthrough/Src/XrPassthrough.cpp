@@ -1174,6 +1174,7 @@ void android_main(struct android_app* androidApp) {
             const auto valid=XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
             sc.displayTime = frameState.predictedDisplayTime;
             sc.placementInputActive = app.Focused && xButtonPressState.isActive;
+            sc.demoInputActive = app.Focused && yButtonPressState.isActive;
             sc.headValid=(loc.locationFlags & valid)==valid;
             if(sc.headValid){
                 const auto pose=OvrFromXr(loc.pose);

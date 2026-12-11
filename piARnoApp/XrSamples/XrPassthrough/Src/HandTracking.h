@@ -1,16 +1,23 @@
 #pragma once
 
 #include <openxr/openxr.h>
+#include "HandSurface.h"
+#include "FingerDemo.h"
 struct Geometry;
 
 class HandTracking {
 public:
     void init(XrInstance instance, XrSession session, bool extension, bool supported);
     void update(XrSpace space, XrTime time);
-    void render(Geometry& cube) const;
+    FingerDemo demo;
+    OVR::Matrix4f demoTransform;
+    float spacing = .0236f;
+    void render(Geometry& cube, Geometry& mesh);
     void shutdown();
 
 private:
+    HandSurface surface;
+    void renderBones(Geometry& cube) const;
     struct Hand {
         XrHandTrackerEXT tracker = XR_NULL_HANDLE;
         XrHandJointLocationEXT joints[XR_HAND_JOINT_COUNT_EXT]{};

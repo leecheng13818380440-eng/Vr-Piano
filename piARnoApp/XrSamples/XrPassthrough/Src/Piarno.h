@@ -115,6 +115,7 @@ private:
     Slider timeline;
     Slider songListScroll;
 
+    int demoKey = -1;
     bool isPaused = true;
     bool placed=false, prevA=false, prevB=false;
     bool centerArmed=false;

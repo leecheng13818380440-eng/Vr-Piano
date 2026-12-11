@@ -25,6 +25,7 @@ enum class Mesh : size_t {
     rectGradient,
     wireframe,
     teapot,
+    handSurface,
     NUM
 };
 

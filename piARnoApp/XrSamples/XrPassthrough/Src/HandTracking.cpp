@@ -75,7 +75,46 @@ void HandTracking::update(XrSpace space, XrTime time) {
     }
 }
 
-void HandTracking::render(Geometry& cube) const {
+void HandTracking::render(Geometry& cube, Geometry& mesh) {
+    if (demo.skeleton) renderBones(cube);
+    surface.clear();
+    vec3 p[XR_HAND_JOINT_COUNT_EXT]{};
+    bool tracked[XR_HAND_JOINT_COUNT_EXT]{};
+    if (!demo.skeleton) {
+        for (int i=0; i<2; ++i) {
+            if (!hands[i].visible) continue;
+            for (int j=0; j<XR_HAND_JOINT_COUNT_EXT; ++j) {
+                tracked[j] = valid(hands[i].joints[j]);
+                if (tracked[j]) p[j] = position(hands[i].joints[j]);
+            }
+            surface.add(p, tracked, i==0);
+        }
+    }
+    if (demo.side) {
+        demo.pose(p, spacing);
+        for (auto& v : p) v = demoTransform.Transform(v);
+        for (auto& ok : tracked) ok = true;
+        surface.add(p, tracked, demo.side==2, demo.finger, true);
+    }
+    if (surface.indices.empty()) return;
+    mesh.updateVertices(surface.vertices);
+    mesh.updateColors(surface.colors);
+    mesh.updateIndices(surface.indices);
+
+    // Resolve the nearest skin surface first, so overlapping parts stay translucent.
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    mesh.render(mat4::Identity());
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glDepthFunc(GL_EQUAL);
+    glDepthMask(GL_FALSE);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    mesh.render(mat4::Identity());
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(GL_TRUE);
+    glDepthFunc(GL_LEQUAL);
+}
+
+void HandTracking::renderBones(Geometry& cube) const {
     static const std::vector<color_t> colors[] = {{39,221,255,255}, {255,173,46,255}};
     for (int i = 0; i < 2; ++i) {
         if (!hands[i].visible) continue;

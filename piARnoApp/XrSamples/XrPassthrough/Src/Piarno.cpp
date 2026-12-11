@@ -262,6 +262,29 @@ void Piarno::update() {
           case 3: isPaused=true; break;
         }
     }
+    auto& hands = engine->hands;
+    auto& demo = hands.demo;
+    const int previousSide = demo.side, previousFinger = demo.finger;
+    const bool previousBones = demo.skeleton;
+    demo.update(scene->demoInputActive && !aligning && placed,
+                engine->isButtonPressed(IO::yButton), dt, !isPaused);
+    demoKey = -1;
+    if (demo.side) {
+        // Thumb on middle C for either hand. Follow keyboard calibration and recentering.
+        const int thumb = 60-offset;
+        hands.spacing = widthWhite;
+        hands.demoTransform = translate(pianoScene.pos) * rotate(pianoScene.rot)
+                            * translate({pianoKeys[thumb].pos.x,0,0});
+        if (demo.finger) {
+            demoKey = thumb;
+            for (int i=1; i<demo.finger; ++i) {
+                do { demoKey += demo.side==1 ? 1 : -1; } while (isBlack(demoKey));
+            }
+        }
+    }
+    if (previousSide!=demo.side || previousFinger!=demo.finger || previousBones!=demo.skeleton)
+        log("FingerDemo side=" + std::to_string(demo.side) + " finger=" + std::to_string(demo.finger)
+            + " key=" + std::to_string(demoKey) + " bones=" + std::to_string(demo.skeleton));
     const double limit = imported ? importEnd : midi.getFileDurationInSeconds() + waitTimeBegin;
     const double advance = isPaused ? 0.0 : dt * playbackSpeed.get();
     currentTime = std::min(limit, gate.step(currentTime, advance,
@@ -337,7 +360,22 @@ void Piarno::render() {
         mid.globalPos(mid.pos+vec3{0,0.60f,-2}),vec3{0.045f,0.055f,0.05f},
         pianoScene.rot,color{230,240,255,240});
 
+    auto& demo = engine->hands.demo;
+    const std::string hint = demo.side ?
+        std::string(demo.side==1 ? "RIGHT" : "LEFT") +
+            (demo.finger ? "   FINGER " + std::to_string(demo.finger) : "   REST") +
+            (demo.side==1 ? "   Y LEFT" : "   Y END") :
+        (isPaused ? "Y DEMO" : "PAUSE FOR DEMO");
+    engine->renderText(hint + (demo.skeleton ? "   HOLD Y SKIN" : "   HOLD Y BONES"),
+        mid.globalPos(mid.pos+vec3{0,.43f,-2}),vec3{.045f,.055f,.05f},
+        pianoScene.rot,color{200,187,255,255});
     pianoScene.render();
+    if (demoKey>=0) {
+        auto& key = pianoKeys[demoKey];
+        engine->renderText(std::to_string(demo.finger),
+            key.globalPos({vec3{key.pos.x,.025f,-.083f}}),
+            vec3{.018f,.022f,.018f},pianoScene.rot+vec3{-.55f,0,0},color{105,255,182,255});
+    }
 
     if(imported) {
         engine->renderText(isPaused ? "PAUSED   A START" : "IMPORTED MIDI",mid.globalPos(mid.pos+vec3{0,0.78f,-2}),
@@ -579,6 +617,10 @@ void Piarno::updateTiles() {
         const bool waiting = waitEnabled && !isPaused && gate.waiting(currentTime);
         const bool target = waiting && gate.expected()[note];
         if (target) rgb = vec3{255,190,35};
+        if (k==demoKey) {
+            rgb = vec3{85,255,166};
+            h = engine->hands.demo.press;
+        }
         if (note==lastKey && feedback>1.0 && !target) {
             rgb=lastWrong ? vec3{255,35,50} : vec3{30,255,130};
         }

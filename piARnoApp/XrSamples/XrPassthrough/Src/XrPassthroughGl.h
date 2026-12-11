@@ -153,6 +153,7 @@ struct Scene {
     std::deque<OriginChange> originChanges;
     XrTime displayTime = 0;
     bool placementInputActive = false;
+    bool demoInputActive = false;
     bool headValid=false;
     OVR::Vector3f headPosition{0,0,0}, headForward{0,0,-1};
     TrackedController trackedController[4]; // left aim, left grip, right aim, right grip
