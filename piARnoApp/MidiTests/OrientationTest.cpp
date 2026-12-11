@@ -24,6 +24,14 @@ int main(){
     assert(!alignkeys::measure(left,right,back+along*.065f));
     assert(!alignkeys::measure(left,right,front));
     assert(!alignkeys::measure(left,right+OVR::Vector3f{0,.04f,0},back));
+    const auto cFront=front-along*(2*pitch), cBack=back-along*(2*pitch);
+    auto inner=alignkeys::measure(cFront-along*(7*pitch),cFront+along*(7*pitch),cBack);
+    assert(inner && inner->center.Distance(centre)<.0001f && std::abs(inner->depth-depth)<.0001f);
+    alignkeys::adjust(*inner,.006f,-.011f,.0004f,.009f);
+    const auto newCFront=inner->center-along*(2*inner->pitch)+player*(inner->depth/2);
+    assert(newCFront.Distance(cFront+along*.006f-player*.011f)<.0001f);
+    alignkeys::adjust(*inner,0,0,.10f,-.20f);
+    assert(inner->pitch==alignkeys::maxPitch && inner->depth==alignkeys::minDepth);
   }
   assert(!alignkeys::validFront(centre,centre));
   for (float span : {14*pitch,42*pitch}) {
@@ -34,5 +42,5 @@ int main(){
   assert(!alignkeys::fit(0,0,0,.3,yaw));
   assert(!alignkeys::fit(.3,0,0,.01,yaw));
   assert(!alignkeys::view(0,0,yaw));
-  std::cout<<"Alignment OK: 361 headings, both hand orders, measured key pitch and depth, invalid anchors\n";
+  std::cout<<"Alignment OK: 361 headings, nearby and full-span anchors, measured dimensions and manual trim\n";
 }

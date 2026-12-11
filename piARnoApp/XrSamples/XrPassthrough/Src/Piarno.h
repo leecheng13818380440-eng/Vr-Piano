@@ -8,45 +8,46 @@
 #include "midi/MidiFile.h"
 #include <unordered_map>
 #include <chrono>
+#include <initializer_list>
 #include "WaitGate.h"
 #include "GhostLesson.h"
 #include "Alignment.h"
 
 const std::vector<std::string> songs = {
 #ifdef PIARNO_INPUT_TEST
-    "ONE KEY", "TWO KEYS"
+    "单键练习", "双键练习"
 #else
-    "Canon",
-    "2AM",
-    "Sweden",
-    "Twinkle",
-    "Supermario",
+    "卡农",
+    "凌晨两点",
+    "瑞典",
+    "小星星",
+    "超级马里奥",
     "Hit the Road Jack",
-    "Gymnopedie No.2",
-    "Fuer Elise",
+    "吉诺佩蒂第二号",
+    "致爱丽丝",
     "Jacque",
-    "Ode to Joy",
+    "欢乐颂",
     "Heart n Soul 1",
     "Heart n Soul 2",
-    "Coffin Dance",
-    "Wet Hands",
-    "Sweden  I Easy I",
-    "Four Seasons Spring",
-    "Four Seasons Winter",
-    "Game of Thrones",
-    "Minuet in F Major",
-    "Beethoven 7th Symphony",
-    "Fairy Tail",
+    "抬棺舞",
+    "湿手",
+    "瑞典 简易版",
+    "四季 春",
+    "四季 冬",
+    "权力的游戏",
+    "F 大调小步舞曲",
+    "贝多芬第七交响曲",
+    "妖精的尾巴",
     "River Flows in You",
-    "Amelie Theme",
+    "天使爱美丽 主题曲",
     "In the Name of Love",
     "Imagine",
     "The Winner Takes It All",
-    "Somewhere over the Rainbow",
+    "彩虹之上",
     "Paradise",
     "Let Her Go",
     "Take On Me",
-    "Harry Potter"
+    "哈利波特"
 #endif
 };
 
@@ -60,7 +61,7 @@ struct Tile {
 
 class Piarno {
 public:
-    void init();
+    void init(const char* dataPath);
 
     //run once per frame after input/state update and before rendering
     void update();
@@ -72,6 +73,7 @@ private:
     //internal helpers
     bool isBlack(int index);
     void buildPiano();
+    void buildKeyboardOverlay();
     void loadMidi(int index);
     void createTiles();
     void importTiles(const std::vector<int>& data);
@@ -80,14 +82,20 @@ private:
     int visibleCount=0;
     void updateTiles();
     float distFromTime(double time);
-    void updateSongControls(const std::vector<Rigid>& controllers, bool aligning, bool playEdge);
+    void updateSongControls(const std::vector<Rigid>& controllers, bool playEdge);
     void beginGhost();
     void endGhost();
     void updateGhost(double now, double dt, bool ready, bool reset,
                      const std::vector<practice::Change>& changes);
     void renderGhost();
-    bool updateCalibration(const Rigid& right, bool triggerEdge);
+    void startCalibration();
+    void updateCalibration(const Rigid& right, bool triggerEdge);
+    void saveDisplaySettings() const;
     void renderCalibration();
+    void renderHelp();
+    void renderPanel(const std::string& title, std::initializer_list<std::string> lines,
+                     const std::string& footer);
+    void renderKeyboardOverlay(const mat4& model, bool calibrationView, bool drawFaces);
     void placeDemoHand(const mat4& worldFromPiano);
 
     //piano overlay
@@ -128,18 +136,25 @@ private:
     int demoKey = -1;
     ghost::Lesson ghostLesson;
     Object ghostPad;
-    enum class Calibration { Off, Left, Right, Back };
+    enum class Calibration { Off, Left, Right, Back, Preview };
     Calibration calibration = Calibration::Off;
+    alignkeys::Keyboard preview{};
     vec3 frontLeft{}, frontRight{};
     std::optional<vec3> calibrationCursor;
-    Object calibrationMark;
-    bool calibrationRetry = false;
-    bool prevRightTrigger = false;
+    Object calibrationMark, panel;
+    std::string calibrationError;
+    bool helpOpen = false;
+    bool savedSize = false;
+    int keyVisibility = 2;
+    std::string settingsPath;
+    bool prevRightTrigger = false, prevMenu = false;
+    bool calibrationTriggerArmed = false;
+    bool visibilityStickCentered = false;
     bool keyboardAligned = false;
     bool isPaused = true;
     bool placed=false, prevA=false, prevB=false;
-    bool centerArmed=false;
-    double centerHeld=0;
+    bool xArmed=false;
+    double xHeld=0;
     int lastKey=-1;
     double feedback=0;
     bool lastWrong=false;
@@ -149,7 +164,6 @@ private:
     std::chrono::steady_clock::time_point lastFrame{};
     Slider scrollSpeed{0.05, 0.2, 2}; //min default max of tile velocity, meters per second
 
-    Object pianoOutline; //to help aligning
     Button toggleOutline;
 };
 

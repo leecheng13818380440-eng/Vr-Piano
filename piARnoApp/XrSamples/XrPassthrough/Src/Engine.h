@@ -11,6 +11,7 @@
 #include "XrPassthroughGl.h"
 #include "Piarno.h"
 #include "HandTracking.h"
+#include "UiFont.h"
 
 //DEBUG LOGGING
 #include "android/log.h"
@@ -19,13 +20,15 @@ void log(std::string s);
 
 
 enum class Mesh : size_t {
-    axes = 38, //ranges 0-25 are for alphabets A-Z, 26-35 for 0-9, 36 for . and 37 for :
+    axes,
     cube,
     rect,
     rectGradient,
     wireframe,
     teapot,
     handSurface,
+    keyGuides,
+    keyFaces,
     NUM
 };
 
@@ -58,14 +61,14 @@ public:
 
     // Render related
     Geometry* getGeometry(Mesh mesh);
-    float textWidth(const std::string &text);
     void renderText(const std::string &text, vec3 pos, vec3 scl, vec3 rot, const color &col, bool centered = true);
 
     /**************** YOU ARE NOW ENTERING LOW LEVEL ****************/
 
     //API calls for lower level stuff (OpenXR and OpenGL)
     HandTracking hands;
-    Engine(Scene *scene);
+    Engine(Scene *scene, AAssetManager* assets, const char* dataPath);
+    void shutdown();
     void update();
     void render();
     static std::vector<Geometry> loadGeometries();
@@ -79,5 +82,5 @@ protected:
     uint64_t frame = 0;
     std::array<XrBool32*, (size_t) IO::NUM> buttonStates;
 
-    static std::array<float, 38> fontWidth;
+    UiFont uiFont;
 };

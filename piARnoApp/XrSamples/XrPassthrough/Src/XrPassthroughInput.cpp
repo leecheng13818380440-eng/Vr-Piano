@@ -122,6 +122,14 @@ XrActionStateFloat GetActionStateFloat(App& app, XrAction action) {
     return state;
 }
 
+XrActionStateVector2f GetActionStateVector2(App& app, XrAction action) {
+    XrActionStateGetInfo info{XR_TYPE_ACTION_STATE_GET_INFO};
+    info.action = action;
+    XrActionStateVector2f state{XR_TYPE_ACTION_STATE_VECTOR2F};
+    OXR(xrGetActionStateVector2f(app.Session, &info, &state));
+    return state;
+}
+
 bool ActionPoseIsActive(App& app, XrAction action, XrPath subactionPath) {
     XrActionStateGetInfo getInfo = {};
     getInfo.type = XR_TYPE_ACTION_STATE_GET_INFO;
@@ -154,6 +162,9 @@ XrAction yButtonPressAction = XR_NULL_HANDLE;
 
 XrAction aButtonPressAction = XR_NULL_HANDLE;
 XrAction bButtonPressAction = XR_NULL_HANDLE;
+XrAction rightStickClickAction = XR_NULL_HANDLE;
+XrAction leftStickAction = XR_NULL_HANDLE;
+XrAction rightStickAction = XR_NULL_HANDLE;
 
 // Buttons hold actions
 XrAction rightTriggerHoldAction = XR_NULL_HANDLE;
@@ -172,6 +183,9 @@ XrActionStateBoolean yButtonPressState;
 
 XrActionStateBoolean aButtonPressState;
 XrActionStateBoolean bButtonPressState;
+XrActionStateBoolean rightStickClickState;
+XrActionStateVector2f leftStickState;
+XrActionStateVector2f rightStickState;
 
 // Hold action-associated states
 XrActionStateFloat rightTriggerHoldState;
@@ -201,6 +215,9 @@ void AppInput_init(App& app) {
 
     aButtonPressAction = CreateAction(runningActionSet, XR_ACTION_TYPE_BOOLEAN_INPUT, "a_press", "A Press");
     bButtonPressAction = CreateAction(runningActionSet, XR_ACTION_TYPE_BOOLEAN_INPUT, "b_press", "B Press");
+    rightStickClickAction = CreateAction(runningActionSet, XR_ACTION_TYPE_BOOLEAN_INPUT, "right_stick_click", "Right Stick Click");
+    leftStickAction = CreateAction(runningActionSet, XR_ACTION_TYPE_VECTOR2F_INPUT, "left_stick", "Left Stick");
+    rightStickAction = CreateAction(runningActionSet, XR_ACTION_TYPE_VECTOR2F_INPUT, "right_stick", "Right Stick");
 
     // Button hold
     rightTriggerHoldAction = CreateAction(runningActionSet, XR_ACTION_TYPE_FLOAT_INPUT, "right_trigger_hold", "Right Trigger Hold");
@@ -254,6 +271,9 @@ void AppInput_init(App& app) {
                 ActionSuggestedBinding(app, aButtonPressAction, "/user/hand/right/input/a/click"));
         bindings.push_back(
                 ActionSuggestedBinding(app, bButtonPressAction, "/user/hand/right/input/b/click"));
+        bindings.push_back(ActionSuggestedBinding(app, rightStickClickAction, "/user/hand/right/input/thumbstick/click"));
+        bindings.push_back(ActionSuggestedBinding(app, leftStickAction, "/user/hand/left/input/thumbstick"));
+        bindings.push_back(ActionSuggestedBinding(app, rightStickAction, "/user/hand/right/input/thumbstick"));
 
         // Button hold
         bindings.push_back(
@@ -329,6 +349,9 @@ void AppInput_syncActions(App& app) {
 
     aButtonPressState = GetActionStateBoolean(app, aButtonPressAction);
     bButtonPressState = GetActionStateBoolean(app, bButtonPressAction);
+    rightStickClickState = GetActionStateBoolean(app, rightStickClickAction);
+    leftStickState = GetActionStateVector2(app, leftStickAction);
+    rightStickState = GetActionStateVector2(app, rightStickAction);
 
     // Button hold states
     rightTriggerHoldState = GetActionStateFloat(app, rightTriggerHoldAction);

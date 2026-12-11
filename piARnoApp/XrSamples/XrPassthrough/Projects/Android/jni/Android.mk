@@ -20,6 +20,7 @@ LOCAL_SRC_FILES := ../../../Src/XrPassthrough.cpp \
     ../../../Src/XrPassthroughInput.cpp \
     ../../../Src/HandTracking.cpp \
     ../../../Src/Engine.cpp \
+    ../../../Src/UiFont.cpp \
     ../../../Src/Piarno.cpp \
     ../../../Src/Object.cpp \
     ../../../Src/midi/Binasc.cpp \

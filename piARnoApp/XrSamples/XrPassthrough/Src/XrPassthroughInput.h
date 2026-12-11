@@ -27,6 +27,9 @@ extern XrActionStateBoolean yButtonPressState;
 
 extern XrActionStateBoolean aButtonPressState;
 extern XrActionStateBoolean bButtonPressState;
+extern XrActionStateBoolean rightStickClickState;
+extern XrActionStateVector2f leftStickState;
+extern XrActionStateVector2f rightStickState;
 
 extern XrActionStateFloat rightTriggerHoldState;
 

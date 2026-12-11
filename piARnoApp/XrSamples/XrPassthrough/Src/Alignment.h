@@ -1,5 +1,6 @@
 #pragma once
 #include "OVR_Math.h"
+#include <algorithm>
 #include <cmath>
 #include <optional>
 
@@ -9,6 +10,10 @@ constexpr int innerKeyGaps = 14;
 constexpr float nominalPitch = .0236f;
 constexpr float nominalDepth = .136f;
 constexpr float cursorDrop = .05f;
+constexpr float minPitch = .021f, maxPitch = .0265f;
+constexpr float minDepth = .085f, maxDepth = .185f;
+constexpr float maxHeightDifference = .026f;
+constexpr int middleCToMiddleE = 2; // white-key steps
 
 struct Keyboard {
     OVR::Vector3f center;
@@ -18,7 +23,7 @@ struct Keyboard {
 };
 
 inline bool plausiblePitch(float pitch) {
-    return pitch >= .021f && pitch <= .0265f;
+    return pitch >= minPitch && pitch <= maxPitch;
 }
 
 // The symmetric E3/E5 or E1/E7 pair is placed halfway along the key depth.
@@ -32,11 +37,11 @@ inline std::optional<float> quickPitch(float span) {
 
 inline bool validFront(const OVR::Vector3f& left, const OVR::Vector3f& right) {
     const float span = std::hypot(right.x - left.x, right.z - left.z);
-    return plausiblePitch(span / endKeyGaps) && std::abs(right.y - left.y) <= .026f;
+    return quickPitch(span).has_value() && std::abs(right.y - left.y) <= maxHeightDifference;
 }
 
-// Both front points are at the outer white key centres. The third point is the
-// casing-side edge of the middle E white key. All three are on the key surface.
+// The nearby marks are C3/C5 with a rear mark at C4. A full-span E1/E7
+// placement uses E4 for the rear mark, as in the original calibration.
 inline std::optional<Keyboard> measure(const OVR::Vector3f& left,
                                        const OVR::Vector3f& right,
                                        const OVR::Vector3f& back) {
@@ -47,12 +52,27 @@ inline std::optional<Keyboard> measure(const OVR::Vector3f& left,
     const OVR::Vector3f towardPlayer{-along.z, 0, along.x};
     const auto rearward = front - back;
     const float depth = rearward.Dot(towardPlayer);
-    if (!(depth >= .085f && depth <= .185f &&
-          std::abs(rearward.Dot(along)) <= .047f && std::abs(rearward.y) <= .026f))
+    if (!(depth >= minDepth && depth <= maxDepth &&
+          std::abs(rearward.Dot(along)) <= .047f && std::abs(rearward.y) <= maxHeightDifference))
         return {};
     auto center = front - towardPlayer * (depth / 2.f);
     center.y = (front.y + back.y) / 2.f;
-    return Keyboard{center, std::atan2(-along.z, along.x), span / endKeyGaps, depth};
+    const bool inner = plausiblePitch(span / innerKeyGaps);
+    const float pitch = span / (inner ? innerKeyGaps : endKeyGaps);
+    if (inner) center += along * (middleCToMiddleE * pitch);
+    return Keyboard{center, std::atan2(-along.z, along.x), pitch, depth};
+}
+
+inline void adjust(Keyboard& keyboard, float sideways, float forward, float pitchDelta, float depthDelta) {
+    const OVR::Vector3f along{std::cos(keyboard.yaw), 0, -std::sin(keyboard.yaw)};
+    const OVR::Vector3f towardPlayer{-along.z, 0, along.x};
+    const float pitch = std::clamp(keyboard.pitch + pitchDelta, minPitch, maxPitch);
+    const float depth = std::clamp(keyboard.depth + depthDelta, minDepth, maxDepth);
+    // Keep the central C and the measured front edge fixed when resizing.
+    keyboard.center += along * (sideways + middleCToMiddleE * (pitch - keyboard.pitch))
+        + towardPlayer * (forward - (depth - keyboard.depth) / 2.f);
+    keyboard.pitch = pitch;
+    keyboard.depth = depth;
 }
 
 // The player's side is local +Z. Either controller can be on the left.

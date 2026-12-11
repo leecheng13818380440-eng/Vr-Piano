@@ -160,6 +160,8 @@ struct Scene {
     OVR::Vector3f headPosition{0,0,0}, headForward{0,0,-1};
     OVR::Vector3f headViewForward{0,0,-1};
     TrackedController trackedController[4]; // left aim, left grip, right aim, right grip
+    OVR::Vector2f leftStick{}, rightStick{};
+    bool rightStickClick = false;
 
     // States for all defined pressing actions
     XrBool32 leftTriggerPressed;

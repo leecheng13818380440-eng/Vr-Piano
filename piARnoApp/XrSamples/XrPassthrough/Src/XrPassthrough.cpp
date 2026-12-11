@@ -1083,7 +1083,7 @@ void android_main(struct android_app* androidApp) {
     }
 
     //create Engine obj and initialize it
-    Engine engine{&app.appRenderer.scene};
+    Engine engine{&app.appRenderer.scene, androidApp->activity->assetManager, androidApp->activity->internalDataPath};
     engine.hands.init(app.Instance, app.Session, handExtension, handProperties.supportsHandTracking);
 
     while (androidApp->destroyRequested == 0) {
@@ -1131,6 +1131,11 @@ void android_main(struct android_app* androidApp) {
 
             app.appRenderer.scene.aButtonPressed = aButtonPressState.currentState;
             app.appRenderer.scene.bButtonPressed = bButtonPressState.currentState;
+            app.appRenderer.scene.leftStick = leftStickState.isActive
+                ? OVR::Vector2f{leftStickState.currentState.x, leftStickState.currentState.y} : OVR::Vector2f{};
+            app.appRenderer.scene.rightStick = rightStickState.isActive
+                ? OVR::Vector2f{rightStickState.currentState.x, rightStickState.currentState.y} : OVR::Vector2f{};
+            app.appRenderer.scene.rightStickClick = rightStickClickState.isActive && rightStickClickState.currentState;
 
             // Button hold
             app.appRenderer.scene.rightTriggerHoldLevel = rightTriggerHoldState.currentState;
@@ -1341,6 +1346,7 @@ void android_main(struct android_app* androidApp) {
     }
 
     engine.hands.shutdown();
+    engine.shutdown();
     app.appRenderer.destroy();
 
     AppInput_shutdown();

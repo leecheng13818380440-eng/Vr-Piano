@@ -24,7 +24,7 @@ jar cf "$d/app.jar" -C "$d/classes" .
 & "$bt/d8.bat" --min-api 26 --lib $api --output $stage "$d/app.jar"
 & "$bt/aapt2.exe" link -I $api --manifest "$x/Projects/Android/AndroidManifest.xml" --rename-manifest-package org.piarno.midicheck --min-sdk-version 26 --target-sdk-version 32 -o "$d/base.apk"
 Copy-Item "$d/libs/arm64-v8a/*.so" "$stage/lib/arm64-v8a" -Force
-jar uf "$d/base.apk" -C $stage classes.dex -C $stage lib
+jar uf "$d/base.apk" -C $stage classes.dex -C $stage lib -C $x assets
 & "$bt/zipalign.exe" -f -p 4 "$d/base.apk" "$d/aligned.apk"
 if (!(Test-Path "$d/debug.jks")) {
   keytool -genkeypair -keystore "$d/debug.jks" -storepass android -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=piARno local debug"
