@@ -313,6 +313,31 @@ int main(int argc, char** argv) {
     assert(ring(false,true,false,false).verdict == Verdict::FingerUnclear);
     assert(ring(false,false,true,false).verdict == Verdict::FingerUnclear);
     assert(ring(false,false,false,true).verdict == Verdict::FingerUnclear);
+    // Both tips descend. Only the ring finger is over the key, but its
+    // estimated height is above the ordinary contact band.
+    auto edgeTrial = [](float ringDrop, float pinkyX, bool hidden) {
+        Practice test;
+        assert(test.lesson.loadScore("62 2 1 | 64 3 1"));
+        test.watch(Exercise::LeftFirst);
+        ghost::Tips tips{};
+        const float x = -5 * .0236f;
+        for (int i = 0; i < 5; ++i)
+            tips[i] = OVR::Vector3f{x + (3-i)*.024f, .060f, .050f};
+        tips[4] = OVR::Vector3f{x + pinkyX, .036f, .074f};
+        for (int i = 0; i < 8; ++i) test.frame(.014, tips);
+        tips[3]->y -= ringDrop;
+        tips[4]->y -= .009f;
+        if (hidden) tips[3].reset();
+        test.frame(.014, tips, {{50, true, test.time + .014}});
+        for (int i = 0; i < 6; ++i)
+            if (auto r = test.frame(.014, tips)) return *r;
+        std::abort();
+    };
+    const auto recovered = edgeTrial(.014f, -.015f, false);
+    assert(recovered.verdict == Verdict::Match && recovered.evidence == Evidence::RingStroke);
+    assert(edgeTrial(.009f, -.015f, false).verdict == Verdict::FingerUnclear);
+    assert(edgeTrial(.014f, -.015f, true).verdict != Verdict::Match);
+    assert(edgeTrial(.014f, .000f, false).verdict == Verdict::WrongFinger);
     Practice wrongPinky;
     assert(wrongPinky.lesson.loadScore("62 2 1 | 64 3 1"));
     wrongPinky.watch(Exercise::LeftFirst);

@@ -544,6 +544,59 @@ private:
         return confirmed;
     }
 
+    // A lower pinky can win the contact score while its pad is outside
+    // the key. Check both horizontal axes before trusting that decision.
+    Evidence ringEdge(const Key& key, double strike) const {
+        int conflict = 0, motion = 0;
+        double last = -1;
+        Evidence result = Evidence::None;
+        for (const auto& frame : samples_) {
+            const double t = frame.time - strike;
+            if (t < -.100 || t > settleSeconds) continue;
+            for (const auto& tip : frame.tips) if (!tip) return Evidence::None;
+            if (t < -.020) continue;
+            const auto& r = *frame.tips[3];
+            const auto& p = *frame.tips[4];
+            const float px = key.x - p.x;
+            const float pz = std::abs(p.z - key.z);
+            // Never override a centrally placed pinky or a competing middle finger.
+            if (px < .5f * key.halfWidth || r.x - p.x < .012f)
+                return Evidence::None;
+            for (size_t i = 0; i < 3; ++i)
+                if (frame.tips[i]->x - key.x < key.halfWidth &&
+                    frame.tips[i]->y < r.y + .010f) return Evidence::None;
+            const bool edge = px > key.halfWidth || pz > key.halfDepth + .003f;
+            const bool aligned = edge && std::abs(r.x - key.x) <= .8f * key.halfWidth &&
+                std::abs(r.z - key.z) <= key.halfDepth + .002f &&
+                r.y >= -.015f && r.y <= .055f;
+            if (!aligned || frame.time - last > .026) conflict = motion = 0;
+            last = frame.time;
+            if (!aligned) continue;
+            int support = 0;
+            for (const auto& prior : samples_) {
+                const double dt = prior.time - strike;
+                if (dt < -.100 || dt > -.020 || frame.time - prior.time < .035) continue;
+                const auto& start = *prior.tips[3];
+                const float drop = start.y - r.y;
+                if (drop < .005f || std::abs(start.x - r.x) > .009f ||
+                    std::abs(start.z - r.z) > .012f ||
+                    drop - (prior.tips[4]->y - p.y) < .002f) continue;
+                for (size_t i = 0; i < 3; ++i) {
+                    if (drop - (prior.tips[i]->y - frame.tips[i]->y) >= .002f) {
+                        ++support;
+                        break;
+                    }
+                }
+            }
+            motion = support >= 2 ? motion + 1 : 0;
+            if (++conflict >= 2 && t >= 0) {
+                if (motion >= 2) result = Evidence::RingStroke;
+                else if (result == Evidence::None) result = Evidence::Ambiguous;
+            }
+        }
+        return result;
+    }
+
     Contact identifyFinger(const Key& key, double strike) const {
         // Use a common, headset-local clock even for MIDI forwarded over Wi-Fi.
         constexpr float widthTolerance = .007f;
@@ -691,6 +744,11 @@ private:
         if (leftHand() && (!chosen || ((chosen == 4 || chosen == 5) &&
             second - best < scoreMargin)) && ringStroke(key, strike))
             return {4, Evidence::RingStroke, nearest};
+        if (leftHand() && (chosen == 5 || !chosen)) {
+            const auto edge = ringEdge(key, strike);
+            if (edge == Evidence::RingStroke) return {4, edge, nearest};
+            if (chosen == 5 && edge == Evidence::Ambiguous) return {0, edge, nearest};
+        }
         if (!tipNearKey) return {0, Evidence::OutsideKey, nearest};
         if (!chosen) return {0, Evidence::WeakMotion, nearest};
         if (second - best < scoreMargin) return {0, Evidence::Ambiguous, nearest};
