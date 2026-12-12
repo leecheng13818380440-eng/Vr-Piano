@@ -53,6 +53,11 @@ Engine::Engine(Scene *scene, AAssetManager* assets, const char* dataPath) : scen
     const auto* bytes = lesson ? static_cast<const char*>(AAsset_getBuffer(lesson.get())) : nullptr;
     const bool loaded = bytes && piarno.loadScore(std::string(bytes, AAsset_getLength(lesson.get())));
     log(loaded ? "Footsteps lesson ready" : "Footsteps unavailable, keeping warm-ups");
+    std::unique_ptr<AAsset, decltype(&AAsset_close)> clip{
+        AAssetManager_open(assets, "chopin.leap", AASSET_MODE_BUFFER), &AAsset_close};
+    const auto* data = clip ? static_cast<const char*>(AAsset_getBuffer(clip.get())) : nullptr;
+    log(data && piarno.loadLeap(std::string(data,AAsset_getLength(clip.get()))) ?
+        "Chopin leap ready" : "Chopin leap unavailable");
     piarno.init(dataPath);
 }
 

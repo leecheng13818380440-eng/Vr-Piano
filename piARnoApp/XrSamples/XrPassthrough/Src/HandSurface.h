@@ -1,5 +1,6 @@
 #pragma once
 #include "FingerDemo.h"
+#include <algorithm>
 #include "OVR_Math.h"
 #include <vector>
 #include <cmath>
@@ -49,7 +50,68 @@ struct HandSurface {
         }
     }
 
+    // Smooth teaching mesh. The wrist cuff and trail follow recorded landmarks.
+    void recital(const V* p,const V* trail,int trailLength,V eye,bool left) {
+        camera=eye;
+        glass=true;
+        const V tint=left ? V{239,184,136} : V{103,193,248};
+        const V band=left ? V{255,182,59} : V{64,242,255};
+        const V w=p[1];
+        const V m=(p[7]+p[12]+p[17]+p[22])*.25f;
+        V axis=m-w, span=p[22]-p[7];
+        if(axis.LengthSq()<1e-6f || axis.Cross(span).LengthSq()<1e-9f) { glass=false; return; }
+        V n=axis.Cross(span).Normalized();
+        V u=n.Cross(axis).Normalized();
+        float half=std::clamp(span.Length()*.5f+.009f,.028f,.054f);
+        // Short tapered forearm, fading towards the player.
+        const V back=-axis.Normalized();
+        ring(w+back*.092f,u*.032f,n*.024f,tint,8,false);
+        ring(w+back*.055f,u*.029f,n*.020f,tint,55);
+        ring(w+back*.012f,u*.026f,n*.016f,tint,115);
+        ring(w,u*.026f,n*.016f,tint,122);
+        ring(w+axis*.35f,u*(half*.83f),n*.017f,tint,130);
+        ring(w+axis*.77f,u*half,n*.015f,tint,140);
+        ring(m,u*half,n*.0105f,tint,147);
+        ring(m+axis*.11f,u*(half*.73f),n*.002f,tint,125);
+        link(w+axis*.25f,p[2],.017f,.012f,tint,140);
+        for(int f=0;f<5;++f) {
+            int root=2+5*f;
+            const float radius=f==0?.0108f:(f==4?.0073f:.0089f);
+            V start=(p[root+1]-p[root]).Normalized();
+            V across=n.Cross(start);
+            if(across.LengthSq()<1e-6f) across=u;
+            across.Normalize();
+            auto section=[&](V c,V tangent,float r,bool join=true) {
+                V a=tangent.Cross(across);
+                if(a.LengthSq()<1e-9f) return;
+                a.Normalize();
+                across=a.Cross(tangent).Normalized();
+                ring(c,across*r,a*(r*.94f),tint,155,join);
+            };
+            section(p[root]-start*radius,start,.001f,false);
+            for(int j=0;j<4;++j) {
+                V t=p[root+std::min(3,j+1)]-p[root+std::max(0,j-1)];
+                section(p[root+j],t,radius*(1.f-j*.085f));
+            }
+            const V end=(p[root+3]-p[root+2]).Normalized();
+            section(p[root+3]+end*(radius*.48f),end,radius*.54f);
+            section(p[root+3]+end*(radius*.73f),end,.0006f);
+        }
+        glass=false;
+        ring(w+back*.006f,u*.027f,n*.017f,band,185,false);
+        ring(w+back*.003f,u*.028f,n*.018f,band,250);
+        ring(w-back*.002f,u*.028f,n*.018f,band,250);
+        ring(w-back*.005f,u*.027f,n*.017f,band,185);
+        for(int i=1;i<trailLength;++i) {
+            float a=1.f-float(i)/trailLength;
+            link(trail[i-1],trail[i],.0007f+a*.0019f,.0006f+a*.0019f,band,int(204*a));
+        }
+    }
+
 private:
+    bool glass=false;
+    V camera{};
+
     static constexpr int sides=12;
     void ring(V center, V a, V b, V tint, int alpha, bool join=true) {
         const int start = int(vertices.size()/3);
@@ -60,9 +122,15 @@ private:
             V n = delta.Normalized();
             float light = .77f+.21f*n.y+.09f*n.z-.06f*n.x;
             vertices.insert(vertices.end(), {v.x,v.y,v.z});
+            float rim=0;
+            if (glass) {
+                const V view=camera-v;
+                const float facing=fabsf(n.Dot(view))/std::max(.001f,view.Length());
+                rim=std::pow(std::max(0.f,1.f-facing),2.f);
+            }
             for (float c : {tint.x,tint.y,tint.z})
-                colors.push_back(uint8_t(std::min(255.f,c*light+14.f)));
-            colors.push_back(uint8_t(alpha));
+                colors.push_back(uint8_t(std::min(255.f,c*light+14.f+rim*104.f)));
+            colors.push_back(uint8_t(std::min(255.f,alpha+rim*91.f)));
             if (!join) continue;
             const int i=start+k, next=start+(k+1)%sides;
             for (int id : {i-sides,next-sides,i, i,next-sides,next})

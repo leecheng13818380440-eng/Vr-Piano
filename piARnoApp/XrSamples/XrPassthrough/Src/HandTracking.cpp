@@ -111,11 +111,15 @@ ghost::Tips HandTracking::lessonFingertips(bool left, const OVR::Matrix4f& piano
 }
 
 void HandTracking::render(Geometry& cube, Geometry& mesh) {
-    if (demo.skeleton) renderBones(cube);
+    if (!recital && demo.skeleton) renderBones(cube);
     surface.clear();
     vec3 p[XR_HAND_JOINT_COUNT_EXT]{};
     bool tracked[XR_HAND_JOINT_COUNT_EXT]{};
-    if (!demo.skeleton) {
+    if (recital) {
+        if (!trailLength) return;
+        for (int h=0;h<2;++h)
+            surface.recital(performance[h],trail[h],trailLength,eye,h==0);
+    } else if (!demo.skeleton) {
         for (int i=0; i<2; ++i) {
             if (!hands[i].visible) continue;
             for (int j=0; j<XR_HAND_JOINT_COUNT_EXT; ++j) {
@@ -125,7 +129,7 @@ void HandTracking::render(Geometry& cube, Geometry& mesh) {
             surface.add(p, tracked, i==0);
         }
     }
-    if (demo.side) {
+    if (!recital && demo.side) {
         demo.pose(p, spacing);
         for (auto& v : p) v = demoTransform.Transform(v);
         for (auto& ok : tracked) ok = true;

@@ -1,0 +1,68 @@
+#pragma once
+#include "OVR_Math.h"
+#include <algorithm>
+#include <array>
+#include <bitset>
+#include <cmath>
+#include <sstream>
+#include <vector>
+
+// Derived noncommercial study, see assets/FurElise-NOTICE.txt.
+struct PianoLeap {
+    using V=OVR::Vector3f;
+    using Pose=std::array<V,26>;
+    struct Frame {
+        Pose hand[2];
+        std::bitset<128> keys;
+    };
+    std::vector<Frame> frames;
+    static constexpr double fps=60000./1001.;
+    double cursor=0;
+    bool paused=false;
+    int rate=1;
+    float speed() const { return rate==0 ? .25f : rate==1 ? .5f : 1.f; }
+    void restart() { cursor=0; paused=false; rate=1; }
+    bool load(const std::string& source) {
+        std::istringstream in(source);
+        std::string tag;
+        int count;
+        if (!(in>>tag>>count) || tag!="FE1" || count!=360) return false;
+        std::vector<Frame> next(count);
+        for(auto& frame:next) {
+            int size;
+            if (!(in>>size) || size<0 || size>16) return false;
+            for(int i=0;i<size;++i) {
+                int key;
+                if (!(in>>key) || key<28 || key>100) return false;
+                frame.keys.set(key);
+            }
+            for(auto& h:frame.hand) for(auto& p:h) {
+                int x,y,z;
+                if (!(in>>x>>y>>z) || x< -6000 || x>6000 || y< -500 || y>3000 ||
+                    z< -2000 || z>5000) return false;
+                p={x*.0001f,y*.0001f,z*.0001f};
+            }
+        }
+        if (in>>tag) return false;
+        frames.swap(next);
+        restart();
+        return true;
+    }
+    void advance(double dt) {
+        if (!paused && !frames.empty())
+            cursor=std::fmod(cursor+std::clamp(dt,0.,.10)*fps*speed(),double(frames.size()+24));
+    }
+    int index() const { return std::min(int(cursor),int(frames.size())-1); }
+    bool gap() const { return cursor>=frames.size(); }
+    V joint(int side,int j,double delay=0) const {
+        double f=std::clamp(cursor-delay,0.,double(frames.size()-1));
+        int i=int(f), k=std::min(i+1,int(frames.size())-1);
+        const auto& a=frames[i].hand[side][j];
+        return a+(frames[k].hand[side][j]-a)*float(f-i);
+    }
+    bool jump() const {
+        // Lead into the two large leftward leaps at frames 108 and 228.
+        // Keep the cue steady across the approach, landing and release.
+        return (cursor>=76 && cursor<134) || (cursor>=196 && cursor<254);
+    }
+};

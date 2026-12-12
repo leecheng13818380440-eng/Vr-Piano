@@ -16,10 +16,18 @@
 | V0.5.3 | 拇指和小指轻按补充判定，逐次触键轨迹和直接通过率。 |
 | V0.5.4 | 头显自动保存最近 100 轮指法跟练成绩，支持首页翻阅和配对电脑查询。 |
 | V0.5.5 | 《小脚印》左右手分开示范和跟练，按手别保存成绩。 |
-| V0.6 | 真人教师动作捕捉与复现。录制并回放同一示范。 |
+| V0.6（原型） | 已接入公开真人演奏动作，独立双手跳跃示范。待接入教师授权素材并做指法对照。 |
 | V1.0 | 完整中文 MR 钢琴教学系统。贯通对位、示范、跟练与反馈。 |
 
 ## 接手进度
+
+2026-12-12　1.11.0-Chinese（33）真人双手跳跃示范。首页按一下右手柄侧边握键（中指），若还没对齐，按提示用右扳机标两颗黑键并按 A 确认。半速自动循环。A 暂停或继续，左 Y 在半速、原速和四分之一速间切换，B 返回首页。原来的 A 仍进入跟练。示范无需钢琴 MIDI 输入，不计成绩，没有伴奏。橙色标左腕，蓝色标右腕，短线显示近几帧的移动方向，绿色标样本中按下的琴键。
+
+采用 [FürElise](https://for-elise.github.io/) 的[匿名演奏者样本 100](https://for-elise.github.io/static_visualizer/vis.html?id=100)，肖邦《第二钢琴奏鸣曲》第一乐章节选。Wang 等，SIGGRAPH Asia 2024。[数据许可](https://huggingface.co/datasets/rcwang/for_elise)为 CC BY-NC 4.0，派生的 chopin.leap 仅供非商业用途，署名和改动见 piARnoApp/XrSamples/XrPassthrough/assets/FurElise-NOTICE.txt。演奏者教师身份未确认。没有打包原视频、音频或原手部网格。后续商业版本须替换或另获授权。
+
+复现时在 piARnoApp 下用带 NumPy 的 Python 运行 `python MidiTests/ExtractLeap.py motion.json mano_faces.json XrSamples/XrPassthrough/assets/chopin.leap`，输入来自上述可视化样本。截取第 1430 至 1789 帧，从手部表面估计每只手 26 个位置，平滑并转换到中央 C 相对坐标。运行时使用琴键校准变换，重建带轮廓光的半透明双手。按键状态直接取自样本，指尖重建存在误差，尤其快速跨键时，不用于判分。两次跳跃的观察提示按该片段定时。
+
+验证结果　Windows 上用 C++17 和 OVR 头文件编译 MidiTests/LeapTest.cpp，以 chopin.leap 路径为参数。360 个原帧加插值共 720 组姿势，105 次起音、2 段跳跃提示、左腕横向范围 224.7 毫米。网格、时钟、循环、错误输入测试及 GhostLessonTest、FingerDemoTest、GateTest、OrientationTest 通过。APK 签名验证通过。Quest 2 覆盖安装、启动，日志确认 Chopin leap ready、73 键、手型和 17 条成绩读回、无线 MIDI 在线。下一步戴头显验证入口、黑键对齐后的指尖高度和落键同步、慢放与返回跟练。尚未验证戴机观感及真实指尖接触误差。
 
 2026-12-12　1.10.1 普通模式左手《小脚印》上半段首次实琴反馈良好。14 音键位全对，无未确认，11 音指法匹配，另 3 音（第 2、4、14 音 D3）判为小指，均继续推进。实际用指尚未独立核实。手型更新 1 次并保存。后续对照无名指和小指弹 D3 的表现。原始轨迹及个人模板未上传。
 

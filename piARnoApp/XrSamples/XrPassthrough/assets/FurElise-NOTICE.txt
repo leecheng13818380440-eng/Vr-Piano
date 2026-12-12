@@ -1,0 +1,18 @@
+chopin.leap | FürElise motion study, noncommercial use only
+
+Adapted from FürElise: Capturing and Physically Synthesizing Hand Motions
+of Piano Performance (SIGGRAPH Asia 2024), Ruocheng Wang, Pei Xu,
+Haochen Shi, Elizabeth Schumann and C. Karen Liu.
+https://for-elise.github.io/
+https://for-elise.github.io/static_visualizer/vis.html?id=100
+https://huggingface.co/datasets/rcwang/for_elise
+Original data and this adapted clip are licensed under CC BY-NC 4.0.
+https://creativecommons.org/licenses/by-nc/4.0/
+
+Chopin, Piano Sonata No. 2, Op. 35, first movement. Anonymous performer.
+Changes: selected frames 1430–1789 (zero-based), estimated wrist and
+finger landmarks by surface neighbourhoods, smoothed and remapped them
+to P-121 coordinates and converted key states to MIDI note numbers.
+Original audio, video and surface meshes are not included. This demo
+uses a new procedural mesh, overlays and user-selectable playback rate.
+The source researchers and performer do not endorse this application.

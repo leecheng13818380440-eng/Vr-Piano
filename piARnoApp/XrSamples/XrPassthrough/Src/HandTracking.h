@@ -13,6 +13,9 @@ public:
     handfit::Pose lessonPose(bool left, const OVR::Matrix4f& pianoFromWorld) const;
     ghost::Tips lessonFingertips(bool left, const OVR::Matrix4f& pianoFromWorld) const;
     FingerDemo demo;
+    bool recital=false;
+    OVR::Vector3f performance[2][26]{}, trail[2][10]{}, eye{};
+    int trailLength=0;
     OVR::Matrix4f demoTransform;
     float spacing = .0236f;
     void render(Geometry& cube, Geometry& mesh);

@@ -12,6 +12,7 @@
 #include "WaitGate.h"
 #include "GhostLesson.h"
 #include "LessonHistory.h"
+#include "PianoLeap.h"
 #include "Alignment.h"
 
 const std::vector<std::string> songs = {
@@ -63,6 +64,7 @@ struct Tile {
 class Piarno {
 public:
     void init(const char* dataPath);
+    bool loadLeap(const std::string& text) { return leap.load(text); }
     bool loadScore(const std::string& text) { return ghostLesson.loadScore(text); }
 
     //run once per frame after input/state update and before rendering
@@ -142,7 +144,10 @@ private:
     Slider songListScroll;
 
     int demoKey = -1;
-    enum class IntroPage { Home, Align, Lesson, Free };
+    PianoLeap leap;
+    bool wantLeap=false, prevLeapGrip=false;
+    void renderLeap();
+    enum class IntroPage { Home, Align, Lesson, Free, Leap };
     IntroPage introPage = IntroPage::Home;
     ghost::Exercise introExercise = ghost::Exercise::ThreeFingers;
     ghost::Exercise freeExercise = ghost::Exercise::FiveFingers;
