@@ -70,7 +70,36 @@ private:
 };
 }
 
+// Simulate a MIDI strike with a controlled change in tracked positions.
+ghost::Result checkMotion(float drop, int finger, int hidden, bool common, bool spike) {
+    Practice trial;
+    trial.watch();
+    ghost::Tips tips;
+    for (int i=0; i<5; ++i)
+        tips[i] = OVR::Vector3f{.024f * (i-finger), .010f, .040f};
+    for (int i=0; i<8; ++i) {
+        tips[finger]->y = spike && i==6 ? .030f : .010f;
+        assert(!trial.frame(.016,tips));
+    }
+    if (hidden >= 0) tips[hidden].reset();
+    for (int i=0; i<5; ++i)
+        if (tips[i] && (common || i==finger)) tips[i]->y -= drop;
+    assert(!trial.frame(.012,tips,{{60,true,trial.time+.012}}));
+    for (int i=0; i<4; ++i) assert(!trial.frame(.016,tips));
+    auto result = trial.frame(.016,tips);
+    assert(result);
+    assert(trial.lesson.step() == (result->verdict == Verdict::Match ? 1 : 0));
+    return *result;
+}
+
 int main() {
+    assert(checkMotion(.0015f,0,4,false,false).verdict == Verdict::Match);
+    assert(checkMotion(.0015f,1,4,false,false).verdict == Verdict::WrongFinger);
+    assert(checkMotion(.0015f,0,-1,true,false).verdict == Verdict::FingerUnclear);
+    assert(checkMotion(0,0,-1,false,true).verdict == Verdict::FingerUnclear);
+    assert(checkMotion(.008f,0,0,false,false).verdict == Verdict::FingerUnclear);
+    assert(checkMotion(.008f,0,1,false,false).verdict == Verdict::FingerUnclear);
+
     Practice practice;
     practice.watch();
     assert(!practice.frame(.020, {}, {{62, true, practice.time - 1}}));

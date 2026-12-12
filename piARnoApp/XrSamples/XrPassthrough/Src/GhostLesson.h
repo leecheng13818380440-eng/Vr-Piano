@@ -152,8 +152,7 @@ public:
             return {};
         }
 
-        samples_.push_back({input.time, input.tips, std::all_of(input.tips.begin(), input.tips.end(),
-            [](const auto& tip) { return tip.has_value(); })});
+        samples_.push_back({input.time, input.tips});
         while (samples_.front().time < input.time - historySeconds)
             samples_.pop_front();
         const auto& expected = currentNote();
@@ -201,7 +200,6 @@ private:
     struct Sample {
         double time;
         Tips tips;
-        bool allTips;
     };
 
     std::deque<Sample> samples_;
@@ -238,11 +236,32 @@ private:
         constexpr float widthTolerance = .007f;
         constexpr float depthTolerance = .011f;
         constexpr float scoreMargin = .004f;
-        const auto nearStrike = [strike](const Sample& sample) {
-            const double t = sample.time - strike;
-            return sample.allTips && t >= -contactLeadSeconds && t <= settleSeconds;
-        };
-        if (std::count_if(samples_.begin(), samples_.end(), nearStrike) < 2)
+        // Ignore one briefly hidden finger only if it was clearly away from
+        // the target. Missing tips never supply contact positions.
+        std::array<std::optional<double>, 5> lastAway{};
+        std::vector<const Sample*> frames;
+        bool sawStrike = false;
+        for (const auto& sample : samples_) {
+            if (sample.time > strike + settleSeconds) break;
+            bool reliable = true;
+            int visible = 0;
+            for (size_t i = 0; i < sample.tips.size(); ++i) {
+                const auto& tip = sample.tips[i];
+                if (tip) {
+                    ++visible;
+                    if (std::abs(tip->x - key.x) > key.halfWidth + .018f)
+                        lastAway[i] = sample.time;
+                    else
+                        lastAway[i].reset();
+                } else if (!lastAway[i] || sample.time - *lastAway[i] > .095) {
+                    reliable = false;
+                }
+            }
+            if (sample.time < strike - contactLeadSeconds || !reliable || visible < 4) continue;
+            frames.push_back(&sample);
+            if (std::abs(sample.time - strike) <= .040) sawStrike = true;
+        }
+        if (frames.size() < 2 || !sawStrike)
             return {0, Evidence::Tracking, {}};
 
         int chosen = 0;
@@ -252,21 +271,34 @@ private:
         std::optional<FingerTrace> nearest;
         bool tipNearKey = false;
         for (size_t f = 0; f < Tips{}.size(); ++f) {
-            float beforeY = -std::numeric_limits<float>::infinity();
-            float recentY = beforeY;
+            int lightFrames = 0;
+            bool strongContact = false;
             float firstFrame = std::numeric_limits<float>::infinity(), secondFrame = firstFrame;
-            size_t earlier = 0;
-            for (const auto& sample : samples_) {
-                if (!nearStrike(sample)) continue;
-                // A MIDI event can arrive before or after the lowest tracked pose.
-                // Only compare each contact with poses that precede it.
-                while (earlier < samples_.size() && samples_[earlier].time <= sample.time - .022) {
-                    const auto& previous = samples_[earlier++];
-                    if (previous.time >= strike - .21 && previous.tips[f]) {
-                        beforeY = std::max(beforeY, previous.tips[f]->y);
-                        if (previous.time >= strike - .11)
-                            recentY = std::max(recentY, previous.tips[f]->y);
+            for (const auto* frame : frames) {
+                const auto& sample = *frame;
+                if (!sample.tips[f]) continue;
+                // Require two earlier observations. A single tracking spike
+                // must not turn a stationary finger into a strike.
+                float highest = -std::numeric_limits<float>::infinity();
+                float beforeY = highest;
+                int lightBaselines = 0;
+                for (const auto& prior : samples_) {
+                    if (prior.time > sample.time - .022) break;
+                    if (prior.time < strike - .21 || !prior.tips[f]) continue;
+                    const float y = prior.tips[f]->y;
+                    beforeY = std::max(beforeY, std::min(highest, y));
+                    highest = std::max(highest, y);
+                    if (prior.time < strike - .11) continue;
+                    const float drop = y - sample.tips[f]->y;
+                    if (drop < .0013f) continue;
+                    // Reject common hand motion when resolving a small press.
+                    int peers = 0;
+                    for (size_t i = 0; i < sample.tips.size(); ++i) {
+                        if (i == f || !prior.tips[i] || !sample.tips[i]) continue;
+                        const float peerDrop = prior.tips[i]->y - sample.tips[i]->y;
+                        if (drop - peerDrop >= .001f) ++peers;
                     }
+                    if (peers >= 2) ++lightBaselines;
                 }
                 const auto offset = *sample.tips[f] - OVR::Vector3f{key.x, 0, key.z};
                 const float x = std::abs(offset.x);
@@ -284,7 +316,12 @@ private:
                 // A small press is eligible only near the centre of the key and its surface.
                 const bool centered = x < .65f * key.halfWidth && z < .003f &&
                     offset.y >= -.018f && offset.y <= .026f;
-                if (descent < .003f && (!centered || recentY - offset.y < .0018f)) continue;
+                if (descent < .003f) {
+                    if (!centered || lightBaselines < 2) continue;
+                    ++lightFrames;
+                } else {
+                    strongContact = true;
+                }
                 const float frameCost = distance - .5f * std::min(descent, .025f);
                 if (frameCost < firstFrame) {
                     secondFrame = firstFrame;
@@ -293,7 +330,7 @@ private:
                     secondFrame = std::min(secondFrame, frameCost);
                 }
             }
-            if (!std::isfinite(secondFrame)) continue;
+            if (!std::isfinite(secondFrame) || (!strongContact && lightFrames < 3)) continue;
             const float cost = (firstFrame + secondFrame) / 2;
             if (cost < best) {
                 second = best;
