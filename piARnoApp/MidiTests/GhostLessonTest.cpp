@@ -100,6 +100,8 @@ int main() {
     assert(checkMotion(.008f,0,0,false,false).verdict == Verdict::FingerUnclear);
     assert(checkMotion(.008f,0,1,false,false).verdict == Verdict::FingerUnclear);
 
+    assert(checkMotion(.008f,0,-1,true,false).verdict == Verdict::FingerUnclear);
+    assert(checkMotion(.008f,0,-1,false,false).verdict == Verdict::Match);
     Practice practice;
     practice.watch();
     assert(!practice.frame(.020, {}, {{62, true, practice.time - 1}}));
@@ -137,6 +139,9 @@ int main() {
     assert(!practice.lesson.checkingFinger());
     assert(practice.lesson.step() == 0);
 
+    const auto& score = practice.lesson.summary();
+    assert(score.wrongKeys == 2 && score.wrongFingers == 1 && score.unclear == 4);
+    assert(score.reviewFinger() == 1 && score.firstCorrect == 0);
     for (size_t i = 0; i < ghost::threeFingerPhrase.size(); ++i) {
         const auto note = ghost::threeFingerPhrase[i];
         assert(practice.lesson.target()->midi == note.midi);
@@ -145,7 +150,9 @@ int main() {
         assert(practice.lesson.step() == i + 1);
     }
     assert(practice.lesson.phase() == Phase::Complete && !practice.lesson.target());
+    assert(score.firstCorrect == 4);
     practice.watch();
+    assert(!score.reviewFinger() && !score.wrongKeys && !score.wrongFingers && !score.unclear && !score.firstCorrect);
     ghost::Tips offset = still;
     for (auto& tip : offset) tip->x += .025f;
     for (int i = 0; i < 7; ++i) assert(!practice.frame(.020, offset));
@@ -163,6 +170,7 @@ int main() {
     result = practice.frame(.032, still);
     assert(result && result->verdict == Verdict::Match && result->finger == 1);
 
+    assert(score.firstCorrect == 1 && score.unclear == 1);
     practice.lesson.stop();
     assert(practice.lesson.phase() == Phase::Off && !practice.lesson.active());
 
@@ -186,7 +194,20 @@ int main() {
         assert(practice.lesson.step() == i + 1);
     }
     assert(practice.lesson.phase() == Phase::Complete && !practice.lesson.target());
+    assert(score.firstCorrect == 8 && score.wrongFingers == 1 && score.reviewFinger() == 4);
+    assert(score.unclear == 1 && score.wrongKeys == 0);
     practice.watch();
     assert(practice.lesson.noteCount() == 5 && practice.lesson.result().verdict == Verdict::None);
-    std::cout << "PASS ghost verdicts, light contact, five-note warm-up and nine-note five-finger lesson\n";
+    // Headset acceptance sequence: both mistakes belong to the first step.
+    assert(practice.strike(62, 2)->verdict == Verdict::WrongKey);
+    assert(practice.strike(60, 2)->verdict == Verdict::WrongFinger);
+    assert(!practice.frame(.02, {}, {}, true, false));
+    for (auto note : ghost::threeFingerPhrase)
+        assert(practice.strike(note.midi, note.finger)->verdict == Verdict::Match);
+    assert(practice.lesson.phase() == Phase::Complete && score.firstCorrect == 4);
+    assert(score.wrongKeys == 1 && score.wrongFingers == 1 && score.unclear == 0);
+    assert(score.reviewFinger() == 1);
+    assert(!practice.frame(.02, {}, {{62, true, practice.time}}));
+    assert(score.wrongKeys == 1);
+    std::cout << "PASS ghost verdicts, light contact, five/nine notes, retry and summary\n";
 }

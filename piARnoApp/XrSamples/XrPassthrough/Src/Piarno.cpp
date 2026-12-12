@@ -718,6 +718,10 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
                 << std::lround(nearest->offset.z * 1000)
                 << " descentMm=" << std::fixed << std::setprecision(1) << nearest->descent * 1000;
         }
+        const auto& score = ghostLesson.summary();
+        detail << " done=" << ghostLesson.step() << " first=" << score.firstCorrect
+               << " wrongKeys=" << score.wrongKeys << " wrongFingers=" << score.wrongFingers
+               << " unclear=" << score.unclear << " reviewFinger=" << score.reviewFinger();
         log(detail.str());
     }
     if (ghostLesson.phase() != phase)
@@ -905,13 +909,14 @@ void Piarno::renderGhost() {
         ghostPad.render(&worldFromPiano);
         cue = std::string("右手") + fingerName(target->finger)
             + "   " + std::to_string(ghostLesson.step() + 1) + "/" + noteCount;
-        if (!guided)
-            cue = (phase == ghost::Phase::Watch ? "" : "请弹 ") + noteName(target->midi) + "   " + cue;
+        const auto note = target->midi == 60 ? std::string("中央 C") : noteName(target->midi);
+        cue = note + "   " + cue;
         const auto& result = ghostLesson.result();
         if (phase == ghost::Phase::Watch) {
             status = guided ? "先看幽灵手示范" : std::string(exercise) + "    先看示范";
         } else if (!online) {
-            status = "请连接 MIDI";
+            status = "未连接 MIDI，请检查钢琴和电脑转发";
+            feedbackColor = color{255, 211, 95, 255};
         } else if (ghostLesson.checkingFinger()) {
             status = guided ? "正在看你用哪根手指" : "已收到 " + noteName(target->midi) + "，正在识别指法";
         } else if (result.verdict == ghost::Verdict::None) {
@@ -923,29 +928,23 @@ void Piarno::renderGhost() {
                     feedbackColor = color{90, 255, 175, 255};
                     break;
                 case ghost::Verdict::FingerUnclear:
-                    if (guided) {
-                        status = result.evidence == ghost::Evidence::Tracking
-                            ? "把手柄放下，让右手进入视野" : "抬起手指，再弹一次亮键";
-                    } else {
-                        status = "已收到 " + noteName(target->midi);
-                        if (result.evidence == ghost::Evidence::OutsideKey)
-                            status += "，指尖偏离目标键";
-                        else if (result.evidence == ghost::Evidence::WeakMotion)
-                            status += "，下压动作没看清";
-                        else if (result.evidence == ghost::Evidence::Ambiguous)
-                            status += "，分不清是哪根手指";
-                        else
-                            status += "，右手没看清";
-                    }
+                    if (result.evidence == ghost::Evidence::OutsideKey)
+                        status = "指尖偏离亮键，请检查对齐";
+                    else if (result.evidence == ghost::Evidence::WeakMotion)
+                        status = "没看清下压，请抬指再弹";
+                    else if (result.evidence == ghost::Evidence::Ambiguous)
+                        status = "手指分不清，请单指再弹";
+                    else
+                        status = "没看清右手，请放下手柄再弹";
                     feedbackColor = color{255, 211, 95, 255};
                     break;
                 case ghost::Verdict::WrongFinger:
-                    status = guided ? "换成提示的手指再弹一次"
-                        : std::string("琴键正确，用的是") + fingerName(result.finger);
-                    feedbackColor = color{255, 130, 112, 255};
+                    status = std::string("键对了，用了") + fingerName(result.finger)
+                        + "，请换" + fingerName(target->finger);
+                    feedbackColor = color{255, 181, 80, 255};
                     break;
                 case ghost::Verdict::WrongKey:
-                    status = guided ? "请弹亮起来的那颗琴键" : "弹错键了，刚才弹的是 " + noteName(result.played);
+                    status = "弹了 " + noteName(result.played) + "，请弹亮键 " + note;
                     feedbackColor = color{255, 130, 112, 255};
                     break;
                 case ghost::Verdict::None:
@@ -953,11 +952,22 @@ void Piarno::renderGhost() {
             }
         }
     } else {
-        status = guided ? "跟练完成" : std::string(exercise) + "完成";
-        cue = noteCount + " 个音的琴键和指法都匹配";
+        const auto& score = ghostLesson.summary();
+        status = "完成 " + noteCount + "/" + noteCount + "    首次正确 "
+            + std::to_string(score.firstCorrect) + "/" + noteCount;
+        cue = "错键 " + std::to_string(score.wrongKeys) + "   错指 " + std::to_string(score.wrongFingers)
+            + "   未看清 " + std::to_string(score.unclear) + "（不扣分）";
         feedbackColor = color{90, 255, 175, 255};
     }
     const vec3 tilt = pianoScene.rot + vec3{-.63f, 0, 0};
+    if (!setup && phase == ghost::Phase::Complete) {
+        const auto& score = ghostLesson.summary();
+        const int finger = score.reviewFinger();
+        const std::string advice = finger ? std::string("再练一次，注意右手") + fingerName(finger)
+            : score.wrongKeys ? "再练一次，看准亮键再弹" : "琴键和指法都对了";
+        engine->renderText(advice, thumbKey.globalPos(vec3{thumbKey.pos.x, .164f, -.18f}),
+            {.021f, .025f, .021f}, tilt, color{255, 228, 155, 255});
+    }
     engine->renderText(status, thumbKey.globalPos(vec3{thumbKey.pos.x, .12f, -.15f}),
         {.025f, .029f, .025f}, tilt, feedbackColor);
     engine->renderText(cue, thumbKey.globalPos(vec3{thumbKey.pos.x, .076f, -.132f}),

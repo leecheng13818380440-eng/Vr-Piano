@@ -79,6 +79,19 @@ struct Result {
     std::optional<FingerTrace> nearest;
 };
 
+struct Summary {
+    int firstCorrect = 0;
+    int wrongKeys = 0;
+    int wrongFingers = 0;
+    int unclear = 0;
+    std::array<int, 5> missedByFinger{};
+
+    int reviewFinger() const {
+        const auto most = std::max_element(missedByFinger.begin(), missedByFinger.end());
+        return *most ? static_cast<int>(most - missedByFinger.begin()) + 1 : 0;
+    }
+};
+
 class Lesson {
 public:
     struct Input {
@@ -105,6 +118,8 @@ public:
         elapsed_ = 0;
         step_ = 0;
         last_ = {};
+        summary_ = {};
+        missedStep_ = false;
         clearInput();
     }
 
@@ -116,6 +131,7 @@ public:
     }
     size_t step() const { return step_; }
     const Result& result() const { return last_; }
+    const Summary& summary() const { return summary_; }
     bool checkingFinger() const { return pending_.has_value(); }
 
     const Note* target() const {
@@ -207,6 +223,8 @@ private:
     Exercise exercise_;
     Phase phase_ = Phase::Off;
     Result last_;
+    Summary summary_;
+    bool missedStep_ = false;
     size_t step_ = 0;
     double elapsed_ = 0;
 
@@ -217,6 +235,26 @@ private:
 
     Result report(Verdict verdict, int played, int finger, Evidence evidence,
                   std::optional<FingerTrace> nearest = {}) {
+        // Only a definite error spends the first attempt on this step.
+        switch (verdict) {
+            case Verdict::WrongKey:
+                ++summary_.wrongKeys;
+                missedStep_ = true;
+                break;
+            case Verdict::WrongFinger:
+                ++summary_.wrongFingers;
+                ++summary_.missedByFinger[currentNote().finger - 1];
+                missedStep_ = true;
+                break;
+            case Verdict::FingerUnclear:
+                ++summary_.unclear;
+                break;
+            case Verdict::Match:
+                if (!missedStep_) ++summary_.firstCorrect;
+                missedStep_ = false;
+                break;
+            case Verdict::None: break;
+        }
         last_ = {verdict, played, currentNote(), finger, evidence, nearest};
         return last_;
     }
@@ -282,23 +320,27 @@ private:
                 float highest = -std::numeric_limits<float>::infinity();
                 float beforeY = highest;
                 int lightBaselines = 0;
+                int independentBaselines = 0;
                 for (const auto& prior : samples_) {
                     if (prior.time > sample.time - .022) break;
                     if (prior.time < strike - .21 || !prior.tips[f]) continue;
                     const float y = prior.tips[f]->y;
                     beforeY = std::max(beforeY, std::min(highest, y));
                     highest = std::max(highest, y);
-                    if (prior.time < strike - .11) continue;
+
                     const float drop = y - sample.tips[f]->y;
                     if (drop < .0013f) continue;
-                    // Reject common hand motion when resolving a small press.
+                    // A whole-hand descent can exceed the strong-strike threshold too.
                     int peers = 0;
                     for (size_t i = 0; i < sample.tips.size(); ++i) {
                         if (i == f || !prior.tips[i] || !sample.tips[i]) continue;
                         const float peerDrop = prior.tips[i]->y - sample.tips[i]->y;
                         if (drop - peerDrop >= .001f) ++peers;
                     }
-                    if (peers >= 2) ++lightBaselines;
+                    if (peers >= 2) {
+                        ++independentBaselines;
+                        if (prior.time >= strike - .11) ++lightBaselines;
+                    }
                 }
                 const auto offset = *sample.tips[f] - OVR::Vector3f{key.x, 0, key.z};
                 const float x = std::abs(offset.x);
@@ -316,6 +358,7 @@ private:
                 // A small press is eligible only near the centre of the key and its surface.
                 const bool centered = x < .65f * key.halfWidth && z < .003f &&
                     offset.y >= -.018f && offset.y <= .026f;
+                if (independentBaselines < 2) continue;
                 if (descent < .003f) {
                     if (!centered || lightBaselines < 2) continue;
                     ++lightFrames;
