@@ -166,8 +166,9 @@ public:
     Phase phase() const { return phase_; }
     bool active() const { return phase_ != Phase::Off; }
     Exercise exercise() const { return exercise_; }
-    size_t noteCount() const {
-        switch (exercise_) {
+    size_t noteCount() const { return noteCount(exercise_); }
+    size_t noteCount(Exercise mode) const {
+        switch (mode) {
             case Exercise::First: return score_.split;
             case Exercise::Second: return score_.notes.size() - score_.split;
             case Exercise::Full: return score_.notes.size();

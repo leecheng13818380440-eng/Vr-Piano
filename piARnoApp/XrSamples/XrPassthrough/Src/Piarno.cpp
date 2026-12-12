@@ -54,6 +54,9 @@ std::string noteName(int note) {
 }
 
 void Piarno::init(const char* dataPath) {
+    if (ghostLesson.hasScore()) introExercise = ghost::Exercise::First;
+    log(std::string("Home lesson ") + lessonName(introExercise)
+        + " notes=" + std::to_string(ghostLesson.noteCount(introExercise)));
     if (dataPath && *dataPath) {
         settingsPath = std::string(dataPath) + "/piano-display.v1";
         std::ifstream saved(settingsPath);
@@ -257,11 +260,11 @@ void Piarno::update() {
         } else if (focused && yEdge) {
             using E = ghost::Exercise;
             switch (introExercise) {
-                case E::ThreeFingers: introExercise = ghostLesson.hasScore() ? E::Full : E::FiveFingers; break;
-                case E::Full: introExercise = E::First; break;
+                case E::ThreeFingers: introExercise = E::FiveFingers; break;
+                case E::Full: introExercise = E::ThreeFingers; break;
                 case E::First: introExercise = E::Second; break;
-                case E::Second: introExercise = E::FiveFingers; break;
-                case E::FiveFingers: introExercise = E::ThreeFingers; break;
+                case E::Second: introExercise = E::Full; break;
+                case E::FiveFingers: introExercise = ghostLesson.hasScore() ? E::First : E::ThreeFingers; break;
             }
             log(std::string("Selected lesson ") + lessonName(introExercise));
         } else if (focused && (shortX || calibrationEdge || (playEdge && !keyboardAligned))) {
@@ -392,7 +395,7 @@ void Piarno::update() {
         if (!keyboardAligned) {
             introPage = IntroPage::Align;
             startCalibration();
-        } else if (!homeInput && calibration == Calibration::Off && !placementChanged && ghostLesson.active()) {
+        } else if (ghostLesson.phase() == ghost::Phase::Complete) {
             beginIntroLesson();
         }
     } else if (introPage == IntroPage::Free) {
@@ -754,8 +757,9 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
 }
 
 void Piarno::renderIntroHome() {
-    renderPanel(lessonName(introExercise),
-        {"左手柄 Y 换练习", keyboardAligned ? "右手柄 A 看示范并跟练" : "拿起手柄，按右手柄 A 对齐琴键"},
+    renderPanel(std::string(lessonName(introExercise)) + "    "
+        + std::to_string(ghostLesson.noteCount(introExercise)) + " 个音",
+        {keyboardAligned ? "右手柄 A 看示范并跟练" : "拿起手柄，按右手柄 A 对齐琴键", "左手柄 Y 换练习"},
         keyboardAligned ? "左手柄 X 重新对齐    右手柄 B 其他功能" : "右手柄 B 其他功能");
 }
 
@@ -772,6 +776,7 @@ void Piarno::renderCalibration() {
     const color saved{65, 230, 255, 255};
     const bool blackKeys = calibrationMethod == CalibrationMethod::BlackKeys;
     const bool guided = introPage == IntroPage::Align;
+    const auto back = std::string(lessonName(introExercise)) + "     B 返回首页";
     const auto guide = [&](const alignkeys::Keyboard& keyboard) {
         const auto model = translate(keyboard.center) * rotate({0, keyboard.yaw, 0})
             * scale({keyboard.pitch / widthWhite, 1, keyboard.depth / heightWhite});
@@ -783,7 +788,7 @@ void Piarno::renderCalibration() {
         if (guided) {
             renderPanel("右手柄 A 确认并看示范",
                 {"先看蓝线是否贴合实琴", "右摇杆左右调宽、上下调深"},
-                "B 返回首页");
+                back);
             return;
         }
         std::ostringstream size;
@@ -811,11 +816,11 @@ void Piarno::renderCalibration() {
         if (guided && first)
             renderPanel("第 1 步   标第一颗黑键",
                 {"键盘中间偏左，两颗一组的黑键，选左边那颗",
-                 "黄十字贴在这颗黑键靠你一端的正中", instruction}, "B 返回首页");
+                 "黄十字贴在这颗黑键靠你一端的正中", instruction}, back);
         else if (guided)
             renderPanel("第 2 步   标另一颗黑键",
                 {"往左或右约 25 厘米，再选一颗黑键",
-                 "黄十字仍然对准黑键靠你的一端", instruction}, "B 返回首页");
+                 "黄十字仍然对准黑键靠你的一端", instruction}, back);
         else if (first && blackKeys)
             renderPanel("第 1 步   标记 C#4 黑键",
                 {"找中央 C 右边紧挨的黑键", "黄十字贴着黑键顶面，靠琴凳一端的正中", instruction}, startOver);
@@ -877,7 +882,8 @@ void Piarno::renderPanel(const std::string& title, std::initializer_list<std::st
     const auto right = basis.Transform(vec3{1, 0, 0});
     constexpr float width = .65f, margin = .026f, row = .034f;
     const float height = .096f + row * lines.size();
-    const auto top = scene->headPosition + .72f * look + .235f * up;
+    const float topOffset = introPage == IntroPage::Home ? height / 2 : .235f;
+    const auto top = scene->headPosition + .72f * look + topOffset * up;
     panel.pos = top - (height / 2) * up + .004f * look;
     panel.rot = rot;
     panel.scl = {width, height, 1};
@@ -987,12 +993,12 @@ void Piarno::renderGhost() {
         {.025f, .029f, .025f}, tilt, feedbackColor);
     engine->renderText(cue, thumbKey.globalPos(vec3{thumbKey.pos.x, .076f, -.132f}),
         {.022f, .026f, .022f}, tilt, cueColor);
-    const char* controls = setup ? "E3、E5 双扳机快捷对位    B 按键说明"
+    std::string controls = setup ? "E3、E5 双扳机快捷对位    B 按键说明"
         : "A 重播    左 Y 换练习    短按左 X 回首页    B 说明";
     if (guided) {
         controls = "B 返回首页";
-        if (!setup && phase == ghost::Phase::Watch) controls = "看完放下手柄    A 重播    B 返回首页";
-        if (!setup && phase == ghost::Phase::Follow) controls = "右手跟弹    A 重练    B 返回首页";
+        if (!setup && phase == ghost::Phase::Watch) controls = "看完自动跟弹    B 返回首页";
+        if (!setup && phase == ghost::Phase::Follow) controls = std::string(exercise) + "    右手跟弹    B 返回首页";
         if (!setup && phase == ghost::Phase::Complete) controls = "A 再练一次    B 返回首页";
     }
     engine->renderText(controls,
