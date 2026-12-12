@@ -288,6 +288,31 @@ int main(int argc, char** argv) {
     assert(checkMotion(.0012f, 4, -1, true, false).verdict == Verdict::FingerUnclear);
     assert(checkMotion(.0005f, 4, -1, false, false).verdict == Verdict::FingerUnclear);
     assert(checkMotion(.0012f, 4, 3, false, false).verdict == Verdict::FingerUnclear);
+    auto opening = [](bool hidden, bool together, bool contested, bool stationary) {
+        Practice test;
+        assert(test.lesson.loadScore("60 1 1 | 64 3 1"));
+        test.watch(Exercise::LeftFirst);
+        ghost::Tips tips{};
+        const float x = -6 * .0236f;
+        for (int i = 0; i < 5; ++i)
+            tips[i] = OVR::Vector3f{x + .016f + (4-i)*.020f, .037f, .060f};
+        if (contested) tips[3]->x = x + .013f;
+        for (int i = 0; i < 7; ++i) test.frame(.014, tips);
+        tips[4]->x = x + .024f;
+        if (!stationary) tips[4]->y = .010f;
+        if (together) for (auto& tip : tips) tip->y = .010f;
+        if (hidden) tips[3].reset();
+        test.frame(.014, tips, {{48, true, test.time + .014}});
+        for (int i = 0; i < 6; ++i)
+            if (auto r = test.frame(.014, tips)) return *r;
+        std::abort();
+    };
+    assert(opening(false,false,false,false).evidence == Evidence::PinkyOnset);
+    assert(opening(true,false,false,false).verdict == Verdict::FingerUnclear);
+    assert(opening(false,true,false,false).verdict == Verdict::FingerUnclear);
+    assert(opening(false,false,true,false).verdict == Verdict::FingerUnclear);
+    assert(opening(false,false,false,true).verdict == Verdict::FingerUnclear);
+
     const auto raised = leftTest(3, false, false, false, .052f);
     assert(raised.verdict == Verdict::Match && raised.evidence == Evidence::LeftStroke);
     assert(leftTest(4, false, false, false, .052f).verdict == Verdict::WrongFinger);
