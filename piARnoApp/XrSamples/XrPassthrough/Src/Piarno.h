@@ -62,6 +62,7 @@ struct Tile {
 class Piarno {
 public:
     void init(const char* dataPath);
+    bool loadScore(const std::string& text) { return ghostLesson.loadScore(text); }
 
     //run once per frame after input/state update and before rendering
     void update();
@@ -142,6 +143,7 @@ private:
     int demoKey = -1;
     enum class IntroPage { Home, Align, Lesson, Free };
     IntroPage introPage = IntroPage::Home;
+    ghost::Exercise introExercise = ghost::Exercise::ThreeFingers;
     ghost::Exercise freeExercise = ghost::Exercise::FiveFingers;
     ghost::Lesson ghostLesson;
     Object ghostPad;

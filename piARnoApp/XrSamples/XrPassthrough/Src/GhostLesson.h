@@ -8,15 +8,46 @@
 #include <deque>
 #include <limits>
 #include <optional>
+#include <sstream>
+#include <vector>
 
 namespace ghost {
 
 struct Note {
     int midi;
     int finger; // 1 thumb, 5 little finger
+    int beats = 1;
 };
 
-enum class Exercise { ThreeFingers, FiveFingers };
+enum class Exercise { ThreeFingers, FiveFingers, Full, First, Second };
+
+struct Score {
+    std::vector<Note> notes;
+    size_t split = 0;
+
+    // Two phrases, beat offsets implicit. The demo hand stays in C position.
+    bool load(const std::string& text) {
+        std::istringstream data(text);
+        Score next;
+        constexpr int keys[] = {60, 62, 64, 65, 67};
+        while (data >> std::ws && !data.eof()) {
+            if (data.peek() == '|') {
+                if (next.split || next.notes.empty()) return false;
+                next.split = next.notes.size();
+                data.get();
+                continue;
+            }
+            Note n{};
+            if (!(data >> n.midi >> n.finger >> n.beats) || n.finger < 1 || n.finger > 5 ||
+                keys[n.finger - 1] != n.midi || n.beats < 1 || n.beats > 4 ||
+                next.notes.size() >= 256) return false;
+            next.notes.push_back(n);
+        }
+        if (!next.split || next.split == next.notes.size()) return false;
+        *this = std::move(next);
+        return true;
+    }
+};
 
 inline constexpr std::array<Note, 5> threeFingerPhrase{{{60, 1}, {62, 2}, {64, 3}, {62, 2}, {60, 1}}};
 inline constexpr std::array<Note, 9> fiveFingerPhrase{{
@@ -108,8 +139,16 @@ public:
 
     explicit Lesson(Exercise exercise = Exercise::ThreeFingers) : exercise_(exercise) {}
 
+    bool loadScore(const std::string& text) {
+        return !active() && score_.load(text);
+    }
+
+    bool hasScore() const { return !score_.notes.empty(); }
+
     void start(Exercise exercise) {
         stop();
+        if (!hasScore() && exercise != Exercise::ThreeFingers && exercise != Exercise::FiveFingers)
+            return;
         exercise_ = exercise;
         phase_ = Phase::Watch;
     }
@@ -128,7 +167,13 @@ public:
     bool active() const { return phase_ != Phase::Off; }
     Exercise exercise() const { return exercise_; }
     size_t noteCount() const {
-        return exercise_ == Exercise::FiveFingers ? fiveFingerPhrase.size() : threeFingerPhrase.size();
+        switch (exercise_) {
+            case Exercise::First: return score_.split;
+            case Exercise::Second: return score_.notes.size() - score_.split;
+            case Exercise::Full: return score_.notes.size();
+            case Exercise::FiveFingers: return fiveFingerPhrase.size();
+            default: return threeFingerPhrase.size();
+        }
     }
     size_t step() const { return step_; }
     const Result& result() const { return last_; }
@@ -140,8 +185,10 @@ public:
     }
 
     float press() const {
-        const float cycle = static_cast<float>(std::fmod(elapsed_, secondsPerNote));
-        const float amount = std::clamp(std::min(cycle / .25f, (.76f - cycle) / .24f), 0.f, 1.f);
+        if (!target()) return 0.f;
+        const double period = secondsPerNote * currentNote().beats;
+        const float cycle = static_cast<float>(std::fmod(elapsed_, period));
+        const float amount = std::clamp(std::min(cycle / .25f, (float(period) - .09f - cycle) / .24f), 0.f, 1.f);
         return amount * amount * (3.f - 2.f * amount);
     }
 
@@ -154,12 +201,14 @@ public:
         }
         elapsed_ += input.delta;
         if (phase_ == Phase::Watch) {
-            if (elapsed_ >= secondsPerNote * noteCount()) {
-                phase_ = Phase::Follow;
-                step_ = 0;
-                elapsed_ = 0;
-            } else {
-                step_ = static_cast<size_t>(elapsed_ / secondsPerNote);
+            while (elapsed_ >= secondsPerNote * currentNote().beats) {
+                elapsed_ -= secondsPerNote * currentNote().beats;
+                if (++step_ == noteCount()) {
+                    phase_ = Phase::Follow;
+                    step_ = 0;
+                    elapsed_ = 0;
+                    break;
+                }
             }
             return {};
         }
@@ -221,6 +270,7 @@ private:
 
     std::deque<Sample> samples_;
     std::optional<double> pending_;
+    Score score_;
     Exercise exercise_;
     Phase phase_ = Phase::Off;
     Result last_;
@@ -261,7 +311,9 @@ private:
     }
 
     const Note& currentNote() const {
-        return exercise_ == Exercise::FiveFingers ? fiveFingerPhrase[step_] : threeFingerPhrase[step_];
+        if (exercise_ == Exercise::ThreeFingers) return threeFingerPhrase[step_];
+        if (exercise_ == Exercise::FiveFingers) return fiveFingerPhrase[step_];
+        return score_.notes[step_ + (exercise_ == Exercise::Second ? score_.split : 0)];
     }
 
     struct Contact {

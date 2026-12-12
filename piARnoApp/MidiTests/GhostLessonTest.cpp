@@ -1,6 +1,7 @@
 #include "../XrSamples/XrPassthrough/Src/GhostLesson.h"
 #include <cassert>
 #include <iostream>
+#include <fstream>
 
 namespace {
 using ghost::Phase;
@@ -119,7 +120,51 @@ ghost::Result highThumb(float x, float height, float drop, bool common = false,
     return *result;
 }
 
-int main() {
+void checkCourse(const std::string& text) {
+    ghost::Score score;
+    assert(!score.load("60 1 1 | 62 1 1"));
+    assert(!score.load("60 1 1 | 62 2 0"));
+    assert(!score.load("60 1 1 |"));
+    assert(!score.load("60 1 1 | 62 2 1 | 64 3 1"));
+    assert(score.load(text) && score.split == 14 && score.notes.size() == 28);
+    for (auto mode : {Exercise::Full, Exercise::First, Exercise::Second}) {
+        Practice trial;
+        auto& lesson = trial.lesson;
+        assert(lesson.loadScore(text));
+        lesson.start(mode);
+        assert(!lesson.loadScore(text));
+        const size_t start = mode == Exercise::Second ? 14 : 0;
+        assert(lesson.noteCount() == (mode == Exercise::Full ? 28 : 14));
+        for (size_t i = 0; i < lesson.noteCount(); ++i) {
+            const auto note = score.notes[start + i];
+            assert(lesson.phase() == Phase::Watch && lesson.step() == i);
+            assert(lesson.target()->midi == note.midi && lesson.target()->finger == note.finger);
+            assert(!trial.frame(.85 * note.beats - .02));
+            assert(lesson.step() == i && lesson.phase() == Phase::Watch);
+            assert(!trial.frame(i == 0 ? .03 : .02));
+        }
+        assert(lesson.phase() == Phase::Follow && lesson.step() == 0);
+        assert(trial.strike(66, 0)->verdict == Verdict::WrongKey);
+        assert(trial.strike(score.notes[start].midi, 5)->verdict == Verdict::WrongFinger);
+        for (size_t i = 0; i < lesson.noteCount(); ++i) {
+            const auto note = score.notes[start + i];
+            assert(lesson.step() == i && lesson.target()->midi == note.midi);
+            assert(trial.strike(note.midi, note.finger)->verdict == Verdict::Match);
+        }
+        assert(lesson.phase() == Phase::Complete && !lesson.target());
+        assert(lesson.summary().firstCorrect == int(lesson.noteCount()) - 1);
+        lesson.start(mode);
+        assert(!lesson.step() && !lesson.summary().wrongKeys && !lesson.summary().wrongFingers);
+    }
+    std::cout << "PASS Footsteps 28/14/14 notes, timing, wrong key/finger and replay\n";
+}
+
+int main(int argc, char** argv) {
+    if (argc > 1) {
+        std::ifstream file(argv[1]);
+        assert(file);
+        checkCourse(std::string(std::istreambuf_iterator<char>(file), {}));
+    }
     auto lightThumb = highThumb(-.003f, .037f, .0015f);
     assert(lightThumb.verdict == Verdict::Match && lightThumb.evidence == Evidence::ThumbMotion);
     assert(highThumb(.008f, .045f, .012f).verdict == Verdict::Match);

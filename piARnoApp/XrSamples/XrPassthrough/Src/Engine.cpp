@@ -4,6 +4,8 @@
 
 #include "Engine.h"
 #include <vector>
+#include <memory>
+#include <android/asset_manager.h>
 #include <openxr/openxr.h>
 #include <string>
 
@@ -46,6 +48,11 @@ Engine::Engine(Scene *scene, AAssetManager* assets, const char* dataPath) : scen
         __android_log_print(ANDROID_LOG_INFO, "PiarnoUi", "Chinese font atlas ready");
     else
         log("Unable to load Chinese UI font atlas");
+    std::unique_ptr<AAsset, decltype(&AAsset_close)> lesson{
+        AAssetManager_open(assets, "footsteps.lesson", AASSET_MODE_BUFFER), &AAsset_close};
+    const auto* bytes = lesson ? static_cast<const char*>(AAsset_getBuffer(lesson.get())) : nullptr;
+    const bool loaded = bytes && piarno.loadScore(std::string(bytes, AAsset_getLength(lesson.get())));
+    log(loaded ? "Footsteps lesson ready" : "Footsteps unavailable, keeping warm-ups");
     piarno.init(dataPath);
 }
 
