@@ -62,7 +62,7 @@ struct Key {
 
 enum class Phase { Off, Watch, Follow, Complete };
 enum class Verdict { None, WrongKey, WrongFinger, FingerUnclear, Match };
-enum class Evidence { None, Midi, Tracking, OutsideKey, WeakMotion, Ambiguous, Contact, ThumbMotion };
+enum class Evidence { None, Midi, Tracking, OutsideKey, WeakMotion, Ambiguous, Contact, ThumbMotion, StableMotion };
 
 inline const char* name(Phase phase) {
     switch (phase) {
@@ -90,6 +90,7 @@ inline const char* name(Evidence evidence) {
         case Evidence::OutsideKey: return "outside_key";
         case Evidence::WeakMotion: return "weak_motion";
         case Evidence::Ambiguous: return "multiple_fingers";
+        case Evidence::StableMotion: return "stable_motion";
         case Evidence::ThumbMotion: return "thumb_motion";
         case Evidence::Contact: return "contact";
         default: return "none";
@@ -113,6 +114,7 @@ struct Result {
 
 struct Summary {
     int firstCorrect = 0;
+    int direct = 0; // No retry, including tracking retries.
     int wrongKeys = 0;
     int wrongFingers = 0;
     int unclear = 0;
@@ -159,7 +161,8 @@ public:
         step_ = 0;
         last_ = {};
         summary_ = {};
-        missedStep_ = false;
+        missedStep_ = retried_ = false;
+        trace_.clear();
         clearInput();
     }
 
@@ -179,6 +182,11 @@ public:
     size_t step() const { return step_; }
     const Result& result() const { return last_; }
     const Summary& summary() const { return summary_; }
+    struct Observation {
+        double time; // relative to MIDI arrival
+        Tips tips;   // relative to target key, in metres
+    };
+    const std::vector<Observation>& trace() const { return trace_; }
     bool checkingFinger() const { return pending_.has_value(); }
 
     const Note* target() const {
@@ -195,6 +203,7 @@ public:
 
     // Returns a freshly scored attempt for logging. The visible result persists until the next one.
     std::optional<Result> update(const Input& input) {
+        trace_.clear();
         if (!active() || phase_ == Phase::Complete) return {};
         if (!input.ready || input.reset) {
             clearInput();
@@ -242,6 +251,16 @@ public:
 
         if (!pending_ || input.time < *pending_ + settleSeconds) return {};
         const auto contact = identifyFinger(input.key, *pending_);
+        if (expected.finger == 1 || expected.finger == 5 || contact.finger != expected.finger) {
+            for (const auto& sample : samples_) {
+                const double t = sample.time - *pending_;
+                if (t < -.21 || t > settleSeconds) continue;
+                auto offsets = sample.tips;
+                for (auto& tip : offsets)
+                    if (tip) *tip -= OVR::Vector3f{input.key.x, 0, input.key.z};
+                trace_.push_back({t, offsets});
+            }
+        }
         pending_.reset();
         if (contact.finger == 0)
             return report(Verdict::FingerUnclear, expected.midi, 0, contact.evidence, contact.nearest);
@@ -277,6 +296,8 @@ private:
     Result last_;
     Summary summary_;
     bool missedStep_ = false;
+    bool retried_ = false;
+    std::vector<Observation> trace_;
     size_t step_ = 0;
     double elapsed_ = 0;
 
@@ -288,6 +309,7 @@ private:
     Result report(Verdict verdict, int played, int finger, Evidence evidence,
                   std::optional<FingerTrace> nearest = {}) {
         // Only a definite error spends the first attempt on this step.
+        if (verdict != Verdict::Match && verdict != Verdict::None) retried_ = true;
         switch (verdict) {
             case Verdict::WrongKey:
                 ++summary_.wrongKeys;
@@ -302,6 +324,8 @@ private:
                 ++summary_.unclear;
                 break;
             case Verdict::Match:
+                if (!retried_) ++summary_.direct;
+                retried_ = false;
                 if (!missedStep_) ++summary_.firstCorrect;
                 missedStep_ = false;
                 break;
@@ -322,6 +346,52 @@ private:
         Evidence evidence;
         std::optional<FingerTrace> nearest;
     };
+
+    // Fallback for a short independent stroke near the front of the key.
+    // All five tips must be visible and no other tip may cross this key.
+    bool stableMotion(const Key& key, double strike, size_t f) const {
+        int run = 0;
+        double start = 0, last = 0;
+        bool nearStrike = false, qualified = false;
+        for (const auto& frame : samples_) {
+            if (frame.time < strike - contactLeadSeconds || frame.time > strike + settleSeconds)
+                continue;
+            for (size_t i = 0; i < frame.tips.size(); ++i) {
+                if (!frame.tips[i] || (i != f &&
+                    std::abs(frame.tips[i]->x - key.x) <= key.halfWidth + .007f))
+                    return false;
+            }
+            const auto& tip = *frame.tips[f];
+            int baselines = 0;
+            if (std::abs(tip.x - key.x) <= .90f * key.halfWidth &&
+                std::abs(tip.z - key.z) <= key.halfDepth && tip.y >= -.018f && tip.y <= .026f) {
+                for (const auto& prior : samples_) {
+                    if (prior.time > frame.time - .022) break;
+                    if (prior.time < strike - .14 || !prior.tips[f]) continue;
+                    const auto delta = *prior.tips[f] - tip;
+                    if (std::abs(delta.x) > .005f || std::abs(delta.z) > .008f ||
+                        delta.y < .0011f) continue;
+                    int peers = 0;
+                    for (size_t i = 0; i < frame.tips.size(); ++i) {
+                        if (i == f || !prior.tips[i]) continue;
+                        const float drop = prior.tips[i]->y - frame.tips[i]->y;
+                        if (delta.y - drop >= .001f) ++peers;
+                    }
+                    if (peers >= 3 && ++baselines == 3) break;
+                }
+            }
+            if (baselines < 3 || frame.time - last > .025) run = 0;
+            if (baselines < 3) continue;
+            if (!run) {
+                start = frame.time;
+                nearStrike = false;
+            }
+            last = frame.time;
+            nearStrike |= std::abs(last - strike) <= .040;
+            if (++run >= 3 && last - start >= .020 && nearStrike) qualified = true;
+        }
+        return qualified;
+    }
 
     Contact identifyFinger(const Key& key, double strike) const {
         // Use a common, headset-local clock even for MIDI forwarded over Wi-Fi.
@@ -454,6 +524,11 @@ private:
         }
         if (!chosen && thumbAtStrike && thumbFrames >= 3)
             return {1, Evidence::ThumbMotion, nearest};
+        if (!chosen && tipNearKey) {
+            for (size_t f : {size_t(0), size_t(4)})
+                if (stableMotion(key, strike, f))
+                    return {static_cast<int>(f) + 1, Evidence::StableMotion, nearest};
+        }
         if (!tipNearKey) return {0, Evidence::OutsideKey, nearest};
         if (!chosen) return {0, Evidence::WeakMotion, nearest};
         if (second - best < scoreMargin) return {0, Evidence::Ambiguous, nearest};

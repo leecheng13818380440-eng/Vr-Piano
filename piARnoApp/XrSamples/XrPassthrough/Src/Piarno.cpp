@@ -745,7 +745,25 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
         detail << " done=" << ghostLesson.step() << " first=" << score.firstCorrect
                << " wrongKeys=" << score.wrongKeys << " wrongFingers=" << score.wrongFingers
                << " unclear=" << score.unclear << " reviewFinger=" << score.reviewFinger();
+        detail << " direct=" << score.direct;
         log(detail.str());
+        // Emit only per-strike, keyboard-relative data. Split at eight frames
+        // so even dense 120 Hz samples fit in Android log entries.
+        const auto& trace = ghostLesson.trace();
+        for (size_t i = 0; i < trace.size(); i += 8) {
+            std::ostringstream line;
+            line << "GhostTrace midi=" << result->expected.midi << " start=" << i
+                 << " total=" << trace.size() << " tMs:xyzTenthMm";
+            for (size_t j = i; j < std::min(trace.size(), i + 8); ++j) {
+                line << " " << std::lround(trace[j].time * 1000);
+                for (const auto& tip : trace[j].tips) {
+                    if (!tip) line << ":-";
+                    else line << ":" << std::lround(tip->x * 10000) << ","
+                              << std::lround(tip->y * 10000) << "," << std::lround(tip->z * 10000);
+                }
+            }
+            log(line.str());
+        }
     }
     if (ghostLesson.phase() != phase)
         log(std::string("Ghost phase=") + ghost::name(ghostLesson.phase()));

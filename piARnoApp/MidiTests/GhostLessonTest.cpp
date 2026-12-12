@@ -89,6 +89,10 @@ ghost::Result checkMotion(float drop, int finger, int hidden, bool common, bool 
     for (int i=0; i<4; ++i) assert(!trial.frame(.016,tips));
     auto result = trial.frame(.016,tips);
     assert(result);
+    const auto& trace = trial.lesson.trace();
+    assert(!trace.empty() && trace.front().time < 0 && trace.back().time > 0);
+    assert(trace.front().time >= -.21 && trace.back().time <= .070);
+    if (hidden >= 0) assert(!trace.back().tips[hidden]);
     assert(trial.lesson.step() == (result->verdict == Verdict::Match ? 1 : 0));
     return *result;
 }
@@ -165,6 +169,21 @@ int main(int argc, char** argv) {
         assert(file);
         checkCourse(std::string(std::istreambuf_iterator<char>(file), {}));
     }
+    // Three independent pre-strike baselines and sustained visible contact.
+    const auto thumb = highThumb(.009f, .016f, .0012f);
+    assert(thumb.verdict == Verdict::Match && thumb.evidence == Evidence::StableMotion);
+    assert(highThumb(.011f, .016f, .0012f).verdict == Verdict::FingerUnclear);
+    assert(highThumb(.009f, .016f, .0012f, true).verdict == Verdict::FingerUnclear);
+    assert(highThumb(.009f, .016f, .0012f, false, true).verdict == Verdict::FingerUnclear);
+    assert(highThumb(.009f, .016f, .0012f, false, false, true).verdict == Verdict::FingerUnclear);
+    assert(highThumb(.009f, .016f, .0012f, false, false, false, true).verdict == Verdict::WrongFinger);
+    assert(highThumb(.009f, .016f, .0012f, false, false, false, false, 2).verdict == Verdict::FingerUnclear);
+    assert(highThumb(.009f, .016f, .0012f, false, false, false, false, 5, true).verdict == Verdict::WrongFinger);
+    auto pinky = checkMotion(.0012f, 4, -1, false, false);
+    assert(pinky.finger == 5 && pinky.verdict == Verdict::WrongFinger && pinky.evidence == Evidence::StableMotion);
+    assert(checkMotion(.0012f, 4, -1, true, false).verdict == Verdict::FingerUnclear);
+    assert(checkMotion(.0005f, 4, -1, false, false).verdict == Verdict::FingerUnclear);
+    assert(checkMotion(.0012f, 4, 3, false, false).verdict == Verdict::FingerUnclear);
     auto lightThumb = highThumb(-.003f, .037f, .0015f);
     assert(lightThumb.verdict == Verdict::Match && lightThumb.evidence == Evidence::ThumbMotion);
     assert(highThumb(.008f, .045f, .012f).verdict == Verdict::Match);
@@ -186,6 +205,24 @@ int main(int argc, char** argv) {
 
     assert(checkMotion(.008f,0,-1,true,false).verdict == Verdict::FingerUnclear);
     assert(checkMotion(.008f,0,-1,false,false).verdict == Verdict::Match);
+    Practice fifth;
+    assert(fifth.lesson.loadScore("67 5 1 | 60 1 1"));
+    fifth.lesson.start(Exercise::First);
+    assert(!fifth.frame(.86));
+    ghost::Tips spread;
+    for (int i = 0; i < 5; ++i)
+        spread[i] = OVR::Vector3f{.0236f * (i - 1), .017f, .040f};
+    for (int i = 0; i < 8; ++i) assert(!fifth.frame(.016, spread));
+    spread[4]->y -= .0012f;
+    assert(!fifth.frame(.012, spread, {{67, true, fifth.time + .012}}));
+    for (int i = 0; i < 4; ++i) assert(!fifth.frame(.016, spread));
+    auto last = fifth.frame(.016, spread);
+    assert(last && last->verdict == Verdict::Match && last->evidence == Evidence::StableMotion);
+    assert(fifth.lesson.phase() == Phase::Complete && fifth.lesson.summary().direct == 1);
+    assert(!fifth.lesson.trace().empty());
+    fifth.lesson.start(Exercise::First);
+    assert(fifth.lesson.trace().empty() && !fifth.lesson.summary().direct);
+
     Practice practice;
     practice.watch();
     assert(!practice.frame(.020, {}, {{62, true, practice.time - 1}}));
@@ -254,7 +291,7 @@ int main(int argc, char** argv) {
     result = practice.frame(.032, still);
     assert(result && result->verdict == Verdict::Match && result->finger == 1);
 
-    assert(score.firstCorrect == 1 && score.unclear == 1);
+    assert(score.firstCorrect == 1 && score.unclear == 1 && score.direct == 0);
     practice.lesson.stop();
     assert(practice.lesson.phase() == Phase::Off && !practice.lesson.active());
 
@@ -278,7 +315,7 @@ int main(int argc, char** argv) {
         assert(practice.lesson.step() == i + 1);
     }
     assert(practice.lesson.phase() == Phase::Complete && !practice.lesson.target());
-    assert(score.firstCorrect == 8 && score.wrongFingers == 1 && score.reviewFinger() == 4);
+    assert(score.direct == 7 && score.firstCorrect == 8 && score.wrongFingers == 1 && score.reviewFinger() == 4);
     assert(score.unclear == 1 && score.wrongKeys == 0);
     practice.watch();
     assert(practice.lesson.noteCount() == 5 && practice.lesson.result().verdict == Verdict::None);
@@ -289,7 +326,7 @@ int main(int argc, char** argv) {
     for (auto note : ghost::threeFingerPhrase)
         assert(practice.strike(note.midi, note.finger)->verdict == Verdict::Match);
     assert(practice.lesson.phase() == Phase::Complete && score.firstCorrect == 4);
-    assert(score.wrongKeys == 1 && score.wrongFingers == 1 && score.unclear == 0);
+    assert(score.direct == 4 && score.wrongKeys == 1 && score.wrongFingers == 1 && score.unclear == 0);
     assert(score.reviewFinger() == 1);
     assert(!practice.frame(.02, {}, {{62, true, practice.time}}));
     assert(score.wrongKeys == 1);
