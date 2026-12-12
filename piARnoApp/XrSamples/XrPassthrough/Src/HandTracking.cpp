@@ -83,12 +83,12 @@ void HandTracking::update(XrSpace space, XrTime time) {
     }
 }
 
-ghost::Tips HandTracking::rightFingertips(const OVR::Matrix4f& pianoFromWorld) const {
+ghost::Tips HandTracking::lessonFingertips(bool left, const OVR::Matrix4f& pianoFromWorld) const {
     ghost::Tips tips{};
-    const auto& right = hands[1];
-    if (!right.visible) return tips;
+    const auto& hand = hands[left ? 0 : 1];
+    if (!hand.visible) return tips;
     for (size_t i = 0; i < tips.size(); ++i) {
-        const auto& joint = right.joints[fingertip[i]];
+        const auto& joint = hand.joints[fingertip[i]];
         if (!tracked(joint)) continue;
         const auto p = pianoFromWorld.Transform(position(joint));
         if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z))

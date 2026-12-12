@@ -29,11 +29,14 @@ float stickAxis(float value) {
 
 const char* lessonName(ghost::Exercise exercise) {
     switch (exercise) {
-        case ghost::Exercise::Full: return "小脚印  整曲";
-        case ghost::Exercise::First: return "小脚印  上半段";
-        case ghost::Exercise::Second: return "小脚印  下半段";
-        case ghost::Exercise::FiveFingers: return "五指跟练";
-        default: return "三指热身";
+        case ghost::Exercise::LeftFull: return "左手 小脚印 整曲";
+        case ghost::Exercise::LeftFirst: return "左手 小脚印 上半段";
+        case ghost::Exercise::LeftSecond: return "左手 小脚印 下半段";
+        case ghost::Exercise::Full: return "右手 小脚印 整曲";
+        case ghost::Exercise::First: return "右手 小脚印 上半段";
+        case ghost::Exercise::Second: return "右手 小脚印 下半段";
+        case ghost::Exercise::FiveFingers: return "右手 五指跟练";
+        default: return "右手 三指热身";
     }
 }
 
@@ -54,7 +57,7 @@ std::string noteName(int note) {
 }
 
 void Piarno::init(const char* dataPath) {
-    if (ghostLesson.hasScore()) introExercise = ghost::Exercise::First;
+    if (ghostLesson.hasScore()) introExercise = ghost::Exercise::LeftFirst;
     log(std::string("Home lesson ") + lessonName(introExercise)
         + " notes=" + std::to_string(ghostLesson.noteCount(introExercise)));
     if (dataPath && *dataPath) {
@@ -271,9 +274,12 @@ void Piarno::update() {
             switch (introExercise) {
                 case E::ThreeFingers: introExercise = E::FiveFingers; break;
                 case E::Full: introExercise = E::ThreeFingers; break;
-                case E::First: introExercise = E::Second; break;
-                case E::Second: introExercise = E::Full; break;
-                case E::FiveFingers: introExercise = ghostLesson.hasScore() ? E::First : E::ThreeFingers; break;
+                case E::LeftFirst: introExercise = E::First; break;
+                case E::LeftSecond: introExercise = E::Second; break;
+                case E::LeftFull: introExercise = E::Full; break;
+                case E::First: introExercise = E::LeftSecond; break;
+                case E::Second: introExercise = E::LeftFull; break;
+                case E::FiveFingers: introExercise = ghostLesson.hasScore() ? E::LeftFirst : E::ThreeFingers; break;
             }
             log(std::string("Selected lesson ") + lessonName(introExercise));
         } else if (focused && (shortX || calibrationEdge || (playEdge && !keyboardAligned))) {
@@ -511,6 +517,7 @@ void Piarno::update() {
                 << " held=" << gate.pressed().count() << " goal=";
             for (int n = 0; n < 128; ++n) if (gate.expected()[n]) out << n << ",";
             out << " aligned=" << keyboardAligned << " ghost=" << ghost::name(ghostLesson.phase())
+                << " hand=" << (ghostLesson.leftHand() ? "L" : "R")
                 << " step=" << ghostLesson.step() << " online=" << online
                 << " calibrating=" << static_cast<int>(calibration)
                 << " pitchMm=" << widthWhite * pianoScene.scl.x * 1000.f
@@ -722,7 +729,8 @@ void Piarno::saveDisplaySettings() const {
 
 void Piarno::placeDemoHand(const mat4& worldFromPiano) {
     auto& hands = engine->hands;
-    const float thumb = pianoKeys[middleC - offset].pos.x * pianoScene.scl.x;
+    const int thumbMidi = ghostLesson.active() ? ghostLesson.thumbMidi() : middleC;
+    const float thumb = pianoKeys[thumbMidi - offset].pos.x * pianoScene.scl.x;
     hands.spacing = widthWhite * pianoScene.scl.x;
     hands.demoTransform = worldFromPiano * translate({thumb, 0, 0}) * scale({1, 1, pianoScene.scl.z});
 }
@@ -731,7 +739,7 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
                          const std::vector<practice::Change>& changes) {
     auto& hands = engine->hands;
     auto& demo = hands.demo;
-    const auto& thumbKey = pianoKeys[middleC - offset];
+    const auto& thumbKey = pianoKeys[ghostLesson.thumbMidi() - offset];
     const auto phase = ghostLesson.phase();
     const auto* target = ghostLesson.target();
     const auto& key = target ? pianoKeys[target->midi - offset] : thumbKey;
@@ -739,7 +747,7 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
     const ghost::Key footprint{key.pos.x * pianoScene.scl.x, key.pos.z * pianoScene.scl.z,
         key.scl.x * pianoScene.scl.x / 2, key.scl.y * pianoScene.scl.z / 2};
     const auto tips = ready && phase == ghost::Phase::Follow
-        ? hands.rightFingertips(worldFromPiano.InvertedHomogeneousTransform()) : ghost::Tips{};
+        ? hands.lessonFingertips(ghostLesson.leftHand(), worldFromPiano.InvertedHomogeneousTransform()) : ghost::Tips{};
     if (const auto result = ghostLesson.update({now, dt, ready, online, reset, footprint, tips, changes})) {
         const auto trackedTips = std::count_if(tips.begin(), tips.end(),
             [](const auto& tip) { return tip.has_value(); });
@@ -747,7 +755,7 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
         detail << "Ghost verdict=" << ghost::name(result->verdict)
             << " played=" << result->played << " expected=" << result->expected.midi
             << " expectedFinger=" << result->expected.finger << " finger=" << result->finger
-            << " rightTips=" << trackedTips << " evidence=" << ghost::name(result->evidence);
+            << (ghostLesson.leftHand() ? " leftTips=" : " rightTips=") << trackedTips << " evidence=" << ghost::name(result->evidence);
         if (const auto& nearest = result->nearest) {
             detail << " nearestFinger=" << nearest->finger << " offsetMm="
                 << std::lround(nearest->offset.x * 1000) << ","
@@ -787,7 +795,7 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
     if (ghostLesson.phase() != phase)
         log(std::string("Ghost phase=") + ghost::name(ghostLesson.phase()));
     target = ghostLesson.target();
-    demo.side = ready && target ? 1 : 0;
+    demo.side = ready && target ? ghostLesson.demoSide() : 0;
     demo.finger = demo.side ? target->finger : 0;
     demo.press = demo.side ? ghostLesson.press() : 0.f;
     placeDemoHand(worldFromPiano);
@@ -962,7 +970,7 @@ void Piarno::renderPanel(const std::string& title, std::initializer_list<std::st
 
 void Piarno::renderGhost() {
     if (!placed) return;
-    const auto& thumbKey = pianoKeys[middleC - offset];
+    const auto& thumbKey = pianoKeys[ghostLesson.thumbMidi() - offset];
     const auto* target = ghostLesson.target();
     const bool guided = introPage == IntroPage::Lesson;
     const bool aligning = !guided && engine->isButtonPressed(IO::rightTrigger) &&
@@ -970,6 +978,7 @@ void Piarno::renderGhost() {
     const bool setup = !keyboardAligned || aligning;
     const auto phase = ghostLesson.phase();
     const char* exercise = lessonName(ghostLesson.exercise());
+    const std::string hand = ghostLesson.leftHand() ? "左手" : "右手";
     const auto noteCount = std::to_string(ghostLesson.noteCount());
     std::string status, cue;
     color feedbackColor{220, 205, 255, 255};
@@ -987,9 +996,10 @@ void Piarno::renderGhost() {
         cueColor = fingerColor(target->finger);
         ghostPad.col = fingerColor(target->finger, midiFlash ? 255 : 196);
         ghostPad.render(&worldFromPiano);
-        cue = std::string("右手") + fingerName(target->finger)
+        cue = hand + fingerName(target->finger)
             + "   " + std::to_string(ghostLesson.step() + 1) + "/" + noteCount;
-        const auto note = target->midi == 60 ? std::string("中央 C") : noteName(target->midi);
+        const auto note = target->midi == 60 ? std::string("中央 C") :
+            target->midi == 48 ? std::string("C3 中央 C 左侧低八度") : noteName(target->midi);
         cue = note + "   " + cue;
         if (target->beats > 1) cue += "   " + std::to_string(target->beats) + " 拍";
         const auto& result = ghostLesson.result();
@@ -1016,7 +1026,7 @@ void Piarno::renderGhost() {
                     else if (result.evidence == ghost::Evidence::Ambiguous)
                         status = "手指分不清，请单指再弹";
                     else
-                        status = "没看清右手，请放下手柄再弹";
+                        status = "没看清" + hand + "，请放下手柄再弹";
                     feedbackColor = color{255, 211, 95, 255};
                     break;
                 case ghost::Verdict::WrongFinger:
@@ -1044,7 +1054,7 @@ void Piarno::renderGhost() {
     if (!setup && phase == ghost::Phase::Complete) {
         const auto& score = ghostLesson.summary();
         const int finger = score.reviewFinger();
-        const std::string advice = finger ? std::string("再练一次，注意右手") + fingerName(finger)
+        const std::string advice = finger ? "再练一次，注意" + hand + fingerName(finger)
             : score.wrongKeys ? "再练一次，看准亮键再弹" : "琴键和指法都对了";
         engine->renderText(advice, thumbKey.globalPos(vec3{thumbKey.pos.x, .164f, -.18f}),
             {.021f, .025f, .021f}, tilt, color{255, 228, 155, 255});
@@ -1058,7 +1068,7 @@ void Piarno::renderGhost() {
     if (guided) {
         controls = "B 返回首页";
         if (!setup && phase == ghost::Phase::Watch) controls = "看完自动跟弹    B 返回首页";
-        if (!setup && phase == ghost::Phase::Follow) controls = std::string(exercise) + "    右手跟弹    B 返回首页";
+        if (!setup && phase == ghost::Phase::Follow) controls = std::string(exercise) + "    跟弹    B 返回首页";
         if (!setup && phase == ghost::Phase::Complete) controls = "A 再练一次    B 返回首页";
     }
     if (!setup && phase == ghost::Phase::Complete)

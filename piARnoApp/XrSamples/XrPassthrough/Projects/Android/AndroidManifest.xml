@@ -2,8 +2,8 @@
 <manifest
     xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.oculus.xrpassthrough"
-    android:versionCode="25"
-    android:versionName="1.9.3-Chinese"
+    android:versionCode="26"
+    android:versionName="1.9.4-Chinese"
     android:installLocation="auto"
     >
   <!-- Tell the system this app requires OpenGL ES 3.1. -->

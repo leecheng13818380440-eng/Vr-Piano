@@ -5,7 +5,8 @@ import struct
 from datetime import datetime
 from pathlib import Path
 
-LESSONS = ("三指热身", "五指跟练", "小脚印整曲", "小脚印上半段", "小脚印下半段")
+LESSONS = ("右手三指热身", "右手五指跟练", "右手小脚印整曲", "右手小脚印上半段", "右手小脚印下半段",
+           "左手小脚印整曲", "左手小脚印上半段", "左手小脚印下半段")
 
 
 def read_history(host, pair):

@@ -19,7 +19,8 @@ struct Note {
     int beats = 1;
 };
 
-enum class Exercise { ThreeFingers = 0, FiveFingers = 1, Full = 2, First = 3, Second = 4 };
+enum class Exercise { ThreeFingers = 0, FiveFingers = 1, Full = 2, First = 3, Second = 4,
+                      LeftFull = 5, LeftFirst = 6, LeftSecond = 7 };
 
 struct Score {
     std::vector<Note> notes;
@@ -142,8 +143,22 @@ public:
     explicit Lesson(Exercise exercise = Exercise::ThreeFingers) : exercise_(exercise) {}
 
     bool loadScore(const std::string& text) {
-        return !active() && score_.load(text);
+        if (active() || !score_.load(text)) return false;
+        // Fixed C position: C3 through G3 under left fingers 5 through 1.
+        leftNotes_ = score_.notes;
+        for (auto& n : leftNotes_) {
+            n.midi -= 12;
+            n.finger = 6 - n.finger;
+        }
+        return true;
     }
+
+    bool leftHand() const {
+        return exercise_ == Exercise::LeftFirst || exercise_ == Exercise::LeftSecond ||
+               exercise_ == Exercise::LeftFull;
+    }
+    int thumbMidi() const { return leftHand() ? 55 : 60; }
+    int demoSide() const { return leftHand() ? 2 : 1; }
 
     bool hasScore() const { return !score_.notes.empty(); }
 
@@ -172,8 +187,11 @@ public:
     size_t noteCount() const { return noteCount(exercise_); }
     size_t noteCount(Exercise mode) const {
         switch (mode) {
+            case Exercise::LeftFirst:
             case Exercise::First: return score_.split;
+            case Exercise::LeftSecond:
             case Exercise::Second: return score_.notes.size() - score_.split;
+            case Exercise::LeftFull:
             case Exercise::Full: return score_.notes.size();
             case Exercise::FiveFingers: return fiveFingerPhrase.size();
             default: return threeFingerPhrase.size();
@@ -291,6 +309,7 @@ private:
     std::deque<Sample> samples_;
     std::optional<double> pending_;
     Score score_;
+    std::vector<Note> leftNotes_;
     Exercise exercise_;
     Phase phase_ = Phase::Off;
     Result last_;
@@ -338,7 +357,8 @@ private:
     const Note& currentNote() const {
         if (exercise_ == Exercise::ThreeFingers) return threeFingerPhrase[step_];
         if (exercise_ == Exercise::FiveFingers) return fiveFingerPhrase[step_];
-        return score_.notes[step_ + (exercise_ == Exercise::Second ? score_.split : 0)];
+        const bool second = exercise_ == Exercise::Second || exercise_ == Exercise::LeftSecond;
+        return (leftHand() ? leftNotes_ : score_.notes)[step_ + (second ? score_.split : 0)];
     }
 
     struct Contact {

@@ -161,6 +161,39 @@ void checkCourse(const std::string& text) {
         lesson.start(mode);
         assert(!lesson.step() && !lesson.summary().wrongKeys && !lesson.summary().wrongFingers);
     }
+    for (auto mode : {Exercise::LeftFull, Exercise::LeftFirst, Exercise::LeftSecond}) {
+        Practice trial;
+        auto& lesson = trial.lesson;
+        assert(lesson.loadScore(text));
+        lesson.start(mode);
+        assert(lesson.leftHand() && lesson.thumbMidi() == 55 && lesson.demoSide() == 2);
+        const size_t start = mode == Exercise::LeftSecond ? 14 : 0;
+        assert(lesson.noteCount() == (mode == Exercise::LeftFull ? 28 : 14));
+        constexpr int keysFromThumb[] = {55, 53, 52, 50, 48};
+        for (size_t i = 0; i < lesson.noteCount(); ++i) {
+            const auto right = score.notes[start + i];
+            const auto* n = lesson.target();
+            assert(lesson.phase() == Phase::Watch && lesson.step() == i);
+            assert(n && n->midi == right.midi - 12 && n->finger == 6 - right.finger);
+            assert(n->midi == keysFromThumb[n->finger - 1] && n->beats == right.beats);
+            assert(!trial.frame(.85 * right.beats + .0001));
+        }
+        assert(lesson.phase() == Phase::Follow);
+        const auto first = *lesson.target();
+        assert(trial.strike(first.midi + 12, first.finger)->verdict == Verdict::WrongKey);
+        assert(trial.strike(first.midi, 1)->verdict == Verdict::WrongFinger);
+        assert(trial.strike(first.midi, 0)->verdict == Verdict::FingerUnclear);
+        for (size_t i = 0; i < lesson.noteCount(); ++i) {
+            const auto right = score.notes[start + i];
+            assert(lesson.step() == i);
+            assert(trial.strike(right.midi - 12, 6 - right.finger)->verdict == Verdict::Match);
+        }
+        assert(lesson.phase() == Phase::Complete && lesson.summary().wrongFingers == 1);
+        lesson.start(Exercise::First);
+        assert(!lesson.leftHand() && lesson.thumbMidi() == 60 && lesson.demoSide() == 1);
+        assert(lesson.target()->midi == 60 && lesson.target()->finger == 1);
+    }
+    std::cout << "PASS left hand 28/14/14, mirrored fingering, octave, tracking and right-hand reset\n";
     std::cout << "PASS Footsteps 28/14/14 notes, timing, wrong key/finger and replay\n";
 }
 
@@ -200,6 +233,16 @@ void checkHistory(const std::string& directory, bool reload) {
     ghost::History restored;
     restored.open(path);
     assert(restored.encode() == history.encode());
+    Practice left;
+    assert(left.lesson.loadScore("60 1 1 | 64 3 1"));
+    left.watch(Exercise::LeftSecond);
+    assert(left.strike(52, 3)->verdict == Verdict::Match);
+    restored.finish(left.lesson, 1102);
+    restored.open(path);
+    assert(restored.rows().front().exercise == Exercise::LeftSecond);
+    assert(restored.rows()[1].exercise == Exercise::ThreeFingers);
+    // Restore the original fixture used for the separate process check.
+    std::ofstream(path) << history.encode();
     std::cout << "PASS history retention, retry counts, partial write and failed save\n";
 }
 

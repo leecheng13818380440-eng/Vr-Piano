@@ -36,7 +36,7 @@ public:
             if (!(in >> r.timestamp >> id >> r.count >> r.first >> r.direct
                      >> r.keys >> r.fingers >> r.unclear >> r.review) || in >> extra)
                 continue;
-            if (id < 0 || id > 4 || r.timestamp <= 0 || r.count < 1 || r.count > 256 ||
+            if (id < 0 || id > static_cast<int>(Exercise::LeftSecond) || r.timestamp <= 0 || r.count < 1 || r.count > 256 ||
                 r.direct < 0 || r.direct > r.first || r.first > r.count || r.keys < 0 ||
                 r.fingers < 0 || r.unclear < 0 || r.review < 0 || r.review > 5) continue;
             r.exercise = static_cast<Exercise>(id);
