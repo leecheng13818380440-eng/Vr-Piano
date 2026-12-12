@@ -58,6 +58,8 @@ void Piarno::init(const char* dataPath) {
     log(std::string("Home lesson ") + lessonName(introExercise)
         + " notes=" + std::to_string(ghostLesson.noteCount(introExercise)));
     if (dataPath && *dataPath) {
+        history.open(std::string(dataPath) + "/history.v1");
+        log("History loaded rows=" + std::to_string(history.rows().size()));
         settingsPath = std::string(dataPath) + "/piano-display.v1";
         std::ifstream saved(settingsPath);
         int level = 0;
@@ -255,7 +257,14 @@ void Piarno::update() {
     if (returnHome) {
         showIntroHome();
     } else if (introPage == IntroPage::Home) {
-        if (focused && flipEdge) {
+        if (historyOpen) {
+            if (focused && (flipEdge || menuEdge)) historyOpen = false;
+            else if (focused && playEdge && historyIndex + 1 < history.rows().size()) ++historyIndex;
+            else if (focused && yEdge && historyIndex > 0) --historyIndex;
+        } else if (focused && menuEdge) {
+            historyIndex = 0;
+            historyOpen = true;
+        } else if (focused && flipEdge) {
             introPage = IntroPage::Free;
         } else if (focused && yEdge) {
             using E = ghost::Exercise;
@@ -408,10 +417,15 @@ void Piarno::update() {
             beginGhost(freeExercise);
         }
     }
-    if (!ghostLesson.active() && !aligning)
+    if (!ghostLesson.active() && !aligning && !homeInput)
         updateSongControls(controllers, playEdge && !ghostToggle);
 
     auto request = transfer::take();
+    if (request && request->op == 8) {
+        transfer::finish(request, std::string(history.saved() ? "HISTORY1" : "UNSAVED1") + "\n" + history.encode());
+        request.reset();
+    }
+    if (request && (request->op <= 4 || request->op == startGhostCommand)) historyOpen = false;
     if (request) {
         if (request->op >= 1 && request->op <= 4) {
             introPage = IntroPage::Free;
@@ -765,6 +779,11 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
             log(line.str());
         }
     }
+    if (phase == ghost::Phase::Follow && ghostLesson.phase() == ghost::Phase::Complete) {
+        history.finish(ghostLesson, std::time(nullptr));
+        log(std::string(history.saved() ? "History saved rows=" : "History write failed rows=")
+            + std::to_string(history.rows().size()));
+    }
     if (ghostLesson.phase() != phase)
         log(std::string("Ghost phase=") + ghost::name(ghostLesson.phase()));
     target = ghostLesson.target();
@@ -775,9 +794,32 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
 }
 
 void Piarno::renderIntroHome() {
+    if (historyOpen) {
+        const auto& rows = history.rows();
+        if (rows.empty()) {
+            renderPanel("练习记录", {"完成一次跟练后，成绩会自动保存"}, "B 返回首页");
+            return;
+        }
+        const auto& r = rows[historyIndex];
+        const std::time_t when = static_cast<std::time_t>(r.timestamp);
+        char date[32] = {};
+        if (const auto* local = std::localtime(&when))
+            std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M", local);
+        const auto total = "/" + std::to_string(r.count);
+        const std::string title = std::string(lessonName(r.exercise)) + "    "
+            + std::to_string(historyIndex + 1) + "/" + std::to_string(rows.size());
+        renderPanel(title, {
+            std::string(date) + (history.saved() ? "" : "   保存失败"),
+            "首次正确 " + std::to_string(r.first) + total + "    一次通过 " + std::to_string(r.direct) + total,
+            "错键 " + std::to_string(r.keys) + "    错指 " + std::to_string(r.fingers)
+                + "    未看清 " + std::to_string(r.unclear),
+            "一次通过只统计无需重弹的音"},
+            "A 往前查    左 Y 往后查    B 返回首页");
+        return;
+    }
     renderPanel(std::string(lessonName(introExercise)) + "    "
         + std::to_string(ghostLesson.noteCount(introExercise)) + " 个音",
-        {keyboardAligned ? "右手柄 A 看示范并跟练" : "拿起手柄，按右手柄 A 对齐琴键", "左手柄 Y 换练习"},
+        {keyboardAligned ? "右手柄 A 看示范并跟练" : "拿起手柄，按右手柄 A 对齐琴键", "左手柄 Y 换练习    按下右摇杆看成绩"},
         keyboardAligned ? "左手柄 X 重新对齐    右手柄 B 其他功能" : "右手柄 B 其他功能");
 }
 
@@ -1019,6 +1061,8 @@ void Piarno::renderGhost() {
         if (!setup && phase == ghost::Phase::Follow) controls = std::string(exercise) + "    右手跟弹    B 返回首页";
         if (!setup && phase == ghost::Phase::Complete) controls = "A 再练一次    B 返回首页";
     }
+    if (!setup && phase == ghost::Phase::Complete)
+        controls = std::string(history.saved() ? "成绩已保存    " : "保存失败    ") + controls;
     engine->renderText(controls,
         thumbKey.globalPos(vec3{thumbKey.pos.x, .04f, -.103f}),
         {.015f, .018f, .015f}, tilt, color{205, 217, 240, 255});

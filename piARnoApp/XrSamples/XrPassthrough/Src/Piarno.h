@@ -11,6 +11,7 @@
 #include <initializer_list>
 #include "WaitGate.h"
 #include "GhostLesson.h"
+#include "LessonHistory.h"
 #include "Alignment.h"
 
 const std::vector<std::string> songs = {
@@ -146,6 +147,9 @@ private:
     ghost::Exercise introExercise = ghost::Exercise::ThreeFingers;
     ghost::Exercise freeExercise = ghost::Exercise::FiveFingers;
     ghost::Lesson ghostLesson;
+    ghost::History history;
+    bool historyOpen = false;
+    size_t historyIndex = 0;
     Object ghostPad;
     enum class Calibration { Off, Left, Right, Back, Preview, FirstFront, AlongFront };
     Calibration calibration = Calibration::Off;

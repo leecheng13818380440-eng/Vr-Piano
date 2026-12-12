@@ -1,4 +1,5 @@
 #include "../XrSamples/XrPassthrough/Src/GhostLesson.h"
+#include "../XrSamples/XrPassthrough/Src/LessonHistory.h"
 #include <cassert>
 #include <iostream>
 #include <fstream>
@@ -163,7 +164,50 @@ void checkCourse(const std::string& text) {
     std::cout << "PASS Footsteps 28/14/14 notes, timing, wrong key/finger and replay\n";
 }
 
+void checkHistory(const std::string& directory, bool reload) {
+    const auto path = directory + "/ghost-history-test.v1";
+    ghost::History history;
+    history.open(path);
+    if (reload) {
+        assert(history.rows().size() == 100);
+        assert(history.rows().front().timestamp == 1101 && history.rows().back().timestamp == 1002);
+        assert(history.rows().front().direct == 3);
+        std::cout << "PASS history reopened in new process\n";
+        return;
+    }
+    Practice trial;
+    trial.watch();
+    const auto before = history.encode();
+    history.finish(trial.lesson, 999);
+    assert(history.encode() == before);
+    assert(trial.strike(62, 2)->verdict == Verdict::WrongKey);
+    for (auto note : ghost::threeFingerPhrase) {
+        if (trial.lesson.step() == 1)
+            assert(trial.strike(note.midi, 0)->verdict == Verdict::FingerUnclear);
+        assert(trial.strike(note.midi, note.finger)->verdict == Verdict::Match);
+    }
+    ghost::History noPath;
+    noPath.finish(trial.lesson, 1000);
+    assert(!noPath.saved() && noPath.rows().size() == 1);
+    for (int i = 0; i < 102; ++i) {
+        history.finish(trial.lesson, 1000+i);
+        assert(history.saved());
+    }
+    const auto& r = history.rows().front();
+    assert(r.count == 5 && r.first == 4 && r.direct == 3 && r.unclear == 1 && r.keys == 1);
+    assert(history.rows().size() == 100);
+    std::ofstream(path + ".tmp") << "interrupted";
+    ghost::History restored;
+    restored.open(path);
+    assert(restored.encode() == history.encode());
+    std::cout << "PASS history retention, retry counts, partial write and failed save\n";
+}
+
 int main(int argc, char** argv) {
+    if (argc > 2) {
+        checkHistory(argv[2], argc > 3);
+        if (argc > 3) return 0;
+    }
     if (argc > 1) {
         std::ifstream file(argv[1]);
         assert(file);

@@ -31,7 +31,7 @@ final class PracticeServer extends Thread {
                     DataInputStream in=new DataInputStream(new BufferedInputStream(s.getInputStream()));
                     if(Long.reverseBytes(in.readLong())!=PairId.A || Long.reverseBytes(in.readLong())!=PairId.B)continue;
                     int op=in.readUnsignedByte(),n=in.readInt();
-                    if(op<1 || op>7 || (op==1 ? n<=0 || n>12000 : n!=0))continue;
+                    if(op<1 || op>8 || (op==1 ? n<=0 || n>12000 : n!=0))continue;
                     int[] notes=new int[n*4];
                     int prev=0;
                     for(int i=0;i<n;i++){
@@ -43,7 +43,7 @@ final class PracticeServer extends Thread {
                     if(done)break;
                     String result=request(op,notes);
                     s.getOutputStream().write((result+"\n").getBytes(StandardCharsets.US_ASCII));
-                    if(op!=5)Log.i("PianoImport",result);
+                    if(op!=5 && op!=8)Log.i("PianoImport",result);
                 }catch(IOException e){if(!done)Log.w("PianoImport","Transfer interrupted");}
                 finally {active=null;}
             }

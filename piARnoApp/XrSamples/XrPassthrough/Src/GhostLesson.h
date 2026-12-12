@@ -19,7 +19,7 @@ struct Note {
     int beats = 1;
 };
 
-enum class Exercise { ThreeFingers, FiveFingers, Full, First, Second };
+enum class Exercise { ThreeFingers = 0, FiveFingers = 1, Full = 2, First = 3, Second = 4 };
 
 struct Score {
     std::vector<Note> notes;
