@@ -63,7 +63,7 @@ struct Key {
 
 enum class Phase { Off, Watch, Follow, Complete };
 enum class Verdict { None, WrongKey, WrongFinger, FingerUnclear, Match };
-enum class Evidence { None, Midi, Tracking, OutsideKey, WeakMotion, Ambiguous, Contact, ThumbMotion, StableMotion, LeftStroke, PinkyOnset };
+enum class Evidence { None, Midi, Tracking, OutsideKey, WeakMotion, Ambiguous, Contact, ThumbMotion, StableMotion, LeftStroke, PinkyOnset, RingStroke };
 
 inline const char* name(Phase phase) {
     switch (phase) {
@@ -91,6 +91,7 @@ inline const char* name(Evidence evidence) {
         case Evidence::OutsideKey: return "outside_key";
         case Evidence::WeakMotion: return "weak_motion";
         case Evidence::Ambiguous: return "multiple_fingers";
+        case Evidence::RingStroke: return "ring_stroke";
         case Evidence::PinkyOnset: return "pinky_onset";
         case Evidence::LeftStroke: return "left_stroke";
         case Evidence::StableMotion: return "stable_motion";
@@ -496,6 +497,53 @@ private:
         return found;
     }
 
+    // The left pinky often follows the ring finger down. Compare simultaneous
+    // samples, independent of the requested finger, and reject a shared drop.
+    bool ringStroke(const Key& key, double strike) const {
+        int run = 0;
+        bool confirmed = false;
+        double last = -1;
+        for (const auto& frame : samples_) {
+            const double t = frame.time - strike;
+            if (t < -.100 || t > settleSeconds) continue;
+            const auto& tips = frame.tips;
+            for (const auto& tip : tips) if (!tip) return false;
+            if (t < -.025) continue;
+            for (size_t i = 0; i < 3; ++i)
+                if (tips[i]->x - key.x <= key.halfWidth + .001f ||
+                    (tips[i]->x - tips[3]->x < .010f && tips[i]->y < tips[3]->y + .015f)) return false;
+            const auto& ring = *tips[3];
+            const auto& pinky = *tips[4];
+            if (pinky.x > key.x - .007f || ring.x - pinky.x < .013f) return false;
+            int support = 0;
+            if (std::abs(ring.x - key.x) <= key.halfWidth &&
+                std::abs(ring.z - key.z) <= key.halfDepth + .004f &&
+                ring.y >= -.018f && ring.y <= .052f) {
+                for (const auto& prior : samples_) {
+                    const double dt = prior.time - strike;
+                    if (dt < -.100 || dt > -.025 || frame.time - prior.time < .035) continue;
+                    const auto& start = *prior.tips[3];
+                    const float drop = start.y - ring.y;
+                    const bool centered = std::abs(ring.x - key.x) <= .006f &&
+                        std::abs(start.x - key.x) <= .006f && pinky.x < key.x - key.halfWidth &&
+                        std::abs(start.x - ring.x) < .004f && ring.y <= .045f;
+                    if (drop < (centered ? .003f : .006f) || std::abs(start.x - ring.x) > .012f ||
+                        std::abs(start.z - ring.z) > .014f ||
+                        drop - (prior.tips[4]->y - pinky.y) < .003f) continue;
+                    int peers = 0;
+                    for (size_t i = 0; i < 3; ++i)
+                        if (drop - (prior.tips[i]->y - tips[i]->y) >= .002f) ++peers;
+                    if (peers >= 2 || (peers == 1 && centered)) ++support;
+                }
+            }
+            if (support < 2 || frame.time - last > .026) run = 0;
+            if (support < 2) continue;
+            last = frame.time;
+            if (++run >= 2 && t >= 0) confirmed = true;
+        }
+        return confirmed;
+    }
+
     Contact identifyFinger(const Key& key, double strike) const {
         // Use a common, headset-local clock even for MIDI forwarded over Wi-Fi.
         constexpr float widthTolerance = .007f;
@@ -640,6 +688,9 @@ private:
         if (!chosen && leftHand() && step_ == 0 && target() && target()->midi == 48 &&
             pinkyOnset(key, strike))
             return {5, Evidence::PinkyOnset, nearest};
+        if (leftHand() && (!chosen || ((chosen == 4 || chosen == 5) &&
+            second - best < scoreMargin)) && ringStroke(key, strike))
+            return {4, Evidence::RingStroke, nearest};
         if (!tipNearKey) return {0, Evidence::OutsideKey, nearest};
         if (!chosen) return {0, Evidence::WeakMotion, nearest};
         if (second - best < scoreMargin) return {0, Evidence::Ambiguous, nearest};

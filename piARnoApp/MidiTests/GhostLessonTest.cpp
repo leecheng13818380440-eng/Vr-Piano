@@ -288,6 +288,36 @@ int main(int argc, char** argv) {
     assert(checkMotion(.0012f, 4, -1, true, false).verdict == Verdict::FingerUnclear);
     assert(checkMotion(.0005f, 4, -1, false, false).verdict == Verdict::FingerUnclear);
     assert(checkMotion(.0012f, 4, 3, false, false).verdict == Verdict::FingerUnclear);
+    // A high ring-tip estimate with a nearby pinky defeats ordinary contact.
+    auto ring = [](bool hidden, bool coupled, bool stationary, bool contested) {
+        Practice test;
+        assert(test.lesson.loadScore("62 2 1 | 64 3 1"));
+        test.watch(Exercise::LeftFirst);
+        ghost::Tips tips{};
+        const float x = -5 * .0236f;
+        for (int i = 0; i < 5; ++i)
+            tips[i] = OVR::Vector3f{x + (3-i)*.020f, .061f, .050f};
+        tips[4]->x = x - .014f;
+        if (contested) tips[2]->x = x + .006f;
+        for (int i = 0; i < 8; ++i) test.frame(.014, tips);
+        if (!stationary) tips[3]->y = .049f;
+        if (coupled) tips[4]->y = .049f;
+        if (hidden) tips[4].reset();
+        test.frame(.014, tips, {{50, true, test.time + .014}});
+        for (int i = 0; i < 6; ++i)
+            if (auto r = test.frame(.014, tips)) return *r;
+        std::abort();
+    };
+    assert(ring(false,false,false,false).evidence == Evidence::RingStroke);
+    assert(ring(true,false,false,false).verdict == Verdict::FingerUnclear);
+    assert(ring(false,true,false,false).verdict == Verdict::FingerUnclear);
+    assert(ring(false,false,true,false).verdict == Verdict::FingerUnclear);
+    assert(ring(false,false,false,true).verdict == Verdict::FingerUnclear);
+    Practice wrongPinky;
+    assert(wrongPinky.lesson.loadScore("62 2 1 | 64 3 1"));
+    wrongPinky.watch(Exercise::LeftFirst);
+    assert(wrongPinky.strike(50, 5)->verdict == Verdict::WrongFinger);
+
     auto opening = [](bool hidden, bool together, bool contested, bool stationary) {
         Practice test;
         assert(test.lesson.loadScore("60 1 1 | 64 3 1"));
