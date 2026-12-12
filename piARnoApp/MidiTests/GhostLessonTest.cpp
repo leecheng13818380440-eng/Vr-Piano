@@ -92,7 +92,46 @@ ghost::Result checkMotion(float drop, int finger, int hidden, bool common, bool 
     return *result;
 }
 
+// Synthetic observations near the front of a white key, in piano coordinates.
+ghost::Result highThumb(float x, float height, float drop, bool common = false,
+                        bool nearby = false, bool hidden = false, bool indexStrike = false,
+                        int contactFrames = 5, bool expectIndex = false) {
+    Practice trial;
+    trial.watch();
+    if (expectIndex) assert(trial.strike(60, 1)->verdict == Verdict::Match);
+    const float center = expectIndex ? .0236f : 0.f;
+    ghost::Tips tips;
+    for (int i = 0; i < 5; ++i)
+        tips[i] = OVR::Vector3f{center + .024f*i, height + drop, .067f};
+    tips[0]->x += x;
+    if (nearby || indexStrike) tips[1]->x = center;
+    for (int i = 0; i < 8; ++i) assert(!trial.frame(.016, tips));
+    auto down = tips;
+    for (int i = 0; i < 5; ++i)
+        if (!i || common) down[i]->y -= drop;
+    if (hidden) down[1].reset();
+    if (indexStrike) down[1]->y = .008f;
+    assert(!trial.frame(.012, down, {{expectIndex ? 62 : 60, true, trial.time + .012}}));
+    for (int i = 1; i < 5; ++i)
+        assert(!trial.frame(.016, i < contactFrames ? down : tips));
+    auto result = trial.frame(.016, tips);
+    assert(result);
+    return *result;
+}
+
 int main() {
+    auto lightThumb = highThumb(-.003f, .037f, .0015f);
+    assert(lightThumb.verdict == Verdict::Match && lightThumb.evidence == Evidence::ThumbMotion);
+    assert(highThumb(.008f, .045f, .012f).verdict == Verdict::Match);
+    assert(highThumb(.008f, .047f, .012f).verdict == Verdict::FingerUnclear);
+    assert(highThumb(.018f, .037f, .0015f).verdict == Verdict::FingerUnclear);
+    assert(highThumb(0, .037f, .0005f).verdict == Verdict::FingerUnclear);
+    assert(highThumb(0, .037f, .0015f, true).verdict == Verdict::FingerUnclear);
+    assert(highThumb(0, .037f, .0015f, false, true).verdict == Verdict::FingerUnclear);
+    assert(highThumb(0, .037f, .0015f, false, false, true).verdict == Verdict::FingerUnclear);
+    assert(highThumb(0, .037f, .0015f, false, false, false, true).verdict == Verdict::WrongFinger);
+    assert(highThumb(0, .037f, .0015f, false, false, false, false, 2).verdict == Verdict::FingerUnclear);
+    assert(highThumb(0, .037f, .0015f, false, false, false, false, 5, true).verdict == Verdict::WrongFinger);
     assert(checkMotion(.0015f,0,4,false,false).verdict == Verdict::Match);
     assert(checkMotion(.0015f,1,4,false,false).verdict == Verdict::WrongFinger);
     assert(checkMotion(.0015f,0,-1,true,false).verdict == Verdict::FingerUnclear);

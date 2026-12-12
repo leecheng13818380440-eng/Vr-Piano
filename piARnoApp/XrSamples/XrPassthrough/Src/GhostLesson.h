@@ -31,7 +31,7 @@ struct Key {
 
 enum class Phase { Off, Watch, Follow, Complete };
 enum class Verdict { None, WrongKey, WrongFinger, FingerUnclear, Match };
-enum class Evidence { None, Midi, Tracking, OutsideKey, WeakMotion, Ambiguous, Contact };
+enum class Evidence { None, Midi, Tracking, OutsideKey, WeakMotion, Ambiguous, Contact, ThumbMotion };
 
 inline const char* name(Phase phase) {
     switch (phase) {
@@ -59,6 +59,7 @@ inline const char* name(Evidence evidence) {
         case Evidence::OutsideKey: return "outside_key";
         case Evidence::WeakMotion: return "weak_motion";
         case Evidence::Ambiguous: return "multiple_fingers";
+        case Evidence::ThumbMotion: return "thumb_motion";
         case Evidence::Contact: return "contact";
         default: return "none";
     }
@@ -279,12 +280,18 @@ private:
         std::array<std::optional<double>, 5> lastAway{};
         std::vector<const Sample*> frames;
         bool sawStrike = false;
+        // A side-on thumb tip may sit above the pad touching the key.
+        // Only use this fallback if the whole strike window is uncontested.
+        bool isolatedThumb = true;
         for (const auto& sample : samples_) {
             if (sample.time > strike + settleSeconds) break;
             bool reliable = true;
             int visible = 0;
             for (size_t i = 0; i < sample.tips.size(); ++i) {
                 const auto& tip = sample.tips[i];
+                if (sample.time >= strike - contactLeadSeconds &&
+                    (!tip || (i != 0 && std::abs(tip->x - key.x) <= key.halfWidth + widthTolerance)))
+                    isolatedThumb = false;
                 if (tip) {
                     ++visible;
                     if (std::abs(tip->x - key.x) > key.halfWidth + .018f)
@@ -302,6 +309,8 @@ private:
         if (frames.size() < 2 || !sawStrike)
             return {0, Evidence::Tracking, {}};
 
+        int thumbFrames = 0;
+        bool thumbAtStrike = false;
         int chosen = 0;
         float best = std::numeric_limits<float>::infinity();
         float second = best;
@@ -351,6 +360,13 @@ private:
                     nearest = FingerTrace{static_cast<int>(f) + 1, offset, descent};
                     nearestCost = distance;
                 }
+                // Retain independent motion, MIDI timing and lateral bounds.
+                // Never infer a thumb from the lesson's requested finger.
+                if (f == 0 && isolatedThumb && x <= .75f * key.halfWidth && z <= .003f &&
+                    offset.y >= -.018f && offset.y <= .046f && lightBaselines >= 2) {
+                    ++thumbFrames;
+                    if (std::abs(sample.time - strike) <= .040) thumbAtStrike = true;
+                }
                 if (x > key.halfWidth + widthTolerance || z > depthTolerance ||
                     offset.y < -.028f || offset.y > .043f)
                     continue;
@@ -383,6 +399,8 @@ private:
                 second = std::min(second, cost);
             }
         }
+        if (!chosen && thumbAtStrike && thumbFrames >= 3)
+            return {1, Evidence::ThumbMotion, nearest};
         if (!tipNearKey) return {0, Evidence::OutsideKey, nearest};
         if (!chosen) return {0, Evidence::WeakMotion, nearest};
         if (second - best < scoreMargin) return {0, Evidence::Ambiguous, nearest};
