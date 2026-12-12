@@ -148,6 +148,7 @@ private:
     ghost::Exercise freeExercise = ghost::Exercise::FiveFingers;
     ghost::Lesson ghostLesson;
     ghost::History history;
+    bool refit=false, justFitted=false;
     bool historyOpen = false;
     size_t historyIndex = 0;
     Object ghostPad;

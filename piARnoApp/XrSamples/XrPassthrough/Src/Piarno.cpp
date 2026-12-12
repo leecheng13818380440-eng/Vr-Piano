@@ -61,6 +61,7 @@ void Piarno::init(const char* dataPath) {
     log(std::string("Home lesson ") + lessonName(introExercise)
         + " notes=" + std::to_string(ghostLesson.noteCount(introExercise)));
     if (dataPath && *dataPath) {
+        ghostLesson.openProfiles(dataPath);
         history.open(std::string(dataPath) + "/history.v1");
         log("History loaded rows=" + std::to_string(history.rows().size()));
         settingsPath = std::string(dataPath) + "/piano-display.v1";
@@ -282,6 +283,10 @@ void Piarno::update() {
                 case E::FiveFingers: introExercise = ghostLesson.hasScore() ? E::LeftFirst : E::ThreeFingers; break;
             }
             log(std::string("Selected lesson ") + lessonName(introExercise));
+        } else if (focused && rightTriggerEdge) {
+            refit=true;
+            if (keyboardAligned) beginIntroLesson();
+            else { introPage=IntroPage::Align; startCalibration(); }
         } else if (focused && (shortX || calibrationEdge || (playEdge && !keyboardAligned))) {
             introPage = IntroPage::Align;
             startCalibration();
@@ -410,6 +415,9 @@ void Piarno::update() {
         if (!keyboardAligned) {
             introPage = IntroPage::Align;
             startCalibration();
+        } else if (ghostLesson.fitting()) {
+            beginGhost(introExercise);
+            log("Hand fit skipped");
         } else if (ghostLesson.phase() == ghost::Phase::Complete) {
             beginIntroLesson();
         }
@@ -607,12 +615,18 @@ void Piarno::showIntroHome() {
     calibrationCursor.reset();
     helpOpen = false;
     isPaused = true;
+    refit=false;
     log("Beginner home opened");
 }
 
 void Piarno::beginIntroLesson() {
     introPage = IntroPage::Lesson;
     beginGhost(introExercise);
+    if (refit || !ghostLesson.fitted()) {
+        ghostLesson.beginFit();
+        log("Hand fit started");
+    }
+    refit=false;
     log(std::string("Beginner lesson started ") + lessonName(introExercise));
 }
 
@@ -620,6 +634,7 @@ void Piarno::beginGhost(ghost::Exercise exercise) {
     isPaused = true;
     demoKey = -1;
     engine->hands.demo.update(false, false, 0, true);
+    justFitted=false;
     ghostLesson.start(exercise);
     log("Ghost lesson started, aligned=" + std::to_string(keyboardAligned)
         + " notes=" + std::to_string(ghostLesson.noteCount()));
@@ -748,7 +763,12 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
         key.scl.x * pianoScene.scl.x / 2, key.scl.y * pianoScene.scl.z / 2};
     const auto tips = ready && phase == ghost::Phase::Follow
         ? hands.lessonFingertips(ghostLesson.leftHand(), worldFromPiano.InvertedHomogeneousTransform()) : ghost::Tips{};
-    if (const auto result = ghostLesson.update({now, dt, ready, online, reset, footprint, tips, changes})) {
+    const bool wasFit=ghostLesson.fitting();
+    const auto fitStep=ghostLesson.step();
+    const auto pose=ready && phase==ghost::Phase::Follow && (wasFit || ghostLesson.fitted())
+        ? hands.lessonPose(ghostLesson.leftHand(),worldFromPiano.InvertedHomogeneousTransform())
+        : handfit::Pose{};
+    if (const auto result = ghostLesson.update({now, dt, ready, online, reset, footprint, tips, changes, pose})) {
         const auto trackedTips = std::count_if(tips.begin(), tips.end(),
             [](const auto& tip) { return tip.has_value(); });
         std::ostringstream detail;
@@ -786,6 +806,12 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
             }
             log(line.str());
         }
+    }
+    if (wasFit && !ghostLesson.fitting()) {
+        justFitted=true;
+        log(ghostLesson.fitSaved() ? "Hand fit saved" : "Hand fit memory only");
+    } else if (wasFit && fitStep!=ghostLesson.step()) {
+        log("Hand fit accepted "+std::to_string(ghostLesson.step()));
     }
     if (phase == ghost::Phase::Follow && ghostLesson.phase() == ghost::Phase::Complete) {
         history.finish(ghostLesson, std::time(nullptr));
@@ -828,7 +854,7 @@ void Piarno::renderIntroHome() {
     renderPanel(std::string(lessonName(introExercise)) + "    "
         + std::to_string(ghostLesson.noteCount(introExercise)) + " 个音",
         {keyboardAligned ? "右手柄 A 看示范并跟练" : "拿起手柄，按右手柄 A 对齐琴键", "左手柄 Y 换练习    按下右摇杆看成绩"},
-        keyboardAligned ? "左手柄 X 重新对齐    右手柄 B 其他功能" : "右手柄 B 其他功能");
+        "首次自动校准手型    右扳机重做手型    B 其他功能");
 }
 
 void Piarno::renderCalibration() {
@@ -1050,6 +1076,14 @@ void Piarno::renderGhost() {
             + "   未看清 " + std::to_string(score.unclear) + "（不扣分）";
         feedbackColor = color{90, 255, 175, 255};
     }
+    if (!setup && ghostLesson.fitting() && online) {
+        const auto v=ghostLesson.result().verdict;
+        status=v==ghost::Verdict::WrongKey ? "手型校准   请弹亮起的白键" :
+               v==ghost::Verdict::FingerUnclear ? "手型校准   露出五指，抬指再弹" :
+               "手型校准   放下手柄，跟着亮键慢弹";
+    } else if (!setup && justFitted && phase==ghost::Phase::Watch) {
+        status=ghostLesson.fitSaved() ? "手型已保存   请看示范" : "本次手型已生效   请看示范";
+    }
     const vec3 tilt = pianoScene.rot + vec3{-.63f, 0, 0};
     if (!setup && phase == ghost::Phase::Complete) {
         const auto& score = ghostLesson.summary();
@@ -1073,6 +1107,7 @@ void Piarno::renderGhost() {
     }
     if (!setup && phase == ghost::Phase::Complete)
         controls = std::string(history.saved() ? "成绩已保存    " : "保存失败    ") + controls;
+    if (!setup && ghostLesson.fitting()) controls="每指弹一次    A 跳过校准    B 返回首页";
     engine->renderText(controls,
         thumbKey.globalPos(vec3{thumbKey.pos.x, .04f, -.103f}),
         {.015f, .018f, .015f}, tilt, color{205, 217, 240, 255});

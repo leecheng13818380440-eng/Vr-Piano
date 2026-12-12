@@ -83,6 +83,19 @@ void HandTracking::update(XrSpace space, XrTime time) {
     }
 }
 
+handfit::Pose HandTracking::lessonPose(bool left, const OVR::Matrix4f& pianoFromWorld) const {
+    const auto& hand=hands[left ? 0 : 1];
+    if (!hand.visible) return {};
+    handfit::Joints points;
+    static_assert(XR_HAND_JOINT_COUNT_EXT == 26);
+    for (int i=0;i<26;++i) {
+        const auto& joint=hand.joints[i];
+        if (!valid(joint) || (i>=5 && i%5==0 && !tracked(joint))) return {};
+        points[i]=pianoFromWorld.Transform(position(joint));
+    }
+    return handfit::pose(points);
+}
+
 ghost::Tips HandTracking::lessonFingertips(bool left, const OVR::Matrix4f& pianoFromWorld) const {
     ghost::Tips tips{};
     const auto& hand = hands[left ? 0 : 1];

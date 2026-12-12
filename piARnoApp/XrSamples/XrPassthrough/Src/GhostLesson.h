@@ -2,6 +2,7 @@
 
 #include "OVR_Math.h"
 #include "WaitGate.h"
+#include "HandFit.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -63,7 +64,7 @@ struct Key {
 
 enum class Phase { Off, Watch, Follow, Complete };
 enum class Verdict { None, WrongKey, WrongFinger, FingerUnclear, Match };
-enum class Evidence { None, Midi, Tracking, OutsideKey, WeakMotion, Ambiguous, Contact, ThumbMotion, StableMotion, LeftStroke, PinkyOnset, RingStroke };
+enum class Evidence { None, Midi, Tracking, OutsideKey, WeakMotion, Ambiguous, Contact, ThumbMotion, StableMotion, LeftStroke, PinkyOnset, RingStroke, Personal };
 
 inline const char* name(Phase phase) {
     switch (phase) {
@@ -91,6 +92,7 @@ inline const char* name(Evidence evidence) {
         case Evidence::OutsideKey: return "outside_key";
         case Evidence::WeakMotion: return "weak_motion";
         case Evidence::Ambiguous: return "multiple_fingers";
+        case Evidence::Personal: return "personal";
         case Evidence::RingStroke: return "ring_stroke";
         case Evidence::PinkyOnset: return "pinky_onset";
         case Evidence::LeftStroke: return "left_stroke";
@@ -141,6 +143,7 @@ public:
         Key key;
         const Tips& tips;
         const std::vector<practice::Change>& changes;
+        handfit::Pose pose{};
     };
 
     explicit Lesson(Exercise exercise = Exercise::ThreeFingers) : exercise_(exercise) {}
@@ -173,7 +176,22 @@ public:
         phase_ = Phase::Watch;
     }
 
+    void openProfiles(const std::string& base) {
+        paths = {base+"/right-hand.v1", base+"/left-hand.v1"};
+        for(int i=0;i<2;++i) profiles[i].read(paths[i]);
+    }
+    bool fitting() const { return fit; }
+    bool fitted() const { return profiles[leftHand()].ready; }
+    bool fitSaved() const { return stored; }
+    void beginFit() {
+        if (!active()) return;
+        start(exercise_);
+        fit=true;
+        draft={};
+        phase_=Phase::Follow;
+    }
     void stop() {
+        fit=false;
         phase_ = Phase::Off;
         elapsed_ = 0;
         step_ = 0;
@@ -187,7 +205,7 @@ public:
     Phase phase() const { return phase_; }
     bool active() const { return phase_ != Phase::Off; }
     Exercise exercise() const { return exercise_; }
-    size_t noteCount() const { return noteCount(exercise_); }
+    size_t noteCount() const { return fit ? 5 : noteCount(exercise_); }
     size_t noteCount(Exercise mode) const {
         switch (mode) {
             case Exercise::LeftFirst:
@@ -249,7 +267,7 @@ public:
             return {};
         }
 
-        samples_.push_back({input.time, input.tips});
+        samples_.push_back({input.time, input.tips, input.pose});
         while (samples_.front().time < input.time - historySeconds)
             samples_.pop_front();
         const auto& expected = currentNote();
@@ -271,7 +289,38 @@ public:
         }
 
         if (!pending_ || input.time < *pending_ + settleSeconds) return {};
-        const auto contact = identifyFinger(input.key, *pending_);
+        const auto stroke = (fit || fitted()) ?
+            handfit::Stroke::measure(samples_, *pending_, input.key) : std::nullopt;
+        if (fit) {
+            const int f=expected.finger-1;
+            clearInput();
+            if (!stroke || !stroke->plausible(f,input.key)) {
+                last_={Verdict::FingerUnclear,expected.midi,expected,0,Evidence::Tracking,{}};
+                return {};
+            }
+            draft.strokes[f]=*stroke;
+            last_={};
+            elapsed_=0;
+            if (++step_==5) {
+                draft.ready=true;
+                profiles[leftHand()]=draft;
+                stored=draft.write(paths[leftHand()]);
+                start(exercise_);
+            }
+            return {};
+        }
+        auto contact = identifyFinger(input.key, *pending_);
+        if (stroke) {
+            const int personal=profiles[leftHand()].infer(*stroke,input.key);
+            const bool pair = (personal==4 && contact.finger==5) ||
+                              (personal==5 && contact.finger==4);
+            if (personal && (!contact.finger || pair)) {
+                // Preserve a clearly centred competing fingertip.
+                if (pair && std::abs(stroke->d[contact.finger-1].x)<input.key.halfWidth*.6f)
+                    contact={0,Evidence::Ambiguous,contact.nearest};
+                else contact={personal,Evidence::Personal,contact.nearest};
+            }
+        }
         if (expected.finger == 1 || expected.finger == 5 || contact.finger != expected.finger) {
             for (const auto& sample : samples_) {
                 const double t = sample.time - *pending_;
@@ -307,8 +356,13 @@ private:
     struct Sample {
         double time;
         Tips tips;
+        handfit::Pose pose;
     };
 
+    bool fit=false, stored=false;
+    std::array<handfit::Profile,2> profiles{};
+    std::array<std::string,2> paths{};
+    handfit::Profile draft{};
     std::deque<Sample> samples_;
     std::optional<double> pending_;
     Score score_;
@@ -358,6 +412,9 @@ private:
     }
 
     const Note& currentNote() const {
+        static const Note leftFit[]={{48,5},{50,4},{52,3},{53,2},{55,1}};
+        static const Note rightFit[]={{60,1},{62,2},{64,3},{65,4},{67,5}};
+        if (fit) return leftHand() ? leftFit[step_] : rightFit[step_];
         if (exercise_ == Exercise::ThreeFingers) return threeFingerPhrase[step_];
         if (exercise_ == Exercise::FiveFingers) return fiveFingerPhrase[step_];
         const bool second = exercise_ == Exercise::Second || exercise_ == Exercise::LeftSecond;

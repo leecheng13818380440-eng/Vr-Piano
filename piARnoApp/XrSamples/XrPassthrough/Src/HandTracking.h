@@ -10,6 +10,7 @@ class HandTracking {
 public:
     void init(XrInstance instance, XrSession session, bool extension, bool supported);
     void update(XrSpace space, XrTime time);
+    handfit::Pose lessonPose(bool left, const OVR::Matrix4f& pianoFromWorld) const;
     ghost::Tips lessonFingertips(bool left, const OVR::Matrix4f& pianoFromWorld) const;
     FingerDemo demo;
     OVR::Matrix4f demoTransform;
