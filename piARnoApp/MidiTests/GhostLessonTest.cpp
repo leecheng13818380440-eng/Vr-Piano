@@ -125,6 +125,23 @@ ghost::Result highThumb(float x, float height, float drop, bool common = false,
     return *result;
 }
 
+ghost::Result leftTest(int finger, bool together, bool adjacent, bool hidden, float height) {
+    Practice t;
+    assert(t.lesson.loadScore("64 3 1 | 60 1 1"));
+    t.watch(Exercise::LeftFirst);
+    ghost::Tips tips;
+    for (int i = 0; i < 5; ++i)
+        tips[i] = OVR::Vector3f{-.0944f + .024f * (finger-1-i), height + .018f, .05f};
+    if (adjacent) tips[0]->x = -.0944f;
+    for (int i = 0; i < 8; ++i) assert(!t.frame(.016, tips));
+    for (int i = 0; i < 5; ++i)
+        if (together || i == finger-1) tips[i]->y = height;
+    if (hidden) tips[2].reset();
+    assert(!t.frame(.012, tips, {{52, true, t.time + .012}}));
+    for (int i = 0; i < 4; ++i) assert(!t.frame(.016, tips));
+    return t.frame(.016, tips).value();
+}
+
 void checkCourse(const std::string& text) {
     ghost::Score score;
     assert(!score.load("60 1 1 | 62 1 1"));
@@ -271,6 +288,13 @@ int main(int argc, char** argv) {
     assert(checkMotion(.0012f, 4, -1, true, false).verdict == Verdict::FingerUnclear);
     assert(checkMotion(.0005f, 4, -1, false, false).verdict == Verdict::FingerUnclear);
     assert(checkMotion(.0012f, 4, 3, false, false).verdict == Verdict::FingerUnclear);
+    const auto raised = leftTest(3, false, false, false, .052f);
+    assert(raised.verdict == Verdict::Match && raised.evidence == Evidence::LeftStroke);
+    assert(leftTest(4, false, false, false, .052f).verdict == Verdict::WrongFinger);
+    assert(leftTest(3, true, false, false, .052f).verdict == Verdict::FingerUnclear);
+    assert(leftTest(3, false, true, false, .052f).verdict == Verdict::FingerUnclear);
+    assert(leftTest(3, false, false, true, .052f).verdict == Verdict::FingerUnclear);
+    assert(leftTest(3, false, false, false, .065f).verdict == Verdict::FingerUnclear);
     auto lightThumb = highThumb(-.003f, .037f, .0015f);
     assert(lightThumb.verdict == Verdict::Match && lightThumb.evidence == Evidence::ThumbMotion);
     assert(highThumb(.008f, .045f, .012f).verdict == Verdict::Match);

@@ -63,7 +63,7 @@ struct Key {
 
 enum class Phase { Off, Watch, Follow, Complete };
 enum class Verdict { None, WrongKey, WrongFinger, FingerUnclear, Match };
-enum class Evidence { None, Midi, Tracking, OutsideKey, WeakMotion, Ambiguous, Contact, ThumbMotion, StableMotion };
+enum class Evidence { None, Midi, Tracking, OutsideKey, WeakMotion, Ambiguous, Contact, ThumbMotion, StableMotion, LeftStroke };
 
 inline const char* name(Phase phase) {
     switch (phase) {
@@ -91,6 +91,7 @@ inline const char* name(Evidence evidence) {
         case Evidence::OutsideKey: return "outside_key";
         case Evidence::WeakMotion: return "weak_motion";
         case Evidence::Ambiguous: return "multiple_fingers";
+        case Evidence::LeftStroke: return "left_stroke";
         case Evidence::StableMotion: return "stable_motion";
         case Evidence::ThumbMotion: return "thumb_motion";
         case Evidence::Contact: return "contact";
@@ -413,6 +414,45 @@ private:
         return qualified;
     }
 
+    // A raised left fingertip estimate can cross the MIDI onset before
+    // reaching the standard contact band. Require a distinct local stroke.
+    bool leftStroke(const Key& key, double strike, size_t f) const {
+        int run = 0;
+        double last = 0;
+        bool found = false;
+        for (const auto& frame : samples_) {
+            if (frame.time < strike - .040 || frame.time > strike + settleSeconds) continue;
+            for (size_t i = 0; i < frame.tips.size(); ++i) {
+                if (!frame.tips[i] || (i != f &&
+                    std::abs(frame.tips[i]->x - key.x) < key.halfWidth + .003f))
+                    return false;
+            }
+            const auto& tip = *frame.tips[f];
+            int support = 0;
+            if (std::abs(tip.x - key.x) <= key.halfWidth &&
+                std::abs(tip.z - key.z) <= key.halfDepth + .006f &&
+                tip.y >= -.018f && tip.y <= .062f) {
+                for (const auto& prior : samples_) {
+                    if (prior.time > std::min(strike, frame.time - .022)) break;
+                    if (prior.time < strike - .14 || !prior.tips[f]) continue;
+                    const auto delta = *prior.tips[f] - tip;
+                    if (std::abs(delta.x) > .016f || delta.y < .008f) continue;
+                    int peers = 0;
+                    for (size_t i = 0; i < frame.tips.size(); ++i) {
+                        if (i == f || !prior.tips[i]) continue;
+                        if (delta.y - (prior.tips[i]->y - frame.tips[i]->y) >= .004f) ++peers;
+                    }
+                    if (peers >= 3 && ++support == 2) break;
+                }
+            }
+            if (support < 2 || frame.time - last > .025) run = 0;
+            if (support < 2) continue;
+            last = frame.time;
+            if (++run >= 2 && frame.time >= strike) found = true;
+        }
+        return found;
+    }
+
     Contact identifyFinger(const Key& key, double strike) const {
         // Use a common, headset-local clock even for MIDI forwarded over Wi-Fi.
         constexpr float widthTolerance = .007f;
@@ -548,6 +588,11 @@ private:
             for (size_t f : {size_t(0), size_t(4)})
                 if (stableMotion(key, strike, f))
                     return {static_cast<int>(f) + 1, Evidence::StableMotion, nearest};
+        }
+        if (!chosen && leftHand()) {
+            for (size_t f = 0; f < Tips{}.size(); ++f)
+                if (leftStroke(key, strike, f))
+                    return {static_cast<int>(f) + 1, Evidence::LeftStroke, nearest};
         }
         if (!tipNearKey) return {0, Evidence::OutsideKey, nearest};
         if (!chosen) return {0, Evidence::WeakMotion, nearest};
