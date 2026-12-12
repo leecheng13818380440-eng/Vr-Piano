@@ -1,4 +1,4 @@
-#include "../XrSamples/XrPassthrough/Src/GhostLesson.h"
+#include "../XrSamples/XrPassthrough/Src/LessonHistory.h"
 #include <cassert>
 #include <iostream>
 
@@ -88,5 +88,75 @@ int main(int argc,char** argv) {
         assert(again.lesson.result().evidence==Evidence::Personal);
         assert(again.lesson.step()==1);
     }
+    for (bool strict : {false,true}) {
+        Lesson l;
+        l.practiceMode(strict);
+        l.start(Exercise::ThreeFingers);
+        const Key key{0,0,.0118f,.076f};
+        auto tick=[&](double t,int note=0) {
+            std::vector<practice::Change> events;
+            if (note) events.push_back({note,true,t});
+            return l.update({t,t==10?10.:.014,true,true,false,key,{},events});
+        };
+        tick(10);
+        assert(tick(10.2,62)->verdict==Verdict::WrongKey && l.step()==0);
+        tick(11,60);
+        assert(!tick(11.080) && l.checkingFinger());
+        assert(tick(11.120)->verdict==Verdict::FingerUnclear);
+        assert(l.step()==(strict?0:1) && !l.summary().firstCorrect);
+        if (!strict) {
+            tick(12,62);
+            assert(!tick(12.08));
+            assert(tick(12.10,64)->verdict==Verdict::FingerUnclear);
+            tick(12.12);
+            assert(tick(12.22)->verdict==Verdict::FingerUnclear && l.step()==3);
+            tick(13,62); tick(13.13);
+            tick(14,60); tick(14.13);
+            assert(l.phase()==Phase::Complete && l.summary().unclear==5);
+            assert(!l.summary().direct && !l.summary().adapted);
+            History history;
+            const auto path=std::string(argv[1])+"/mode.txt";
+            history.open(path);
+            history.finish(l,100);
+            history.open(path);
+            assert(history.rows().size()==1 && history.rows().front().normal);
+            assert(history.encode().find("normal")==std::string::npos);
+        }
+        Rig r;
+        r.lesson.practiceMode(strict);
+        r.lesson.start(Exercise::ThreeFingers);
+        r.lesson.update({10,10,true,true,false,r.key,{},{}});
+        r.play(60,2,false,false,false,.040f);
+        assert(r.lesson.result().verdict==Verdict::WrongFinger);
+        assert(r.lesson.step()==(strict?0:1) && r.lesson.summary().wrongFingers==1);
+        r.play(strict?60:62,strict?1:2,false,false,false,.040f);
+        assert(r.lesson.summary().direct==(strict?0:1));
+    }
+    Rig trained;
+    trained.lesson.openProfiles(argv[1]);
+    trained.lesson.practiceMode(false);
+    trained.lesson.start(Exercise::ThreeFingers);
+    trained.lesson.update({10,10,true,true,false,trained.key,{},{}});
+    trained.play(60,1,false,false,false,.043f);
+    assert(trained.lesson.summary().adapted==1);
+    trained.play(62,3,false,false,false,.043f);
+    assert(trained.lesson.summary().adapted==1);
+    // Delayed contact is observed only when the initial decision is unclear.
+    Lesson slow;
+    slow.practiceMode(true);
+    slow.start(Exercise::ThreeFingers);
+    const Key footprint{0,0,.0118f,.076f};
+    slow.update({10,10,true,true,false,footprint,{},{}});
+    for(int i=-8;i<=12;++i){
+        Tips t{};
+        for(int f=0;f<5;++f) t[f]=OVR::Vector3f{f*.025f,.045f,.040f};
+        if(i>=8) t[0]->y=.010f;
+        std::vector<practice::Change> midi;
+        if(!i) midi.push_back({60,true,11});
+        slow.update({11+i*.01,.010,true,true,false,footprint,t,midi});
+        if(i==7) assert(slow.step()==0);
+    }
+    assert(slow.step()==1 && slow.result().verdict==Verdict::Match);
+    std::cout<<"PASS normal/strict, history, queued note, learning guard and late contact\n";
     std::cout<<"PASS hand fit: left/right, lost joints, MIDI, shared motion, cancel, persistence, wrong finger\n";
 }

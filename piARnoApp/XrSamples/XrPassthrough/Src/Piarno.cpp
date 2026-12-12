@@ -62,6 +62,8 @@ void Piarno::init(const char* dataPath) {
         + " notes=" + std::to_string(ghostLesson.noteCount(introExercise)));
     if (dataPath && *dataPath) {
         ghostLesson.openProfiles(dataPath);
+        log("Hand profiles left="+std::to_string(ghostLesson.hasProfile(true))+
+            " right="+std::to_string(ghostLesson.hasProfile(false)));
         history.open(std::string(dataPath) + "/history.v1");
         log("History loaded rows=" + std::to_string(history.rows().size()));
         settingsPath = std::string(dataPath) + "/piano-display.v1";
@@ -189,6 +191,9 @@ void Piarno::update() {
     const bool x=engine->isButtonPressed(IO::xButton);
     const bool y=engine->isButtonPressed(IO::yButton);
     const bool rightTrigger = engine->isButtonPressed(IO::rightTrigger);
+    const bool modeTrigger=engine->isButtonPressed(IO::leftTrigger);
+    const bool modeEdge=modeTrigger && !prevModeTrigger;
+    prevModeTrigger=modeTrigger;
     const bool rightTriggerEdge = rightTrigger && !prevRightTrigger;
     prevRightTrigger = rightTrigger;
     const bool playEdge=a && !prevA, flipEdge=b && !prevB;
@@ -283,7 +288,10 @@ void Piarno::update() {
                 case E::FiveFingers: introExercise = ghostLesson.hasScore() ? E::LeftFirst : E::ThreeFingers; break;
             }
             log(std::string("Selected lesson ") + lessonName(introExercise));
-        } else if (focused && rightTriggerEdge) {
+        } else if (focused && modeEdge && !rightTrigger) {
+            strictPractice=!strictPractice;
+            log(strictPractice ? "Practice strict" : "Practice normal");
+        } else if (focused && rightTriggerEdge && !modeTrigger) {
             refit=true;
             if (keyboardAligned) beginIntroLesson();
             else { introPage=IntroPage::Align; startCalibration(); }
@@ -635,6 +643,7 @@ void Piarno::beginGhost(ghost::Exercise exercise) {
     demoKey = -1;
     engine->hands.demo.update(false, false, 0, true);
     justFitted=false;
+    ghostLesson.practiceMode(strictPractice);
     ghostLesson.start(exercise);
     log("Ghost lesson started, aligned=" + std::to_string(keyboardAligned)
         + " notes=" + std::to_string(ghostLesson.noteCount()));
@@ -787,7 +796,8 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
         detail << " done=" << ghostLesson.step() << " first=" << score.firstCorrect
                << " wrongKeys=" << score.wrongKeys << " wrongFingers=" << score.wrongFingers
                << " unclear=" << score.unclear << " reviewFinger=" << score.reviewFinger();
-        detail << " direct=" << score.direct;
+        detail << " direct=" << score.direct << " adapted=" << score.adapted
+               << " extended=" << (result->verdict!=ghost::Verdict::WrongKey && ghostLesson.observedLonger());
         log(detail.str());
         // Emit only per-strike, keyboard-relative data. Split at eight frames
         // so even dense 120 Hz samples fit in Android log entries.
@@ -814,6 +824,9 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
         log("Hand fit accepted "+std::to_string(ghostLesson.step()));
     }
     if (phase == ghost::Phase::Follow && ghostLesson.phase() == ghost::Phase::Complete) {
+        log(std::string("Practice end mode=")+(ghostLesson.strict()?"strict":"normal")+
+            " adapted="+std::to_string(ghostLesson.summary().adapted)+
+            " profileSaved="+std::to_string(ghostLesson.fitSaved()));
         history.finish(ghostLesson, std::time(nullptr));
         log(std::string(history.saved() ? "History saved rows=" : "History write failed rows=")
             + std::to_string(history.rows().size()));
@@ -847,13 +860,15 @@ void Piarno::renderIntroHome() {
             "首次正确 " + std::to_string(r.first) + total + "    一次通过 " + std::to_string(r.direct) + total,
             "错键 " + std::to_string(r.keys) + "    错指 " + std::to_string(r.fingers)
                 + "    未看清 " + std::to_string(r.unclear),
-            "一次通过只统计无需重弹的音"},
+            r.normal ? "普通跟练   未看清不算指法正确" : "严格跟练   指法正确才继续"},
             "A 往前查    左 Y 往后查    B 返回首页");
         return;
     }
-    renderPanel(std::string(lessonName(introExercise)) + "    "
+    renderPanel(std::string(strictPractice ? "严格  " : "普通  ") + lessonName(introExercise) + "  "
         + std::to_string(ghostLesson.noteCount(introExercise)) + " 个音",
-        {keyboardAligned ? "右手柄 A 看示范并跟练" : "拿起手柄，按右手柄 A 对齐琴键", "左手柄 Y 换练习    按下右摇杆看成绩"},
+        {keyboardAligned ? "右手柄 A 看示范并跟练" : "右手柄 A 对齐琴键",
+         strictPractice ? "指法正确才继续    左扳机换普通" : "弹对琴键就继续    左扳机换严格",
+         "左 Y 换练习    按下右摇杆看成绩"},
         "首次自动校准手型    右扳机重做手型    B 其他功能");
 }
 
@@ -1045,7 +1060,9 @@ void Piarno::renderGhost() {
                     feedbackColor = color{90, 255, 175, 255};
                     break;
                 case ghost::Verdict::FingerUnclear:
-                    if (result.evidence == ghost::Evidence::OutsideKey)
+                    if (!ghostLesson.strict())
+                        status = "键对了，指法未确认，继续弹";
+                    else if (result.evidence == ghost::Evidence::OutsideKey)
                         status = "指尖偏离亮键，请检查对齐";
                     else if (result.evidence == ghost::Evidence::WeakMotion)
                         status = "没看清下压，请抬指再弹";
@@ -1057,7 +1074,7 @@ void Piarno::renderGhost() {
                     break;
                 case ghost::Verdict::WrongFinger:
                     status = std::string("键对了，用了") + fingerName(result.finger)
-                        + "，请换" + fingerName(target->finger);
+                        + (ghostLesson.strict() ? "，请换" : "，建议用") + fingerName(result.expected.finger);
                     feedbackColor = color{255, 181, 80, 255};
                     break;
                 case ghost::Verdict::WrongKey:
@@ -1073,7 +1090,7 @@ void Piarno::renderGhost() {
         status = "完成 " + noteCount + "/" + noteCount + "    首次正确 "
             + std::to_string(score.firstCorrect) + "/" + noteCount;
         cue = "错键 " + std::to_string(score.wrongKeys) + "   错指 " + std::to_string(score.wrongFingers)
-            + "   未看清 " + std::to_string(score.unclear) + "（不扣分）";
+            + "   未看清 " + std::to_string(score.unclear);
         feedbackColor = color{90, 255, 175, 255};
     }
     if (!setup && ghostLesson.fitting() && online) {
@@ -1089,7 +1106,8 @@ void Piarno::renderGhost() {
         const auto& score = ghostLesson.summary();
         const int finger = score.reviewFinger();
         const std::string advice = finger ? "再练一次，注意" + hand + fingerName(finger)
-            : score.wrongKeys ? "再练一次，看准亮键再弹" : "琴键和指法都对了";
+            : score.wrongKeys ? "再练一次，看准亮键再弹"
+            : score.unclear && !ghostLesson.strict() ? "琴键正确，部分指法未确认" : "琴键和指法都对了";
         engine->renderText(advice, thumbKey.globalPos(vec3{thumbKey.pos.x, .164f, -.18f}),
             {.021f, .025f, .021f}, tilt, color{255, 228, 155, 255});
     }
@@ -1107,6 +1125,8 @@ void Piarno::renderGhost() {
     }
     if (!setup && phase == ghost::Phase::Complete)
         controls = std::string(history.saved() ? "成绩已保存    " : "保存失败    ") + controls;
+    if (!setup && !ghostLesson.fitting())
+        controls=std::string(ghostLesson.strict()?"严格   ":"普通   ")+controls;
     if (!setup && ghostLesson.fitting()) controls="每指弹一次    A 跳过校准    B 返回首页";
     engine->renderText(controls,
         thumbKey.globalPos(vec3{thumbKey.pos.x, .04f, -.103f}),

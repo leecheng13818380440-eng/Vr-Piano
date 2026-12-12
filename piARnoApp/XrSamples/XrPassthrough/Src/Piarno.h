@@ -165,6 +165,7 @@ private:
     bool savedSize = false;
     int keyVisibility = 2;
     std::string settingsPath;
+    bool strictPractice=false, prevModeTrigger=false;
     bool prevRightTrigger = false, prevMenu = false, prevY = false;
     bool calibrationTriggerArmed = false;
     bool visibilityStickCentered = false;

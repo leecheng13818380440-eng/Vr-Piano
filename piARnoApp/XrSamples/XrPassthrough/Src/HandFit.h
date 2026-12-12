@@ -42,13 +42,13 @@ struct Stroke {
     std::array<Digit,5> d{};
     // Average the approach and landing separately to suppress isolated spikes.
     template<class Frames, class Key>
-    static std::optional<Stroke> measure(const Frames& frames, double hit, const Key& key) {
+    static std::optional<Stroke> measure(const Frames& frames, double hit, const Key& key, double window=.070) {
         Stroke pre, post;
         int a=0,b=0;
         double last=-1;
         for (const auto& frame : frames) {
             const double t=frame.time-hit;
-            if (t < -.14 || t > .070) continue;
+            if (t < -.14 || t > window) continue;
             const auto& p=frame.pose;
             if (!p.valid) {
                 if (t >= -.025) return {};
@@ -114,8 +114,22 @@ struct Profile {
         out.close();
         return out && std::rename((path+".tmp").c_str(),path.c_str())==0;
     }
+    // Slow bounded update of the demonstrated digit and its neighbour movements.
+    void blend(int finger,const Stroke& live) {
+        auto& ref=strokes[finger-1];
+        for (int i=0;i<5;++i) {
+            auto& r=ref.d[i];
+            const auto& p=live.d[i];
+            auto adjust=[](float& a,float b) { a+=.08f*std::clamp(b-a,-.010f,.010f); };
+            if (i==finger-1) {
+                adjust(r.x,p.x); adjust(r.y,p.y); adjust(r.z,p.z); adjust(r.flex,p.flex);
+            }
+            adjust(r.drop,p.drop);
+        }
+    }
     // Compare with every demonstrated digit, never use the lesson's answer.
-    template<class Key> int infer(const Stroke& live,const Key& key) const {
+    template<class Key> int infer(const Stroke& live,const Key& key, bool* confident=nullptr) const {
+        if (confident) *confident=false;
         if (!ready) return 0;
         float best=1000,second=1000;
         int winner=-1;
@@ -133,6 +147,8 @@ struct Profile {
             else second=std::min(second,cost);
         }
         if(winner<0 || best>5.f || second-best<1.f || !live.plausible(winner,key)) return 0;
+        if (confident) *confident=best<3.2f && second-best>1.8f &&
+            std::abs(live.d[winner].x)<key.halfWidth*.75f && live.d[winner].drop>.005f;
         return winner+1;
     }
 };

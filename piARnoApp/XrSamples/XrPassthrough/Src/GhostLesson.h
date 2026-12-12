@@ -119,6 +119,7 @@ struct Result {
 };
 
 struct Summary {
+    int adapted = 0;
     int firstCorrect = 0;
     int direct = 0; // No retry, including tracking retries.
     int wrongKeys = 0;
@@ -180,8 +181,15 @@ public:
         paths = {base+"/right-hand.v1", base+"/left-hand.v1"};
         for(int i=0;i<2;++i) profiles[i].read(paths[i]);
     }
+    void practiceMode(bool requireFinger) {
+        strict_=requireFinger;
+        extended_=true;
+    }
+    bool strict() const { return strict_; }
     bool fitting() const { return fit; }
-    bool fitted() const { return profiles[leftHand()].ready; }
+    bool hasProfile(bool left) const { return profiles[left].ready; }
+    bool fitted() const { return hasProfile(leftHand()); }
+    bool observedLonger() const { return settleSeconds>.070; }
     bool fitSaved() const { return stored; }
     void beginFit() {
         if (!active()) return;
@@ -275,22 +283,32 @@ public:
             const auto currentStrike = [&](const auto& change) {
                 return change.down && change.receivedAt >= input.time - historySeconds;
             };
-            // Reject any extra strike in this MIDI batch before considering a match.
-            for (const auto& change : input.changes) {
-                if (currentStrike(change) && change.note != expected.midi) {
-                    pending_.reset();
-                    return report(Verdict::WrongKey, change.note, 0, Evidence::Midi);
+            // A new onset during the extra frames belongs to the next decision.
+            // Finish this one without borrowing motion from the new strike.
+            for (const auto& change:input.changes)
+                if (currentStrike(change)) queued_.push_back(change);
+            while (!queued_.empty() && !currentStrike(queued_.front())) queued_.pop_front();
+            const bool stopEarly=pending_ && !queued_.empty() &&
+                queued_.front().receivedAt>=*pending_+.070 && extended_ && !fit;
+            if (!stopEarly) {
+                for (const auto& change:queued_) {
+                    if (change.note != expected.midi) {
+                        const int played=change.note;
+                        pending_.reset();
+                        queued_.clear();
+                        return report(Verdict::WrongKey, played, 0, Evidence::Midi);
+                    }
                 }
-            }
-            for (const auto& change : input.changes) {
-                if (currentStrike(change) && !pending_)
-                    pending_ = change.receivedAt;
+                if (!pending_ && !queued_.empty()) pending_=queued_.front().receivedAt;
+                queued_.clear();
             }
         }
 
-        if (!pending_ || input.time < *pending_ + settleSeconds) return {};
+        if (!pending_ || input.time < *pending_ + .070) return {};
+        const bool delayed=extended_ && !fit && queued_.empty() && input.time>=*pending_+.115;
+        settleSeconds=delayed ? .115 : .070;
         const auto stroke = (fit || fitted()) ?
-            handfit::Stroke::measure(samples_, *pending_, input.key) : std::nullopt;
+            handfit::Stroke::measure(samples_, *pending_, input.key, settleSeconds) : std::nullopt;
         if (fit) {
             const int f=expected.finger-1;
             clearInput();
@@ -310,8 +328,12 @@ public:
             return {};
         }
         auto contact = identifyFinger(input.key, *pending_);
+        bool learn=false;
         if (stroke) {
-            const int personal=profiles[leftHand()].infer(*stroke,input.key);
+            bool confident=false;
+            const int personal=profiles[leftHand()].infer(*stroke,input.key,&confident);
+            learn=confident && personal==contact.finger && personal==expected.finger &&
+                contact.evidence==Evidence::Contact && !retried_ && !delayed;
             const bool pair = (personal==4 && contact.finger==5) ||
                               (personal==5 && contact.finger==4);
             if (personal && (!contact.finger || pair)) {
@@ -321,6 +343,7 @@ public:
                 else contact={personal,Evidence::Personal,contact.nearest};
             }
         }
+        if (!contact.finger && extended_ && !delayed && queued_.empty()) return {};
         if (expected.finger == 1 || expected.finger == 5 || contact.finger != expected.finger) {
             for (const auto& sample : samples_) {
                 const double t = sample.time - *pending_;
@@ -332,15 +355,19 @@ public:
             }
         }
         pending_.reset();
-        if (contact.finger == 0)
-            return report(Verdict::FingerUnclear, expected.midi, 0, contact.evidence, contact.nearest);
-        if (contact.finger != expected.finger)
-            return report(Verdict::WrongFinger, expected.midi, contact.finger, contact.evidence, contact.nearest);
-
-        const Result match = report(Verdict::Match, expected.midi, contact.finger, contact.evidence, contact.nearest);
+        const auto verdict=!contact.finger ? Verdict::FingerUnclear :
+            contact.finger==expected.finger ? Verdict::Match : Verdict::WrongFinger;
+        const Result match=report(verdict,expected.midi,contact.finger,contact.evidence,contact.nearest);
+        if (verdict!=Verdict::Match && strict_) return match;
+        if (learn) {
+            profiles[leftHand()].blend(contact.finger,*stroke);
+            ++summary_.adapted;
+        }
+        missedStep_=retried_=false;
         ++step_;
         elapsed_ = 0;
         if (step_ == noteCount()) {
+            if (summary_.adapted) stored=profiles[leftHand()].write(paths[leftHand()]);
             phase_ = Phase::Complete;
             clearInput();
         }
@@ -349,7 +376,9 @@ public:
 
 private:
     static constexpr double secondsPerNote = .85;
-    static constexpr double settleSeconds = .070;
+    bool strict_=true, extended_=false;
+    double settleSeconds=.070;
+    std::deque<practice::Change> queued_;
     static constexpr double historySeconds = .32;
     static constexpr double contactLeadSeconds = .080;
 
@@ -378,6 +407,7 @@ private:
     double elapsed_ = 0;
 
     void clearInput() {
+        queued_.clear();
         samples_.clear();
         pending_.reset();
     }
