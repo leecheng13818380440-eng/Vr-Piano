@@ -172,7 +172,7 @@ void HandTracking::renderSurface(Geometry& mesh) {
         if (!trailLength || (practiceBones && !blend.guide.percent)) return;
         for (int h=0;h<2;++h) {
             if (!(teacherMask & (1<<h))) continue;
-            if (!simulated && (liveMoon ? moonSkin : skin).draw(surface,h,skinTime,skinModel,eye,pressedDigits[h]))
+            if (!simulated && (liveMoon ? moonSkin : skin).draw(surface,h,skinTime,skinModel,eye,pressedDigits[h],fingerLight[h]))
                 surface.wristPath(trail[h],trailLength,h==0);
             else
                 surface.recital(performance[h],trail[h],trailLength,eye,h==0,pressedDigits[h]);
@@ -189,7 +189,12 @@ void HandTracking::renderSurface(Geometry& mesh) {
     if (surface.indices.empty()) return;
     if(practiceBones && recital) {
         for(size_t i=3;i<surface.colors.size();i+=4)
-            surface.colors[i]=uint8_t(surface.colors[i]*blend.guide.teacher(surface.colors[i]>=248));
+            {
+                // Continuous opacity as the highlight moves across the fingertip.
+                float w=std::clamp((surface.colors[i]-180.f)/68.f,0.f,1.f);
+                float gain=blend.guide.teacher(false)*(1-w)+blend.guide.teacher(true)*w;
+                surface.colors[i]=uint8_t(surface.colors[i]*gain);
+            }
     }
     mesh.updateVertices(surface.vertices);
     mesh.updateColors(surface.colors);

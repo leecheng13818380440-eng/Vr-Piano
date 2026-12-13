@@ -594,7 +594,20 @@ void Piarno::update() {
                 tracking.simulated=moonActive;
                 tracking.liveMoon=liveMoon();
                 tracking.skinTime=leap->cursor;
-                for(int h=0;h<2;++h) tracking.pressedDigits[h]=leap->frames[leap->index()].mask[h];
+                const bool waitForKeys=moonPractice.enabled && moonPractice.waiting(leap->cursor);
+                const auto& sample=leap->frames[leap->index()];
+                for(int h=0;h<2;++h) {
+                    tracking.fingerLight[h]=leap->fingerLight(h,waitForKeys);
+                    tracking.pressedDigits[h]=waitForKeys?0:sample.mask[h];
+                }
+                if(waitForKeys) {
+                    // Held notes from earlier groups are not new fingering targets.
+                    const auto target=moonPractice.target();
+                    for(int k=28;k<=100;++k) if(target[k] && sample.finger[k]) {
+                        const int f=sample.finger[k]-1;
+                        tracking.pressedDigits[f/5]|=1u<<(f%5);
+                    }
+                }
                 tracking.skinModel=model*translate({origin,0,0});
                 tracking.trailLength=std::min(10,1+int(leap->cursor/2));
                 for(int h=0;h<2;++h) {

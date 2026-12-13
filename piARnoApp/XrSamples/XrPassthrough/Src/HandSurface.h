@@ -54,8 +54,8 @@ struct HandSurface {
     void recital(const V* p,const V* trail,int trailLength,V eye,bool left,unsigned pressed=0) {
         camera=eye;
         glass=true;
-        const V tint=left ? V{239,184,136} : V{103,193,248};
-        const V band=left ? V{255,182,59} : V{64,242,255};
+        const V tint=left ? V{248,173,204} : V{119,192,252};
+        const V band=left ? V{253,130,189} : V{112,201,255};
         const V w=p[1];
         const V m=(p[7]+p[12]+p[17]+p[22])*.25f;
         V axis=m-w, span=p[22]-p[7];
@@ -86,8 +86,8 @@ struct HandSurface {
                 if(a.LengthSq()<1e-9f) return;
                 a.Normalize();
                 across=a.Cross(tangent).Normalized();
-                const bool active=pressed & (1u<<f);
-                ring(c,across*r,a*(r*.94f),active?(left?V{255,55,147}:V{28,249,238}):tint,active?250:155,join);
+                const bool active=(pressed & (1u<<f)) && (c-p[root+3]).LengthSq()<.000625f;
+                ring(c,across*r,a*(r*.94f),active?(left?V{255,40,121}:V{17,144,255}):tint,active?250:116,join);
             };
             section(p[root]-start*radius,start,.001f,false);
             for(int j=0;j<4;++j) {
@@ -107,10 +107,10 @@ struct HandSurface {
     }
 
     void wristPath(const V* trail,int trailLength,bool left) {
-        const V band=left ? V{255,182,59} : V{64,242,255};
+        const V band=left ? V{253,130,189} : V{112,201,255};
         for(int i=1;i<trailLength;++i) {
             float a=1.f-float(i)/trailLength;
-            link(trail[i-1],trail[i],.0007f+a*.0019f,.0006f+a*.0019f,band,int(204*a));
+            link(trail[i-1],trail[i],.0007f+a*.0019f,.0006f+a*.0019f,band,int(96*a*a));
         }
     }
 

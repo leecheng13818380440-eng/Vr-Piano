@@ -21,6 +21,7 @@ public:
     PracticeLayers blend;
     int teacherMask=3;
     unsigned pressedDigits[2]{};
+    std::array<float,5> fingerLight[2]{};
     double skinTime=0;
     OVR::Matrix4f skinModel;
     OVR::Vector3f performance[2][26]{}, trail[2][10]{}, eye{};

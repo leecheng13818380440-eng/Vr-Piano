@@ -2,6 +2,7 @@
 #include "HandSurface.h"
 #include "ChopinContacts.h"
 #include <cstring>
+#include <array>
 
 // Animated, piano-relative surface samples. See assets/FurElise-NOTICE.txt.
 class RecitalSkin {
@@ -32,7 +33,8 @@ public:
         return true;
     }
 
-    bool draw(HandSurface& mesh,int side,double cursor,const OVR::Matrix4f& model,V eye,unsigned pressed=0) {
+    bool draw(HandSurface& mesh,int side,double cursor,const OVR::Matrix4f& model,V eye,unsigned pressed=0,
+              const std::array<float,5>& approach={}) {
         if(positions.empty()) return false;
         const auto& hand=hands[side];
         const double time=std::clamp(cursor,0.,double(frames-1));
@@ -58,7 +60,11 @@ public:
                 mesh.indices.push_back(uint16_t(base+t[k]));
             }
         }
-        const V tint=side==0 ? V{246,183,122} : V{97,183,249};
+        // Same topology and fingertip landmarks as BakeContacts.py. Restrict
+        // the falloff to the labelled finger so a crossing cannot light its neighbour.
+        constexpr int tip[]={745,317,444,556,673};
+        const V tint=side==0 ? V{248,173,204} : V{119,192,252};
+        const V accent=side==0 ? V{255,40,121}:V{0,105,255};
         const V light=V{-.46f,.83f,-.31f}.Normalized();
         for(size_t i=0;i<count;++i) {
             const auto& v=positions[i];
@@ -75,16 +81,25 @@ public:
             }
             mesh.vertices.insert(mesh.vertices.end(),{v.x,v.y,v.z});
             const int digit=chopin::digits[side][i]-'0';
-            if(digit && (pressed & (1u<<(digit-1)))) {
-                const V accent=side==0 ? V{255,42,132} : V{10,248,230};
-                for(float c:{accent.x,accent.y,accent.z})
-                    mesh.colors.push_back(uint8_t(std::min(255.f,c*(.72f+.29f*diffuse)+rim*114.f)));
-                mesh.colors.push_back(252);
-                continue;
+            const bool down=digit && (pressed & (1u<<(digit-1)));
+            const float level=down?1.f:digit?approach[digit-1]:0.f;
+            float cap=0;
+            if(level>0) {
+                const float dist2=(v-positions[tip[digit-1]]).LengthSq();
+                const float t=std::clamp((.002025f-dist2)/.001241f,0.f,1.f);
+                cap=t*t*(3-2*t);
             }
-            for(float c:{tint.x,tint.y,tint.z})
-                mesh.colors.push_back(uint8_t(std::min(255.f,c*diffuse+17.f+rim*102.f)));
-            mesh.colors.push_back(uint8_t((156.f+rim*79.f)*fade));
+            // Let the colour wrap over the nail when the pad faces the keys.
+            const float weight=level*(.39f+.61f*cap);
+            const float pigment=level*(.72f+.28f*cap);
+            const float shine=rim*74.f+18.f*cap*cap*level;
+            for(int j=0;j<3;++j) {
+                float body=tint[j]*diffuse+20.f;
+                float color=body+(accent[j]*(.82f+.18f*diffuse)-body)*pigment+shine;
+                mesh.colors.push_back(uint8_t(std::clamp(color,0.f,255.f)));
+            }
+            const float baseAlpha=(digit?116.f:84.f)+rim*64.f;
+            mesh.colors.push_back(uint8_t((baseAlpha+(252.f-baseAlpha)*weight)*fade));
         }
         return true;
     }

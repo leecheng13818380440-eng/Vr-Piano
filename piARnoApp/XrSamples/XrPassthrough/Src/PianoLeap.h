@@ -115,6 +115,21 @@ struct PianoLeap {
         const auto& a=frames[i].hand[side][j];
         return a+(frames[k].hand[side][j]-a)*float(f-i);
     }
+    // Source-time envelopes freeze on pause and do not cross the loop boundary.
+    std::array<float,5> fingerLight(int side,bool waiting=false) const {
+        std::array<float,5> light{};
+        if(frames.empty() || gap() || waiting) return light;
+        for(int j=-5;j<=7;++j) {
+            const int i=index()+j;
+            if(!j || i<0 || i>=int(frames.size())) continue;
+            unsigned mask=frames[i].mask[side];
+            const float distance=j>0?float(i-cursor):float(cursor-i-1);
+            const float w=std::clamp(1-distance/(j>0?7.f:5.f),0.f,1.f);
+            const float strength=(j>0?.36f:.52f)*w*w*(3-2*w);
+            for(int f=0;f<5;++f) if(mask&(1u<<f)) light[f]=std::max(light[f],strength);
+        }
+        return light;
+    }
     bool jump() const {
         // Lead into the two large leftward leaps at frames 108 and 228.
         // Keep the cue steady across the approach, landing and release.

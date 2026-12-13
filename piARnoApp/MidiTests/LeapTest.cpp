@@ -64,11 +64,15 @@ int main(int argc, char** argv) {
         mesh.clear();
         if(argc==3) {
             for(int h=0;h<2;++h)
-                assert(skin.draw(mesh,h,clip.cursor,OVR::Matrix4f::Identity(),{0,.43f,.46f},active[h]));
+                assert(skin.draw(mesh,h,clip.cursor,OVR::Matrix4f::Identity(),{0,.43f,.46f},active[h],clip.fingerLight(h)));
             for(int h=0;h<2;++h) for(int v=0;v<2380;++v) {
                 int digit=chopin::digits[h][v]-48;
                 bool lit=digit && (active[h] & (1u<<(digit-1)));
-                assert((mesh.colors[4*(2380*h+v)+3]==252)==lit);
+                const int alpha=mesh.colors[4*(2380*h+v)+3];
+                constexpr int tips[]={745,317,444,556,673};
+                if(!lit) assert(alpha<248);
+                if(lit && v==tips[digit-1]) assert(alpha==252);
+                if(!digit) assert(alpha<=148);
             }
             assert(mesh.vertices.size()==2380*6 && mesh.indices.size()==4742*6);
             for(size_t j=0;j<previous.size();++j)
