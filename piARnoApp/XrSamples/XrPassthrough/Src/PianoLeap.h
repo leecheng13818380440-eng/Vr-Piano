@@ -1,5 +1,6 @@
 #pragma once
 #include "OVR_Math.h"
+#include "ChopinContacts.h"
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -14,6 +15,8 @@ struct PianoLeap {
     struct Frame {
         Pose hand[2];
         std::bitset<128> keys;
+        std::array<unsigned char,128> finger{}; // 1..5 left, 6..10 right
+        unsigned mask[2]{};
     };
     std::vector<Frame> frames;
     static constexpr double fps=60000./1001.;
@@ -44,6 +47,22 @@ struct PianoLeap {
             }
         }
         if (in>>tag) return false;
+        size_t event=0;
+        for(int i=0;i<count;++i) {
+            auto& frame=next[i];
+            for(int k=28;k<=100;++k) if(frame.keys[k]) {
+                if(i && next[i-1].keys[k]) frame.finger[k]=next[i-1].finger[k];
+                else {
+                    if(event>=std::size(chopin::attacks)) return false;
+                    const auto& a=chopin::attacks[event++];
+                    if(a.frame!=i || a.midi!=k) return false;
+                    frame.finger[k]=a.finger+1;
+                }
+                const int f=frame.finger[k]-1;
+                frame.mask[f/5]|=1u<<(f%5);
+            }
+        }
+        if(event!=std::size(chopin::attacks)) return false;
         frames.swap(next);
         restart();
         return true;

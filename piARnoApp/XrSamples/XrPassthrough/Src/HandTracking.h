@@ -16,6 +16,7 @@ public:
     FingerDemo demo;
     bool recital=false;
     RecitalSkin skin;
+    unsigned pressedDigits[2]{};
     double skinTime=0;
     OVR::Matrix4f skinModel;
     OVR::Vector3f performance[2][26]{}, trail[2][10]{}, eye{};

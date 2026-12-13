@@ -42,6 +42,19 @@ int main(int argc, char** argv) {
         clip.cursor=.5*i;
         const auto& keys=clip.frames[clip.index()].keys;
         events+=int((keys & ~held).count());
+        const auto& frame=clip.frames[clip.index()];
+        unsigned active[2]{};
+        for(int k=28;k<=100;++k) {
+            assert(bool(frame.finger[k])==keys[k]);
+            if(!keys[k]) continue;
+            int f=frame.finger[k]-1;
+            assert(f>=0 && f<10);
+            unsigned bit=1u<<(f%5);
+            assert(!(active[f/5]&bit));
+            active[f/5]|=bit;
+            if(held[k] && i%2==0) assert(clip.frames[clip.index()-1].finger[k]==f+1);
+        }
+        for(int h=0;h<2;++h) assert(active[h]==frame.mask[h]);
         held=keys;
         if (clip.jump() && !jumping) ++jumps;
         jumping=clip.jump();
@@ -50,7 +63,12 @@ int main(int argc, char** argv) {
         mesh.clear();
         if(argc==3) {
             for(int h=0;h<2;++h)
-                assert(skin.draw(mesh,h,clip.cursor,OVR::Matrix4f::Identity(),{0,.43f,.46f}));
+                assert(skin.draw(mesh,h,clip.cursor,OVR::Matrix4f::Identity(),{0,.43f,.46f},active[h]));
+            for(int h=0;h<2;++h) for(int v=0;v<2380;++v) {
+                int digit=chopin::digits[h][v]-48;
+                bool lit=digit && (active[h] & (1u<<(digit-1)));
+                assert((mesh.colors[4*(2380*h+v)+3]==252)==lit);
+            }
             assert(mesh.vertices.size()==2380*6 && mesh.indices.size()==4742*6);
             for(size_t j=0;j<previous.size();++j)
                 maxShift=std::max(maxShift,std::abs(mesh.vertices[j]-previous[j]));

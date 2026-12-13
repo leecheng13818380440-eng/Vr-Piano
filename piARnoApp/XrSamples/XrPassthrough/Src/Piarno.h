@@ -150,6 +150,7 @@ private:
     PianoLeap leap;
     bool wantLeap=false, alignOnly=false;
     void renderLeap();
+    void lightKey(mat4& model,int k,color tint);
     enum class IntroPage { Home, Align, Lesson, Free, Leap };
     IntroPage introPage = IntroPage::Home;
     ghost::Exercise introExercise = ghost::Exercise::ThreeFingers;

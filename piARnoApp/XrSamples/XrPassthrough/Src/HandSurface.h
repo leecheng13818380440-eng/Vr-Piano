@@ -51,7 +51,7 @@ struct HandSurface {
     }
 
     // Smooth teaching mesh. The wrist cuff and trail follow recorded landmarks.
-    void recital(const V* p,const V* trail,int trailLength,V eye,bool left) {
+    void recital(const V* p,const V* trail,int trailLength,V eye,bool left,unsigned pressed=0) {
         camera=eye;
         glass=true;
         const V tint=left ? V{239,184,136} : V{103,193,248};
@@ -86,7 +86,8 @@ struct HandSurface {
                 if(a.LengthSq()<1e-9f) return;
                 a.Normalize();
                 across=a.Cross(tangent).Normalized();
-                ring(c,across*r,a*(r*.94f),tint,155,join);
+                const bool active=pressed & (1u<<f);
+                ring(c,across*r,a*(r*.94f),active?(left?V{255,55,147}:V{28,249,238}):tint,active?250:155,join);
             };
             section(p[root]-start*radius,start,.001f,false);
             for(int j=0;j<4;++j) {

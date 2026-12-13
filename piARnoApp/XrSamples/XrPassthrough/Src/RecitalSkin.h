@@ -1,5 +1,6 @@
 #pragma once
 #include "HandSurface.h"
+#include "ChopinContacts.h"
 #include <cstring>
 
 // Animated, piano-relative surface samples. See assets/FurElise-NOTICE.txt.
@@ -29,7 +30,7 @@ public:
         return true;
     }
 
-    bool draw(HandSurface& mesh,int side,double cursor,const OVR::Matrix4f& model,V eye) {
+    bool draw(HandSurface& mesh,int side,double cursor,const OVR::Matrix4f& model,V eye,unsigned pressed=0) {
         if(positions.empty()) return false;
         const auto& hand=hands[side];
         const double time=std::clamp(cursor,0.,double(frames-1));
@@ -71,6 +72,14 @@ public:
                 fade=sleeve[(i-count+64)/16];
             }
             mesh.vertices.insert(mesh.vertices.end(),{v.x,v.y,v.z});
+            const int digit=chopin::digits[side][i]-'0';
+            if(digit && (pressed & (1u<<(digit-1)))) {
+                const V accent=side==0 ? V{255,42,132} : V{10,248,230};
+                for(float c:{accent.x,accent.y,accent.z})
+                    mesh.colors.push_back(uint8_t(std::min(255.f,c*(.72f+.29f*diffuse)+rim*114.f)));
+                mesh.colors.push_back(252);
+                continue;
+            }
             for(float c:{tint.x,tint.y,tint.z})
                 mesh.colors.push_back(uint8_t(std::min(255.f,c*diffuse+17.f+rim*102.f)));
             mesh.colors.push_back(uint8_t((156.f+rim*79.f)*fade));

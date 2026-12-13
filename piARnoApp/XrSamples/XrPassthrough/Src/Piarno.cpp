@@ -526,6 +526,7 @@ void Piarno::update() {
                 };
                 tracking.eye=scene->headPosition;
                 tracking.skinTime=leap.cursor;
+                for(int h=0;h<2;++h) tracking.pressedDigits[h]=leap.frames[leap.index()].mask[h];
                 tracking.skinModel=model*translate({origin,0,0});
                 tracking.trailLength=std::min(10,1+int(leap.cursor/2));
                 for(int h=0;h<2;++h) {
@@ -1188,13 +1189,11 @@ void Piarno::renderGhost() {
         status = "请先对齐真实琴键";
         cue = guided ? "按右手柄 A 对齐" : "长按左 X 开始黑键对齐";
     } else if (target) {
-        const auto& key = pianoKeys[target->midi - offset];
-        ghostPad.pos = {key.pos.x, .001f, key.pos.z + heightWhite / 2 - .010f};
+
         const bool midiFlash = phase == ghost::Phase::Follow && online &&
                                lastKey == target->midi && feedback > 1.02;
         cueColor = fingerColor(target->finger);
-        ghostPad.col = fingerColor(target->finger, midiFlash ? 255 : 196);
-        ghostPad.render(&worldFromPiano);
+        lightKey(worldFromPiano,target->midi-offset,fingerColor(target->finger,midiFlash?255:224));
         cue = hand + fingerName(target->finger)
             + "   " + std::to_string(ghostLesson.step() + 1) + "/" + noteCount;
         const auto note = target->midi == 60 ? std::string("中央 C") :
@@ -1299,25 +1298,47 @@ void Piarno::renderGhost() {
         {.015f, .018f, .015f}, tilt, color{205, 217, 240, 255});
 }
 
+// Follow the key outline behind neighbouring raised accidentals.
+void Piarno::lightKey(mat4& model,int k,color tint) {
+    const auto& key=pianoKeys[k];
+    Object pad=ghostPad;
+    pad.col=tint;
+    const float back=-heightWhite/2, split=back+heightBlack;
+    const auto strip=[&](float l,float r,float from,float to,float y) {
+        pad.pos={(l+r)/2,y,(from+to)/2};
+        pad.scl={r-l,to-from,1};
+        pad.render(&model);
+    };
+    float l=key.pos.x-key.scl.x/2, r=key.pos.x+key.scl.x/2;
+    if(isBlack(k)) {
+        strip(l,r,back,split,blackHover+.0023f);
+        return;
+    }
+    strip(l,r,split,heightWhite/2,.0023f);
+    if(k && isBlack(k-1)) l=pianoKeys[k-1].pos.x+pianoKeys[k-1].scl.x/2+gap/2;
+    if(k+1<numKeys && isBlack(k+1)) r=pianoKeys[k+1].pos.x-pianoKeys[k+1].scl.x/2-gap/2;
+    strip(l,r,back,split,.0023f);
+}
+
 void Piarno::renderLeap() {
     if (!placed) {
         renderPanel("真人双手示范",{"需要重新对齐琴键"},"A 对齐    B 返回首页");
         return;
     }
     mat4 model=translate(pianoScene.pos)*rotate(pianoScene.rot)*scale(pianoScene.scl);
-    const int savedVisibility=keyVisibility;
-    if (!keyboardAligned) keyVisibility=2;
-    renderKeyboardOverlay(model,false,true);
-    keyVisibility=savedVisibility;
+    auto& faces=*engine->getGeometry(Mesh::keyFaces);
+    faces.updateColors({209,223,236,color_t(keyboardAligned?keyFillAlpha[keyVisibility]:172)});
+    faces.render(model);
+    for(int k=0;k<numKeys;++k) if(isBlack(k) && (leap.gap() || !leap.frames[leap.index()].keys[k+offset])) lightKey(model,k,{8,16,31,235});
     const auto& frame=leap.frames[leap.index()];
     if (!leap.gap()) for(int k=0;k<numKeys;++k) {
         if (!frame.keys[k+offset]) continue;
         const auto& key=pianoKeys[k];
-        Object pad=ghostPad;
-        pad.pos={key.pos.x,(isBlack(k)?blackHover:0.f)+.0015f,key.pos.z+key.scl.y*.5f-.012f};
-        pad.scl={key.scl.x*.86f,.021f,1.f};
-        pad.col={90,255,182,248};
-        pad.render(&model);
+        const int f=frame.finger[k+offset]-1;
+        const color accent=f<5?color{255,42,132,255}:color{10,248,230,255};
+        lightKey(model,k,accent);
+        engine->renderText(std::to_string(f%5+1),key.globalPos(vec3{key.pos.x,.020f,-heightWhite/2-.012f}),
+                           {.017f,.019f,.017f},pianoScene.rot+vec3{-.74f,0,0},accent);
     }
     const auto& c=pianoKeys[middleC-offset];
     const vec3 tilt=pianoScene.rot+vec3{-.64f,0,0};
@@ -1326,7 +1347,7 @@ void Piarno::renderLeap() {
     };
     const std::string speed=leap.rate==0?"四分之一速":leap.rate==1?"半速":"原速";
     text("幽灵手演示    肖邦    "+speed,.168f,.018f,{202,224,255,255});
-    text(leap.gap()?"即将重播":leap.jump()?"看左腕移动，再看手指落键":"橙色左腕    蓝色右腕    绿色落键",
+    text(leap.gap()?"即将重播":leap.jump()?"看左腕移动，再看手指落键":"粉色左手    青色右手    数字是指法",
          .123f,.022f,leap.jump()?color{255,193,94,255}:color{236,245,255,255});
     text(std::string(leap.gap()?"A 重播":leap.paused?"A 继续":"A 暂停")+"    右摇杆上下变速    B 返回首页",.081f,.016f,{185,224,240,255});
 }
