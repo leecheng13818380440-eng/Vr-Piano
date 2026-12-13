@@ -224,6 +224,8 @@ void checkHistory(const std::string& directory, bool reload) {
     history.open(path);
     if (reload) {
         assert(history.rows().size() == 100);
+        assert(history.latest(ghost::Exercise::ThreeFingers)==0);
+        assert(history.latest(ghost::Exercise::LeftFull)==-1);
         assert(history.rows().front().timestamp == 1101 && history.rows().back().timestamp == 1002);
         assert(history.rows().front().direct == 3);
         std::cout << "PASS history reopened in new process\n";

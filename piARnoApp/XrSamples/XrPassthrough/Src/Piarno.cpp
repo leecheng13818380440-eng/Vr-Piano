@@ -291,8 +291,23 @@ void Piarno::update() {
         const auto prevPage=menu.page;
         const int prevRow=menu.row;
         const int move=menu.navigate(scene->rightStick.x,scene->rightStick.y,focused);
-        const auto action=menu.update(move,focused && playEdge,focused && flipEdge,
+        auto action=menu.update(move,focused && playEdge,focused && flipEdge,
                                       int(lessons.size())+extraSongs(),int(history.rows().size()),parts.recent());
+        if(focused && !move && !flipEdge && !playEdge && yEdge && prevPage==PianoMenu::Page::Songs) {
+            const int idx=menu.row-extraSongs();
+            if(idx>=0) {
+                int recent=history.latest(lessons[idx]);
+                if(recent>=0) menu.records(recent);
+            }
+        }
+        if(focused && !move && playEdge && !flipEdge && prevPage==PianoMenu::Page::History && !history.rows().empty()) {
+            const auto exercise=history.rows()[menu.row].exercise;
+            auto it=std::find(lessons.begin(),lessons.end(),exercise);
+            if(it!=lessons.end()) {
+                menu.song=extraSongs()+int(it-lessons.begin());
+                action=PianoMenu::Action::Practice;
+            }
+        }
         if(menu.page!=prevPage || menu.row!=prevRow)
             log("Menu page="+std::to_string(int(menu.page))+" row="+std::to_string(menu.row));
         using Action=PianoMenu::Action;
@@ -1076,7 +1091,8 @@ void Piarno::renderIntroHome() {
             "错键 " + std::to_string(r.keys) + "    错指 " + std::to_string(r.fingers)
                 + "    未看清 " + std::to_string(r.unclear),
             r.normal ? "普通跟练   未看清不算指法正确" : "严格跟练   指法正确才继续"},
-            "右摇杆上下翻页    B 返回");
+            std::find(lessons.begin(),lessons.end(),r.exercise)!=lessons.end()
+                ?"右摇杆上下翻页    A 再练一次    B 返回":"右摇杆上下翻页    B 返回");
         return;
     }
     if (!scene->headValid) return;
@@ -1094,11 +1110,14 @@ void Piarno::renderIntroHome() {
     scoreview::MenuView view;
     view.title=home?"钢琴教室":songsPage?"练习曲库":shows?"演奏示范":"设置与记录";
     view.home=home;
+    view.library=songsPage || shows;
     view.connected=online;
     view.status=online?"钢琴已连接":"钢琴未连接";
     view.first=first;view.selected=menu.row;view.count=count;
     for(int i=first;i<first+visible;++i) {
         float progress=-1;
+        bool record=false;
+        int cover=shows && i==1?1:0;
         int icon=home || shows?i:songsPage?1:4;
         std::string name, detail, verb="进入";
         if(home && i==0 && parts.recent()>=0) {
@@ -1129,7 +1148,19 @@ void Piarno::renderIntroHome() {
             if(i==3) {name="自由弹奏";detail="MIDI";icon=3;}
             if(i==4) {name="设置记录";icon=4;}
         } else if(songsPage) {
-            if(i>=extraSongs()) name=lessonName(lessons[i-extraSongs()]);
+            if(i>=extraSongs()) {
+                const auto ex=lessons[i-extraSongs()];
+                using E=ghost::Exercise;
+                cover=ex==E::Star?2:ex==E::Tigers?3:(ex==E::ThreeFingers || ex==E::FiveFingers)?4:5;
+                name=lessonName(ex);
+                const int last=history.latest(ex);
+                if(last<0) detail="暂无练习记录";
+                else {
+                    const auto& result=history.rows()[last];
+                    detail="上次首次正确 "+std::to_string(result.first)+" / "+std::to_string(result.count);
+                    record=true;
+                }
+            }
             else {
                 const auto mode=parts.partAt(i);
                 name=std::string("月光   ")+MoonParts::name(mode)+"跟弹";
@@ -1142,7 +1173,7 @@ void Piarno::renderIntroHome() {
                     detail+="    共 "+std::to_string(total)+" 组";
                 }
             }
-            verb=keyboardAligned?"开始":"对齐";
+            verb=keyboardAligned?(progress>0?"继续":"开始"):"对齐";
         } else {
             switch(i) {
                 case 0:name="对齐琴键";verb="开始";break;
@@ -1153,7 +1184,7 @@ void Piarno::renderIntroHome() {
             }
         }
         const bool available=!((shows && i==1 && chopinClip.frames.empty()) || ((home||shows) && i==0 && liveClip.frames.empty()));
-        view.rows.push_back({name,detail,verb,icon,available,progress});
+        view.rows.push_back({name,detail,verb,icon,available,progress,cover,record});
     }
     std::vector<scoreview::Caption> labels;
     scoreview::menuSurface(drawing,labels,view);

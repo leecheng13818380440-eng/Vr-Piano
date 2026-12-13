@@ -39,6 +39,9 @@ int main(int argc,char** argv) {
         {"月光   右手跟弹","继续第 59 组    共 483 组","开始",6,true,58.f/483},
         {"月光   双手跟弹","从头开始","开始",3},
         {"月光   右手跟弹","从头开始","开始",6}},0,15,0,false,true};
+    songs.library=true;
+    songs.rows[3]={"右手 小星星","上次首次正确 32 / 42","开始",1,true,-1,2,true};
+    songs.rows[4]={"右手 两只老虎","暂无练习记录","开始",1,true,-1,3};
     Drawing d;
     std::vector<Caption> labels;
     for(auto* view:{&home,&songs}) for(int row=0;row<5;++row) {
@@ -48,6 +51,13 @@ int main(int argc,char** argv) {
         for(const auto& l:labels) if(l.text.find("A   ")==0) ++buttons;
         assert(buttons==1);
         snapshot(out,d,labels);
+    }
+    for(int id=0;id<6;id++) {
+        songs.rows[3].cover=id;
+        songs.selected=3;
+        menuSurface(d,labels,songs);
+        assert(d.vertices.size()/3<65535);
+        for(auto k:d.indices) assert(k<d.vertices.size()/3);
     }
     home.rows[0].enabled=false;
     home.selected=0;

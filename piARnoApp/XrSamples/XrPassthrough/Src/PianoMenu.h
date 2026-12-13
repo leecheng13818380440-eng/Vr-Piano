@@ -26,7 +26,13 @@ struct PianoMenu {
     enum class Page { Home, Songs, More, History, Shows };
     enum class Action { None, LiveMoon, Moon, Demo, Practice, Align, Toggle, Fit, Free };
     Page page=Page::Home;
-    int row=0, song=0;
+    int row=0, song=0, fromLibrary=-1;
+    void records(int index) {
+        fromLibrary=page==Page::Songs?row:-1;
+        page=Page::History;
+        row=std::max(0,index);
+        armed=false;
+    }
     bool armed=false;
     static constexpr int moreRows=4;
     int navigate(float x,float y,bool focused) {
@@ -53,7 +59,11 @@ struct PianoMenu {
     Action update(int step,bool accept,bool back,int songs,int records,int resume=-1) {
         const int count=size(songs,records);
         if(back) {
-            if(page==Page::History) {page=Page::More; row=1;}
+            if(page==Page::History) {
+                page=fromLibrary<0?Page::More:Page::Songs;
+                row=fromLibrary<0?1:std::min(songs-1,fromLibrary);
+                fromLibrary=-1;
+            }
             else if(page!=Page::Home) {row=page==Page::Songs ? 1 : page==Page::Shows?2:4;page=Page::Home;}
             return Action::None;
         }
@@ -76,7 +86,7 @@ struct PianoMenu {
         } else if(page==Page::More) {
             switch(row) {
                 case 0:return Action::Align;
-                case 1:page=Page::History; row=0; break;
+                case 1:this->records(0); break;
                 case 2:return Action::Toggle;
                 case 3:return Action::Fit;
 

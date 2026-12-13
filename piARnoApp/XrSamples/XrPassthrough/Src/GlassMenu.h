@@ -8,12 +8,14 @@ struct MenuRow {
     int icon=0;
     bool enabled=true;
     float progress=-1;
+    int cover=0;
+    bool record=false;
 };
 struct MenuView {
     std::string title,status;
     std::vector<MenuRow> rows;
     int first=0,count=0,selected=0;
-    bool home=false,connected=false;
+    bool home=false,connected=false,library=false;
 };
 struct Caption {
     std::string text;
@@ -221,10 +223,116 @@ inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
     text(preview?"A  切换跟弹":"A  继续",284,-162,18,navy);
 }
 
+// Small, self-contained vector covers. No external textures or song files.
+inline void album(Drawing& d,float x,float y,int id) {
+    constexpr Ink tones[]={{72,88,191,255},{116,66,154,255},{36,109,180,255},
+        {214,87,47,255},{24,148,151,255},{143,79,188,255}};
+    constexpr Ink white{241,250,255,255},sun{255,207,111,255};
+    d.z=1;
+    d.glass(x,y,250,239,26,tones[id],{14,24,58,255},white,2);
+    d.z=2;
+    for(int i=0;i<29;++i) {
+        const float r=i%5?.9f:1.7f;
+        d.oval(x-106+(i*97)%211,y-94+(i*53)%189,r,r,{247,251,255,146});
+    }
+    if(id==0) {
+        d.oval(x+29,y+32,62,62,{175,219,255,33});
+        d.oval(x+29,y+32,46,46,{175,219,255,55});
+        d.oval(x+29,y+32,33,33,white);
+        for(int i=0;i<9;i++) d.box(x+29+6*std::sin(float(i)*3.7f),y-22-8*i,59-5*i,2,{201,238,255,186});
+        for(int j=0;j<4;j++) for(int i=-28;i<28;i++) {
+            auto wave=[&](int k){return y-21-j*13+11*std::sin(k*.15f+j*.54f);};
+            d.line(x+4*i,wave(i),x+4*i+4,wave(i+1),2,{151,207,255,142});
+        }
+    } else if(id==1 || id==4) {
+        for(int i=-4;i<=4;i++) {
+            float h=id==4?110-std::abs(i)*13:90-13*i;
+            d.card(x+21*i,y,17,h,8,i==0?sun:white);
+        }
+        if(id==4) for(int i:{-3,-2,0,1,2}) d.card(x+21*i+10,y+22,9,42,4,dark);
+    } else if(id==2) {
+        for(int j=-1;j<=1;j++) {
+            float a=x+j*68,b=y+(j==0?18:-25),radius=j==0?60:24;
+            for(int i=0;i<10;i++) {
+                float angle=i*.6283185f;
+                auto pt=[&](float t,float size){d.point(a+std::sin(t)*size,b+std::cos(t)*size,sun);};
+                int n=int(d.vertices.size()/3);
+                pt(0,0);pt(angle+.6283185f,i%2?radius:radius*.47f);pt(angle,i%2?radius*.47f:radius);
+                for(int k:{n,n+1,n+2}) d.indices.push_back(uint16_t(k));
+            }
+        }
+    } else if(id==3) {
+        for(int j:{-1,1}) {
+            float a=x+51*j,b=y-j*16;
+            for(int k:{-1,1}) d.oval(a+32*k,b+32,16,16,sun);
+            d.oval(a,b,48,44,sun);
+            for(int k:{-1,1}) d.oval(a+17*k,b+1,4,6,dark);
+            for(int k=-1;k<=1;k++) d.card(a+k*10,b+33,5,17,2,dark);
+            d.oval(a,b-14,13,9,white); d.oval(a,b-10,6,4,dark);
+        }
+    } else {
+        for(int j=-1;j<=1;j++) {
+            float a=x+j*63,b=y+j*45;
+            d.oval(a,b,16,24,white,-.4f);
+            for(int i=0;i<4;i++) d.oval(a-17+i*10,b+26-i*i*.65f,5,6,white);
+        }
+    }
+}
+
+inline void librarySurface(Drawing& d,std::vector<Caption>& labels,const MenuView& menu) {
+    constexpr Ink white{247,251,255,255},soft{197,218,242,255},navy{15,38,69,255};
+    auto text=[&](std::string s,float x,float y,float size,Ink c,bool center=true) {
+        labels.push_back({s,x,y,size,c,center});
+    };
+    const auto& item=menu.rows[menu.selected-menu.first];
+    d.slate(790,534,37);
+    d.z=1;
+    symbol(d,1,-343,219,mint);
+    text(menu.title,-312,220,30,white,false);
+    text(std::to_string(menu.selected+1)+" / "+std::to_string(menu.count),52,218,17,soft);
+    d.oval(223,219,5,5,menu.connected?mint:gold);
+    text(menu.status,294,219,17,white);
+    album(d,-235,56,item.cover);
+    text(item.title,-235,-97,22,white);
+    if(item.progress>=0) {
+        d.z=3;
+        d.card(-235,-133,234,6,3,navy);
+        d.z=4;
+        d.card(-352+117*item.progress,-133,234*item.progress,6,3,mint);
+    }
+    if(item.enabled) {
+        d.z=4;
+        d.glass(-235,-175,221,43,21,white,{157,222,251,255},white,1.4f);
+        text("A   "+item.action,-235,-175,19,navy);
+    }
+    for(size_t i=0;i<menu.rows.size();i++) {
+        auto& row=menu.rows[i];
+        const bool on=menu.first+int(i)==menu.selected;
+        const float y=(menu.rows.size()-1)*39.f-10.f-78.f*i;
+        d.z=1;
+        d.glass(141,y,448,70,20,on?white:Ink{107,139,178,93},
+            on?Ink{182,225,255,255}:Ink{25,46,82,130},on?white:Ink{188,213,247,99},1.5f);
+        text(row.title,-56,y+12,21,on?navy:white,false);
+        text(row.subtitle,-56,y-15,16,on?Ink{38,74,113,255}:soft,false);
+        if(row.progress>=0)
+            text(std::to_string(int(row.progress*100))+"%",312,y,18,on?navy:mint);
+        else if(row.record) text("记录",315,y,15,on?navy:mint);
+    }
+    d.z=1;
+    d.box(0,-211,708,1,{205,228,255,106});
+    text("右摇杆上下选择",-352,-238,16,soft,false);
+    if(item.record) text("Y  查看上次记录",0,-238,17,mint);
+    text("B  返回",309,-238,17,white);
+}
+
 inline void menuSurface(Drawing& d,std::vector<Caption>& labels,const MenuView& menu) {
     d.clear();
     labels.clear();
     constexpr Ink white{248,252,255,255},soft{195,216,237,255},navy{14,40,66,255};
+    if(menu.library && menu.selected>=menu.first && menu.selected-menu.first<int(menu.rows.size())) {
+        librarySurface(d,labels,menu);
+        return;
+    }
     const float top=84+menu.rows.size()*38.f;
     auto text=[&](std::string s,float x,float y,float size,Ink ink,bool center=false) {
         labels.push_back({s,x,y,size,ink,center});

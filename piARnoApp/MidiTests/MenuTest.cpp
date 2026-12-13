@@ -45,6 +45,11 @@ int main() {
     m.home();assert(select()==A::LiveMoon);
     for(int p=0;p<3;++p) assert(m.update(0,true,false,10,0,p)==A::Practice && m.song==p);
     assert(m.update(0,true,false,10,0,3)==A::LiveMoon);
+    m.home();move(1);select();
+    move(3);auto savedRow=m.row;
+    m.records(7);
+    assert(m.page==P::History && m.row==7);
+    back();assert(m.page==P::Songs && m.row==savedRow);
     HandPicker p;
     p.move(1,0,0,true);
     assert(p.preview==-1);

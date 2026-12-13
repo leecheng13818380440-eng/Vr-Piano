@@ -21,6 +21,11 @@ class History {
 public:
     static constexpr size_t limit = 100;
     const std::deque<Record>& rows() const { return entries; }
+    int latest(Exercise exercise) const {
+        for(size_t i=0;i<entries.size();++i)
+            if(entries[i].exercise==exercise) return int(i);
+        return -1;
+    }
     bool saved() const { return persisted; }
 
     void open(const std::string& file) {
