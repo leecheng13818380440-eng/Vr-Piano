@@ -531,6 +531,8 @@ void Piarno::update() {
                     return model.Transform(v);
                 };
                 tracking.eye=scene->headPosition;
+                tracking.skinTime=leap.cursor;
+                tracking.skinModel=model*translate({origin,0,0});
                 tracking.trailLength=std::min(10,1+int(leap.cursor/2));
                 for(int h=0;h<2;++h) {
                     for(int j=0;j<26;++j) tracking.performance[h][j]=toWorld(leap.joint(h,j));

@@ -2,6 +2,7 @@
 
 #include <openxr/openxr.h>
 #include "HandSurface.h"
+#include "RecitalSkin.h"
 #include "FingerDemo.h"
 #include "GhostLesson.h"
 struct Geometry;
@@ -14,6 +15,9 @@ public:
     ghost::Tips lessonFingertips(bool left, const OVR::Matrix4f& pianoFromWorld) const;
     FingerDemo demo;
     bool recital=false;
+    RecitalSkin skin;
+    double skinTime=0;
+    OVR::Matrix4f skinModel;
     OVR::Vector3f performance[2][26]{}, trail[2][10]{}, eye{};
     int trailLength=0;
     OVR::Matrix4f demoTransform;

@@ -21,6 +21,10 @@
 
 ## 接手进度
 
+2026-12-13　1.15.0-Chinese（37）肖邦示范手型。针对手指像棍子、指根与手掌连接僵硬，改用同一 FürElise 样本 100 第 1430 至 1789 帧的连续手部表面，细分平滑后量化，在头显内插值并重算法线。保留腕部轨迹和原有 105 次起音，旧手型只在数据加载失败时回退。首页握右侧键进入。实手骨骼和其他跟练不变。
+
+非商业用途，许可及派生说明见 assets/FurElise-NOTICE.txt。piARnoApp 下用 python MidiTests/BakeSurface.py motion.json mano_faces.json XrSamples/XrPassthrough/assets/chopin.skin 重新生成。LeapTest.cpp 传入 chopin.leap 和 chopin.skin，720 组姿态通过有限数值、索引范围、位移和时钟检查。离线预览确认指根和掌面连贯，APK 签名通过，Quest 2 启动记录 Chopin surface ready、无线 MIDI 在线和 23 条成绩。待戴机核对指缝、快速跳跃时的帧率和实际落键高度。
+
 2026-12-13　1.14.0-Chinese（36）幽灵手示范增加钢琴声。右手《小星星》《两只老虎》、左右手《小脚印》、三指与五指练习、自由模式手指示范在下压时发音。肖邦双手片段逐帧扫描按键边沿，变速保持音高。跟弹、手型校准、返回首页或暂停时淡出。真琴 MIDI 输入不会触发第二份琴声。更新后按 A 对齐，示范中按 A 可跳过两首儿歌的示范。
 
 音色来自 Alexander Holm 的 Salamander Grand Piano V3（CC BY 3.0），详见 piARnoApp/XrSamples/XrPassthrough/assets/Piano-NOTICE.txt。需要重新生成时在 piARnoApp 下用 numpy 与 miniaudio 运行 python MidiTests/PackGrand.py 原始Samples目录。17 个实录采样覆盖 F#2 至 F#6，每隔三个半音一个，24 kHz 单声道 PCM，48 kHz 混音，最多 16 声部。只给示范发声，不是通用 MIDI 播放器。

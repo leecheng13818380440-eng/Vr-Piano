@@ -1,11 +1,20 @@
 #include "../XrSamples/XrPassthrough/Src/PianoLeap.h"
-#include "../XrSamples/XrPassthrough/Src/HandSurface.h"
+#include "../XrSamples/XrPassthrough/Src/RecitalSkin.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
 
 int main(int argc, char** argv) {
-    assert(argc==2);
+    assert(argc==2 || argc==3);
+    RecitalSkin skin;
+    std::vector<float> previous;
+    float maxShift=0;
+    if(argc==3) {
+        std::ifstream file(argv[2],std::ios::binary);
+        std::string raw((std::istreambuf_iterator<char>(file)),{});
+        assert(!raw.empty() && !skin.load(raw.data(),raw.size()-1));
+        assert(skin.load(raw.data(),raw.size()));
+    }
     std::ifstream in(argv[1]);
     std::string data((std::istreambuf_iterator<char>(in)), {});
     PianoLeap clip;
@@ -39,6 +48,14 @@ int main(int argc, char** argv) {
         lo=std::min(lo,clip.joint(0,1).x);
         hi=std::max(hi,clip.joint(0,1).x);
         mesh.clear();
+        if(argc==3) {
+            for(int h=0;h<2;++h)
+                assert(skin.draw(mesh,h,clip.cursor,OVR::Matrix4f::Identity(),{0,.43f,.46f}));
+            assert(mesh.vertices.size()==2380*6 && mesh.indices.size()==4742*6);
+            for(size_t j=0;j<previous.size();++j)
+                maxShift=std::max(maxShift,std::abs(mesh.vertices[j]-previous[j]));
+            previous=mesh.vertices;
+        }
         for(int h=0;h<2;++h) {
             V pose[26], trail[10];
             for(int j=0;j<26;++j) pose[j]=clip.joint(h,j);
@@ -54,6 +71,8 @@ int main(int argc, char** argv) {
         for(float x:mesh.vertices) assert(std::isfinite(x) && std::abs(x)<1);
         for(auto k:mesh.indices) assert(k<mesh.vertices.size()/3);
     }
+    std::cout<<"Peak coordinate step (mm): "<<maxShift*1000<<std::endl;
+    assert(maxShift<.035f);
     assert(hi-lo>.21f && jumps==2 && events==105);
     clip.advance(.05);
     assert(clip.gap() && clip.index()==359);

@@ -68,6 +68,12 @@ Engine::Engine(Scene *scene, AAssetManager* assets, const char* dataPath) : scen
     const auto* melody=star ? static_cast<const char*>(AAsset_getBuffer(star.get())) : nullptr;
     log(melody && piarno.loadStar(std::string(melody,AAsset_getLength(star.get()))) ?
         "Star MIDI planned" : "Star MIDI unavailable");
+    {
+        std::unique_ptr<AAsset, decltype(&AAsset_close)> skin{
+            AAssetManager_open(assets,"chopin.skin",AASSET_MODE_BUFFER),&AAsset_close};
+        log(skin && hands.skin.load(AAsset_getBuffer(skin.get()),AAsset_getLength(skin.get())) ?
+            "Chopin surface ready" : "Chopin surface fallback");
+    }
     sound.init(assets);
     piarno.init(dataPath);
 }

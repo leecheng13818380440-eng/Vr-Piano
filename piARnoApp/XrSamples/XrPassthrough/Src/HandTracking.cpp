@@ -117,8 +117,12 @@ void HandTracking::render(Geometry& cube, Geometry& mesh) {
     bool tracked[XR_HAND_JOINT_COUNT_EXT]{};
     if (recital) {
         if (!trailLength) return;
-        for (int h=0;h<2;++h)
-            surface.recital(performance[h],trail[h],trailLength,eye,h==0);
+        for (int h=0;h<2;++h) {
+            if (skin.draw(surface,h,skinTime,skinModel,eye))
+                surface.wristPath(trail[h],trailLength,h==0);
+            else
+                surface.recital(performance[h],trail[h],trailLength,eye,h==0);
+        }
     } else if (!demo.skeleton) {
         for (int i=0; i<2; ++i) {
             if (!hands[i].visible) continue;

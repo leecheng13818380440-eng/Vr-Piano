@@ -1,0 +1,80 @@
+#pragma once
+#include "HandSurface.h"
+#include <cstring>
+
+// Animated, piano-relative surface samples. See assets/FurElise-NOTICE.txt.
+class RecitalSkin {
+    using V=OVR::Vector3f;
+    static constexpr size_t count=2380, indices=4742*3, frames=360;
+    struct Hand {
+        std::vector<uint16_t> triangles;
+        std::vector<int16_t> xyz;
+    } hands[2];
+    std::vector<V> positions, normals;
+public:
+    bool load(const void* bytes,size_t length) {
+        if(!bytes || length!=4+4*(indices+frames*count*3) || std::memcmp(bytes,"SKN1",4)) return false;
+        auto* p=static_cast<const uint8_t*>(bytes)+4;
+        for(auto& hand:hands) {
+            hand.triangles.resize(indices);
+            std::memcpy(hand.triangles.data(),p,indices*2);
+            p+=indices*2;
+            if(*std::max_element(hand.triangles.begin(),hand.triangles.end())>=count) return false;
+            hand.xyz.resize(frames*count*3);
+            std::memcpy(hand.xyz.data(),p,hand.xyz.size()*2);
+            p+=hand.xyz.size()*2;
+        }
+        positions.resize(count);
+        normals.resize(count);
+        return true;
+    }
+
+    bool draw(HandSurface& mesh,int side,double cursor,const OVR::Matrix4f& model,V eye) {
+        if(positions.empty()) return false;
+        const auto& hand=hands[side];
+        const double time=std::clamp(cursor,0.,double(frames-1));
+        size_t frame=size_t(time);
+        const float blend=float(time-frame);
+        const auto* a=hand.xyz.data()+frame*count*3;
+        const auto* b=frame+1<frames ? a+count*3 : a;
+        for(size_t i=0;i<count;++i) {
+            V point;
+            for(int j=0;j<3;++j) {
+                int k=int(3*i)+j;
+                point[j]=(a[k]+(int(b[k])-a[k])*blend)*.0001f;
+            }
+            positions[i]=model.Transform(point);
+            normals[i]={0,0,0};
+        }
+        const auto base=mesh.vertices.size()/3;
+        for(size_t i=0;i<indices;i+=3) {
+            const auto* t=hand.triangles.data()+i;
+            auto n=(positions[t[1]]-positions[t[0]]).Cross(positions[t[2]]-positions[t[0]]);
+            for(int k=0;k<3;++k) {
+                normals[t[k]]+=n;
+                mesh.indices.push_back(uint16_t(base+t[k]));
+            }
+        }
+        const V tint=side==0 ? V{246,183,122} : V{97,183,249};
+        const V light=V{-.46f,.83f,-.31f}.Normalized();
+        for(size_t i=0;i<count;++i) {
+            const auto& v=positions[i];
+            auto n=normals[i];
+            if(n.LengthSq()>1e-17f) n.Normalize();
+            const V view=eye-v;
+            const float edge=std::clamp(1.f-std::abs(n.Dot(view))/std::max(.001f,view.Length()),0.f,1.f);
+            const float rim=edge*edge;
+            const float diffuse=.57f+.46f*std::max(0.f,n.Dot(light));
+            float fade=1.f;
+            if(i>=count-64) {
+                constexpr float sleeve[]={.95f,.68f,.22f,0.f};
+                fade=sleeve[(i-count+64)/16];
+            }
+            mesh.vertices.insert(mesh.vertices.end(),{v.x,v.y,v.z});
+            for(float c:{tint.x,tint.y,tint.z})
+                mesh.colors.push_back(uint8_t(std::min(255.f,c*diffuse+17.f+rim*102.f)));
+            mesh.colors.push_back(uint8_t((156.f+rim*79.f)*fade));
+        }
+        return true;
+    }
+};

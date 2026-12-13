@@ -102,6 +102,11 @@ struct HandSurface {
         ring(w+back*.003f,u*.028f,n*.018f,band,250);
         ring(w-back*.002f,u*.028f,n*.018f,band,250);
         ring(w-back*.005f,u*.027f,n*.017f,band,185);
+        wristPath(trail,trailLength,left);
+    }
+
+    void wristPath(const V* trail,int trailLength,bool left) {
+        const V band=left ? V{255,182,59} : V{64,242,255};
         for(int i=1;i<trailLength;++i) {
             float a=1.f-float(i)/trailLength;
             link(trail[i-1],trail[i],.0007f+a*.0019f,.0006f+a*.0019f,band,int(204*a));
