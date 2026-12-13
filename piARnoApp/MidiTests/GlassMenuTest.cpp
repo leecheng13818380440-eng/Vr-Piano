@@ -75,10 +75,12 @@ int main(int argc,char** argv) {
     labels.clear();
     std::bitset<128> hits;
     for(int k:{57,60,64}) hits.set(k);
+    Cues cues;
+    cues.targets.set(69);
     d.waterfall(t,0,lane,[&](const Note& n,float x,float y,float size,bool finger){
         const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
         labels.push_back({finger?std::to_string(n.finger):names[n.midi%12],x,y,size,paper,true});
-    },&hits);
+    },&hits,cues);
     assert(labels.size()==40);
     snapshot(out,d,labels);
     d.compact(true,40,false);

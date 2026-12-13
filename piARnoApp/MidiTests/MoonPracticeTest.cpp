@@ -42,9 +42,9 @@ int main(int argc,char** argv) {
     tick({{68,true},{68,false}});
     assert(!p.completed());
     tick({{65,true}});
-    assert(p.missing().count()==1 && p.light(65)==Light::Correct);
+    assert(p.missing().count()==1 && p.light(65)==Light::Partial);
     tick();tick();tick();
-    assert(p.retryChord() && p.missing().count()==2);
+    assert(p.retryChord() && p.missing().count()==2 && p.light(65)==Light::None);
     tick({{68,true},{65,false},{68,false}});
     assert(!p.completed() && !p.retryChord());
     tick({{65,true,10},{68,true,10.121},{65,false},{68,false}});

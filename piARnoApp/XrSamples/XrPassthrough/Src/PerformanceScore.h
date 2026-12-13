@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <bitset>
+#include <string>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -56,6 +57,20 @@ struct Window {
 };
 
 // One dynamic indexed batch. Coordinates in millimetres on each panel.
+struct Cues {
+    std::bitset<128> targets,partial,wrong;
+};
+// Label only complete major/minor triads, allowing inversions and octaves.
+inline std::string triad(const std::bitset<128>& keys) {
+    if(keys.count()<3) return {};
+    unsigned mask=0;
+    for(int k=0;k<128;++k) if(keys[k]) mask|=1u<<(k%12);
+    constexpr const char* roots[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+    for(int k=0;k<12;++k) for(int third:{3,4})
+        if(mask==((1u<<k)|(1u<<((k+third)%12))|(1u<<((k+7)%12))))
+            return std::string(roots[k])+(third==3?"m":"");
+    return {};
+}
 struct Drawing {
     std::vector<float> vertices;
     std::vector<uint8_t> colors;
@@ -208,22 +223,45 @@ struct Drawing {
         glass(0,134,802,72,34,{204,238,255,28},{107,105,218,10},{172,221,255,130},2);
         if(slider) blendSlider(percent,adjusting);
     }
+    void fadeStrip(float x,float y,float width,float end,Ink nearInk,Ink farInk) {
+        if(vertices.size()/3>65530 || end<=y) return;
+        int i=int(vertices.size()/3);
+        point(x-width/2,y,nearInk); point(x+width/2,y,nearInk);
+        point(x+width/2,end,farInk); point(x-width/2,end,farInk);
+        for(int j:{0,1,2,0,2,3}) indices.push_back(uint16_t(i+j));
+    }
+    void bloom(float x,Ink ink) {
+        if(vertices.size()/3>65510) return;
+        const int base=int(vertices.size()/3);
+        point(x,0,ink);
+        ink[3]=0;
+        for(int j=0;j<=20;++j) {
+            float a=j*.31415927f;
+            point(x+19*std::cos(a),12*std::sin(a),ink);
+            if(j) for(int k:{base,base+j,base+j+1}) indices.push_back(uint16_t(k));
+        }
+    }
     template<class KeyX,class Label>
     void waterfall(const Timeline& song,double now,KeyX keyX,Label label,
-                   const std::bitset<128>* hits=nullptr) {
+                   const std::bitset<128>* hits=nullptr,const Cues& cues={}) {
         clear();
         const float left=keyX(28)-10,right=keyX(100)+10;
         const float mid=(left+right)/2;
+        fadeStrip(mid,0,right-left,runway,{8,18,43,88},{26,42,68,0});
+        z=.15f;
         for(float y=float(.4-std::fmod(now,.4))*runway/horizon;y<runway;y+=runway/6)
-            box(mid,y,right-left,1.1f,{220,238,255,68});
+            box(mid,y,right-left,1.1f,{220,238,255,uint8_t(84*(1-y/runway))});
         for(int k=36;k<=96;k+=12)
-            box(keyX(k),runway/2,1.2f,runway,{215,235,255,114});
+            fadeStrip(keyX(k),0,1.2f,runway,{201,230,255,139},{201,230,255,0});
         z=.4f;
         box(mid,0,right-left,4,{12,22,40,177});
         z=.6f;
         box(mid,0,right-left,1.4f,{205,240,255,231});
         std::bitset<128> glow;
         if(hits) glow=*hits;
+        std::bitset<128> lit;
+        std::array<Ink,128> hand{};
+        for(auto& c:hand) c=gold;
         for(const auto& n:song.notes) {
             if(n.midi<28 || n.midi>100 || n.end<=now || n.start>=now+horizon) continue;
             float x=keyX(n.midi),lo=float(std::max(0.,n.start-now))*runway/horizon;
@@ -234,33 +272,56 @@ struct Drawing {
             bool black=sharp(n.midi);
             float w=black?11.f:17.f;
             Ink c=n.side==0?Ink{237,28,112,251}:n.side==1?Ink{0,130,244,251}:accent(n.side);
+            if(!lit[n.midi] && lo<107) {
+                lit.set(n.midi);
+                hand[n.midi]=c;
+                z=.76f;
+                Ink wash=c;
+                wash[3]=uint8_t(110*(1-lo/107));
+                fadeStrip(x,0,w,std::max(22.f,lo),wash,{c[0],c[1],c[2],0});
+            }
+            const float alpha=std::clamp((runway-lo)/102.f,0.f,1.f);
+            auto frost=[alpha](Ink ink) {ink[3]=uint8_t(ink[3]*alpha);return ink;};
             Ink tail=c;
             for(int i=0;i<3;++i) tail[i]=uint8_t(c[i]*.63f);
             tail[3]=222;
             z=black?1.4f:1;
-            glass(x,lo+h/2,w,h,3.4f,tail,c,{244,253,255,255},1.35f);
+            glass(x,lo+h/2,w,h,3.4f,frost(tail),frost(c),frost({244,253,255,255}),1.35f);
             z=2;
             // Catch light on the bevel without washing out the note name.
             if(h>8 && vertices.size()/3<65480) {
-                box(x-w*.38f,lo+h*.52f,1.f,h-6,{197,237,255,118});
-                box(x+w*.38f,lo+h*.52f,.9f,h-6,{100,196,255,105});
-                box(x,hi-2,w-5,1.3f,{223,244,255,160});
+                box(x-w*.38f,lo+h*.52f,1.f,h-6,frost({197,237,255,118}));
+                box(x+w*.38f,lo+h*.52f,.9f,h-6,frost({100,196,255,105}));
+                box(x,hi-2,w-5,1.3f,frost({223,244,255,160}));
             }
-            box(x,lo+std::min(h,2.f)/2,w-4,std::min(h,2.f),paper);
+            box(x,lo+std::min(h,2.f)/2,w-4,std::min(h,2.f),frost(paper));
             if(h>=11) {
                 const bool two=n.finger && h>=22;
                 label(n,x,lo+(two?16.f:std::min(h/2,9.f)),black?8.f:12.f,false);
                 if(two) label(n,x,lo+5.7f,9.f,true);
             }
         }
-        for(int k=28;k<=100;++k) if(glow[k]) {
-            float x=keyX(k);
+        for(int k=28;k<=100;++k) {
+            if(!glow[k] && !cues.targets[k] && !cues.partial[k] && !cues.wrong[k]) continue;
+            const float x=keyX(k);
             z=2.4f;
-            for(int j=4;j>=1;--j) {
-                oval(x,0,4+j*3,2+j*2,{16,255,103,uint8_t(190/j)});
-                z+=.2f;
+            if(cues.wrong[k]) {
+                bloom(x,{255,43,55,255});
+                z=3;
+                line(x-4,-4,x+4,4,2,paper);line(x-4,4,x+4,-4,2,paper);
+            } else if(cues.partial[k]) {
+                bloom(x,gold);
+                z=3;
+                box(x,0,10,2.5f,paper);
+            } else if(glow[k]) {
+                bloom(x,{16,255,103,255});
+                z=3;
+                line(x-5,0,x-1,-3,2,paper);line(x-1,-3,x+5,4,2,paper);
+            } else {
+                bloom(x,hand[k]);
+                z=3;
+                line(x-6,1,x,-4,2,paper);line(x,-4,x+6,1,2,paper);
             }
-            oval(x,0,4,2,{200,255,219,255});
         }
     }
     template<class KeyX> void waterfall(const Timeline& song,double now,KeyX keyX) {

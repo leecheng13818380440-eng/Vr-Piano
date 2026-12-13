@@ -21,7 +21,7 @@ function mesh(n,ox,oy,scale){
  }}
  const layer=document.createElement('canvas');layer.width=W;layer.height=H;layer.getContext('2d').putImageData(img,0,0);ctx.drawImage(layer,0,0);
  for(const [label,x,y,size,center,r,g,b] of t){
- ctx.fillStyle='rgb('+r+','+g+','+b+')';ctx.textBaseline='middle';ctx.textAlign=center?'center':'left';ctx.font='500 '+size*scale+'px "Microsoft YaHei",system-ui';ctx.fillText(label,ox+scale*x,oy-scale*y);
+ ctx.fillStyle='rgb('+r+','+g+','+b+')';ctx.globalAlpha=n===11?Math.max(0,Math.min(1,(330-y)/94)):1;ctx.textBaseline='middle';ctx.textAlign=center?'center':'left';ctx.font='500 '+size*scale+'px "Microsoft YaHei",system-ui';ctx.fillText(label,ox+scale*x,oy-scale*y);ctx.globalAlpha=1;
  }}
 function show(){
  buttons.forEach((b,i)=>b.classList.toggle('on',i==page));ctx.clearRect(0,0,1440,1140);
@@ -31,7 +31,7 @@ function show(){
  mesh(12,720,340,1.68);
  const dy=2.08,dx=23.6*dy;
  ctx.save();ctx.beginPath();ctx.roundRect(0,198,1440,942,30);ctx.clip();
- const grad=ctx.createLinearGradient(0,200,0,900);grad.addColorStop(0,'#0e152000');grad.addColorStop(1,'#101521ce');ctx.fillStyle=grad;ctx.fillRect(0,200,1440,740);
+ const grad=ctx.createLinearGradient(0,200,0,900);grad.addColorStop(0,'#0e152000');grad.addColorStop(1,'#101521a8');ctx.fillStyle=grad;ctx.fillRect(0,200,1440,740);
  mesh(11,720,899,dy);
  ctx.fillStyle='#121622';ctx.fillRect(0,912,1440,228);
  for(let k=-15;k<=15;k++){

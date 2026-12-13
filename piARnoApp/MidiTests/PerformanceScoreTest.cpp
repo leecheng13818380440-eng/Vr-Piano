@@ -51,6 +51,24 @@ int main(int argc,char** argv) {
     d.waterfall(trial,0,lane,[](const Note&,float,float,float,bool){},&hits);
     assert(d.vertices.size()>waiting.size());
     validate(d);
+    Cues cues;
+    cues.targets.set(64).set(67).set(72);
+    assert(triad(cues.targets)=="C");
+    cues.targets.reset(67).set(57);
+    assert(triad(cues.targets)=="Am");
+    cues.targets.set(55);
+    assert(triad(cues.targets).empty());
+    auto visual=[&](){
+        d.waterfall(trial,0,lane,[](const Note&,float,float,float,bool){},&hits,cues);
+        validate(d);
+        return d.colors;
+    };
+    auto targetInk=visual();
+    cues.partial.set(64);
+    auto pendingInk=visual();
+    cues.wrong.set(64);
+    auto wrongInk=visual();
+    assert(targetInk!=pendingInk && pendingInk!=wrongInk && wrongInk==visual());
     int lowest=0;
     for(size_t i=0;i<clip.frames.size();++i) {
         double t=i/PianoLeap::fps;

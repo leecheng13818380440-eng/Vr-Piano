@@ -1503,11 +1503,15 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     constexpr const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
     std::bitset<128> hits;
     const bool follow=practice && (showBlend || ghostLesson.phase()==ghost::Phase::Follow);
+    scoreview::Cues cues;
     if(showBlend) {
-        const auto target=moonPractice.target(),missing=moonPractice.missing();
-        for(int k=28;k<=100;k++)
-            hits[k]=moonPractice.light(k)==MoonPractice::Light::Correct ||
-                (moonPractice.waiting(leap->cursor) && target[k] && !missing[k]);
+        if(moonPractice.waiting(leap->cursor)) cues.targets=moonPractice.missing();
+        for(int k=28;k<=100;k++) {
+            const auto state=moonPractice.light(k);
+            hits[k]=state==MoonPractice::Light::Correct;
+            cues.partial[k]=state==MoonPractice::Light::Partial;
+            cues.wrong[k]=state==MoonPractice::Light::Wrong;
+        }
     } else if(follow && feedback>0 && lastKey>=28 && lastKey<=100 &&
               ghostLesson.result().verdict==ghost::Verdict::Match) hits.set(lastKey);
     struct Caption {float x,y,size;int value;bool finger;};
@@ -1515,11 +1519,12 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     captions.clear();
     drawing.waterfall(music,now,laneX,[&](const scoreview::Note& n,float x,float y,float size,bool finger){
         captions.push_back({x*.001f,y*.001f,size*.001f,finger?n.finger:n.midi%12,finger});
-    },follow?&hits:nullptr);
+    },follow?&hits:nullptr,cues);
     drawGlass(ramp);
     for(const auto& c:captions)
         engine->renderText(c.finger?std::to_string(c.value):names[c.value],
-            ramp.Transform({c.x,c.y,.004f}),{c.size,c.size,c.size},pianoScene.rot+incline,{255,255,255,255});
+            ramp.Transform({c.x,c.y,.004f}),{c.size,c.size,c.size},pianoScene.rot+incline,
+            {255,255,255,color_t(255*std::clamp((.330f-c.y)/.094f,0.f,1.f))});
     if(practice) for(int k=0;k<numKeys;++k) {
         if(isBlack(k) || (showBlend && moonPractice.light(k+offset)!=MoonPractice::Light::None)) continue;
         const auto& key=pianoKeys[k];
@@ -1559,12 +1564,12 @@ void Piarno::renderLeap() {
             if(light!=Light::None && !(waiting && missing[k+offset])) {
                 const bool error=light==Light::Wrong;
                 const color tint=error?color{255,42,36,255}:light==Light::Correct?
-                    color{42,244,105,255}:color{177,192,255,255};
+                    color{42,244,105,255}:light==Light::Partial?color{255,188,53,235}:color{177,192,255,255};
                 lightKey(model,k,tint);
                 const auto& key=pianoKeys[k];
                 const bool black=isBlack(k);
                 const float z=black?-heightWhite/2+heightBlack-.010f:heightWhite/2-.012f;
-                engine->renderText(error?"X":light==Light::Correct?"+":"...",
+                engine->renderText(error?"X":light==Light::Correct?"+":light==Light::Partial?"-":"...",
                     key.globalPos(vec3{key.pos.x,black?.014f:.009f,z}),
                     {.016f,.017f,.016f},pianoScene.rot+vec3{-.96f,0,0},
                     error?color{255,255,255,255}:color{8,38,41,255});
@@ -1598,6 +1603,8 @@ void Piarno::renderLeap() {
             hint=moonPractice.retryChord()?"松开后一起重弹":
                 group.count()>1?"同时按下":"请弹";
             constexpr const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+            const auto chord=scoreview::triad(group);
+            if(!chord.empty() && !moonPractice.retryChord()) hint=chord+"   "+hint;
             if(moonPractice.wrong>=0) {
                 const int n=moonPractice.wrong;
                 hint=std::string("弹了 ")+names[n%12]+std::to_string(n/12-1)+"   请改弹";

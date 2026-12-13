@@ -77,13 +77,14 @@ class MoonPractice {
         retry=(target() & held).any();
     }
 public:
-    enum class Light {None,Early,Correct,Wrong};
+    enum class Light {None,Early,Correct,Wrong,Partial};
 private:
     struct Flash {Light light=Light::None; double left=0;};
     std::array<Flash,128> flashes{};
 public:
     Light light(int note) const {
         if(note<28 || note>100) return Light::None;
+        if(hits[note] && missing().any()) return Light::Partial;
         const auto& flash=flashes[note];
         // A new attack on the same key must remain visible after a group change.
         if(!done() && missing()[note] && flash.light!=Light::Early) return Light::None;
