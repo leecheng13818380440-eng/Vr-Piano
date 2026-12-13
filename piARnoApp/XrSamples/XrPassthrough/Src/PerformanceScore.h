@@ -58,6 +58,7 @@ struct Window {
 
 // One dynamic indexed batch. Coordinates in millimetres on each panel.
 struct Cues {
+    float intensity=1;
     std::bitset<128> targets,partial,wrong;
 };
 // Label only complete major/minor triads, allowing inversions and octaves.
@@ -277,10 +278,10 @@ struct Drawing {
                 hand[n.midi]=c;
                 z=.76f;
                 Ink wash=c;
-                wash[3]=uint8_t(110*(1-lo/107));
+                wash[3]=uint8_t(110*cues.intensity*(1-lo/107));
                 fadeStrip(x,0,w,std::max(22.f,lo),wash,{c[0],c[1],c[2],0});
             }
-            const float alpha=std::clamp((runway-lo)/102.f,0.f,1.f);
+            const float alpha=cues.intensity*std::clamp((runway-lo)/102.f,0.f,1.f);
             auto frost=[alpha](Ink ink) {ink[3]=uint8_t(ink[3]*alpha);return ink;};
             Ink tail=c;
             for(int i=0;i<3;++i) tail[i]=uint8_t(c[i]*.63f);

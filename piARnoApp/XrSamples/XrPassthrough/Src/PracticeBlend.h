@@ -45,11 +45,15 @@ struct PracticeBlend {
 // The original value controls keyboard fill and passthrough over live hands.
 // Older settings seed both additional channels with the same value.
 struct PracticeLayers : PracticeBlend {
-    PracticeBlend guide,skeleton;
+    PracticeBlend guide,skeleton,notes;
+    PracticeLayers() {notes.percent=100;}
+    void loadNotes(int value) {
+        notes.percent=value>=25 && value<=100 && value%5==0?value:100;
+    }
     int selected=0;
     bool armed=false,vertical=false;
-    PracticeBlend& channel(int i) {return i==1?guide:i==2?skeleton:static_cast<PracticeBlend&>(*this);}
-    const PracticeBlend& current() const {return selected==1?guide:selected==2?skeleton:static_cast<const PracticeBlend&>(*this);}
+    PracticeBlend& channel(int i) {return i==1?guide:i==2?skeleton:i==3?notes:static_cast<PracticeBlend&>(*this);}
+    const PracticeBlend& current() const {return selected==1?guide:selected==2?skeleton:selected==3?notes:static_cast<const PracticeBlend&>(*this);}
     void load(int keys,int teacherLevel,int bonesLevel) {
         restore(keys);
         guide.restore(teacherLevel);
@@ -60,15 +64,17 @@ struct PracticeLayers : PracticeBlend {
         else if(std::max(std::abs(x),std::abs(y))<.28f) {
             armed=true;vertical=false;
         } else if(armed && std::abs(y)>.60f && std::abs(y)>std::abs(x)) {
-            selected=(selected+(y>0?2:1))%3;
+            selected=(selected+(y>0?3:1))%4;
             armed=false;vertical=true;
             channel(selected).hint=2;
         } else if(std::abs(x)>.42f && std::abs(x)>=std::abs(y)) armed=false;
         bool persist=false;
-        for(int i=0;i<3;++i) {
+        for(int i=0;i<4;++i) {
             float axis=i==selected && !vertical && std::abs(x)>=std::abs(y)?x:0;
             persist|=channel(i).update(axis,active && reset && i==selected,dt);
         }
+        if(active && reset && selected==3) notes.percent=100;
+        notes.percent=std::max(25,notes.percent);
         return persist;
     }
 };

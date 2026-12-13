@@ -45,5 +45,21 @@ int main() {
     m.home();assert(select()==A::LiveMoon);
     for(int p=0;p<3;++p) assert(m.update(0,true,false,10,0,p)==A::Practice && m.song==p);
     assert(m.update(0,true,false,10,0,3)==A::LiveMoon);
-    puts("Menu tests passed");
+    HandPicker p;
+    p.move(1,0,0,true);
+    assert(p.preview==-1);
+    p.move(0,0,0,true);
+    p.move(1,0,0,true);
+    assert(p.preview==2);
+    p.move(-1,0,0,true);
+    assert(p.preview==2);
+    p.move(0,0,0,true);
+    p.move(-1,0,0,true);
+    assert(p.preview==-1);
+    p.move(0,0,0,true);
+    p.move(-1,.1f,0,true);
+    assert(p.preview==1);
+    p.move(0,0,0,false);
+    assert(p.preview==-1);
+    puts("Menu and hand preview tests passed");
 }

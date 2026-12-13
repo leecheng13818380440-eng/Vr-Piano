@@ -152,35 +152,73 @@ inline void dashboard(Drawing& d,std::vector<Caption>& labels,const MenuView& me
 }
 
 inline const char* layerName(int i) {
-    return i==0?"虚拟琴键":i==1?"示范手":"我的骨架";
+    return i==0?"虚拟琴键":i==1?"示范手":i==2?"我的骨架":"音块亮度";
 }
 inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
-                         std::array<int,3> values,const std::string& title) {
+                         std::array<int,4> values,int part,bool preview,int completed,int total,
+                         int rate,bool staff) {
     labels.clear();
     d.clear();
-    constexpr Ink white{245,250,255,255},soft{201,221,245,255};
-    d.slate(680,324,38);
-    labels.push_back({"已暂停",-295,122,23,white,false});
-    labels.push_back({title,78,122,18,soft,true});
+    constexpr Ink white{245,250,255,255},soft{198,218,241,255},navy{16,34,62,255};
+    auto text=[&](std::string s,float x,float y,float size,Ink c,bool center=true) {
+        labels.push_back({s,x,y,size,c,center});
+    };
+    d.slate(780,398,38);
+    d.z=1;
+    symbol(d,0,-337,152,{187,191,255,255});
+    text("月光",-306,153,29,white,false);
+    text(preview?"切换预览":"已暂停",-176,152,17,preview?gold:mint);
+    float progress=std::clamp(float(completed)/std::max(1,total),0.f,1.f);
+    d.card(87,153,216,6,3,navy);
+    d.z=2;
+    if(progress>0) d.card(-21+108*progress,153,216*progress,6,3,preview?gold:mint);
+    text(std::to_string(completed)+" / "+std::to_string(total)+" 组",282,153,18,white);
+    d.z=1;
+    d.glass(-129,90,460,56,26,{27,48,78,213},{13,31,58,192},soft,1);
     for(int i=0;i<3;++i) {
-        const bool on=i==selected;
-        const float y=61-i*56.f;
-        const Ink ink=i==0?sky:i==1?Ink{196,175,255,255}:mint;
-        d.z=1;
-        if(on) d.glass(0,y,620,51,23,{102,155,211,178},{48,83,144,171},ink,1.8f);
-        d.z=2;
-        symbol(d,i==0?3:i==1?2:4,-271,y,ink);
-        labels.push_back({layerName(i),-229,y,20,on?white:soft,false});
-        const float n=320*std::clamp(values[i],0,100)/100.f;
-        d.card(50,y,320,7,3.5f,{30,45,72,242});
-        d.z=3;
-        d.card(-110+n/2,y,n,7,3.5f,ink);
-        d.z=4;
-        d.oval(-110+n,y,on?10:6,on?10:6,white);
-        labels.push_back({std::to_string(values[i])+"%",263,y,19,on?white:soft,true});
+        int mode=i==0?1:i==1?0:2;
+        float x=-279+150*i;
+        if(mode==part) {
+            d.z=2;
+            d.glass(x,90,148,46,23,white,preview?gold:Ink{164,217,252,255},white,1.6f);
+        }
+        text(i==0?"左手":i==1?"双手":"右手",x,90,21,mode==part?navy:white);
     }
-    labels.push_back({"左摇杆上下选择  左右调节     按下右摇杆重置当前项",0,-101,16,soft,true});
-    labels.push_back({"A  继续      Y  变速      X  展开谱面      B  返回",0,-135,17,mint,true});
+    text("右摇杆左右选手别",236,100,17,soft);
+    text(preview?"按 A 从第 "+std::to_string(completed+1)+" 组开始":"各自保存进度",236,76,16,preview?gold:mint);
+    for(int i=0;i<4;++i) {
+        bool on=i==selected;
+        float y=18-i*43.f;
+        const Ink colors[]={sky,{196,175,255,255},mint,gold};
+        Ink ink=colors[i];
+        d.z=1;
+        if(on) d.glass(-129,y,460,40,19,{102,155,211,178},{48,83,144,171},ink,1.8f);
+        d.z=2;
+        d.oval(-335,y,4,4,ink);
+        text(layerName(i),-313,y,18,on?white:soft,false);
+        float n=209*std::clamp(values[i],0,100)/100.f;
+        d.card(-95.5f,y,209,6,3,navy);
+        d.z=3;
+        d.card(-200+n/2,y,n,6,3,ink);
+        d.z=4;
+        d.oval(-200+n,y,on?9:5,on?9:5,white);
+        text(std::to_string(values[i])+"%",57,y,17,on?white:soft);
+    }
+    d.z=1;
+    d.glass(239,-39,238,164,23,{37,60,100,168},{23,36,75,149},soft,1);
+    text("Y   演奏速度",145,16,17,white,false);
+    d.z=2;
+    d.card(166+rate*73,-23,68,34,17,mint);
+    for(int i=0;i<3;i++) text(i==0?"25%":i==1?"50%":"原速",166+73*i,-23,16,i==rate?navy:soft);
+    d.box(239,-56,191,1,{169,205,247,100});
+    text("X   五线谱",145,-87,17,white,false);
+    d.card(305,-87,56,28,14,staff?mint:Ink{100,124,155,255});
+    d.z=3;
+    d.oval(staff?318:292,-87,11,11,white);
+    text("左摇杆上下选项  左右调节    按右摇杆重置",-350,-162,16,soft,false);
+    text(preview?"B  取消":"B  返回",157,-162,17,white);
+    d.glass(284,-162,144,41,20,white,preview?gold:mint,white,1);
+    text(preview?"A  切换跟弹":"A  继续",284,-162,18,navy);
 }
 
 inline void menuSurface(Drawing& d,std::vector<Caption>& labels,const MenuView& menu) {

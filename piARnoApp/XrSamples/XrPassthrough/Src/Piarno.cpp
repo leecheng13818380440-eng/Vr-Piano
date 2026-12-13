@@ -91,6 +91,8 @@ void Piarno::init(const char* dataPath) {
             if(saved>>staff) showStaff=staff==1;
             int guide,bones;
             if(saved>>guide>>bones) engine->hands.blend.load(percent,guide,bones);
+            int notesLevel;
+            if(saved>>notesLevel) engine->hands.blend.loadNotes(notesLevel);
             if (alignkeys::plausiblePitch(pitch) && depth >= alignkeys::minDepth && depth <= alignkeys::maxDepth) {
                 pianoScene.scl = {pitch / widthWhite, 1, depth / heightWhite};
                 savedSize = true;
@@ -269,7 +271,12 @@ void Piarno::update() {
         keyboardAligned = false;
         log("Keyboard centered: initial or recovered origin");
     }
-    const bool returnHome = focused &&
+    const bool panelInput=introPage==IntroPage::Leap && moonPractice.enabled && leap->paused &&
+        !moonPractice.done() && placed && focused && calibration==Calibration::Off && !calibrationEdge;
+    picker.move(scene->rightStick.x,scene->rightStick.y,int(part),panelInput);
+    const bool cancelPick=panelInput && flipEdge && picker.preview>=0;
+    if(cancelPick) picker.reset();
+    const bool returnHome = focused && !cancelPick &&
         ((flipEdge && (introPage == IntroPage::Align || introPage == IntroPage::Lesson || introPage == IntroPage::Leap)) ||
          ((shortX || flipEdge) && introPage == IntroPage::Free && calibration == Calibration::Off && !helpOpen));
     const bool homeInput = returnHome || introPage == IntroPage::Home;
@@ -439,7 +446,18 @@ void Piarno::update() {
             keyboardAligned = true;
         }
     } else if (introPage == IntroPage::Leap) {
-        if (focused && playEdge) {
+        if (panelInput && playEdge && picker.preview>=0 && !flipEdge) {
+            const int rate=leap->rate;
+            part=MoonParts::Part(picker.preview);
+            picker.reset();
+            menu.song=int(part);
+            resumeMoon=parts.saved[part]>0;
+            if(part!=MoonParts::Both) MoonParts::select(soloClip,liveClip,part);
+            leap=part==MoonParts::Both?&liveClip:&soloClip;
+            wantLeap=true;
+            beginIntroLesson();
+            leap->rate=rate;
+        } else if (focused && playEdge && !flipEdge) {
             if (!placed) { introPage=IntroPage::Align; startCalibration(); }
             else {
                 if (moonPractice.enabled && moonPractice.done()) moonPractice.restart(*leap);
@@ -448,7 +466,8 @@ void Piarno::update() {
                 log(std::string(moonPractice.enabled?"Moon practice":liveMoon()?"Moon81":moonActive?"Moonlight":"Chopin")+(leap->paused?" paused":" playing"));
             }
         }
-        const int speedStep=menu.vertical(scene->rightStick.y,focused);
+        const bool sideways=panelInput && std::abs(scene->rightStick.x)>std::abs(scene->rightStick.y);
+        const int speedStep=menu.vertical(scene->rightStick.y,focused && !sideways);
         if (focused && (yEdge || speedStep)) {
             leap->rate=yEdge ? (leap->rate+1)%3 : std::clamp(int(leap->rate)-speedStep,0,2);
             log((liveMoon()?"Moon81 speed=":moonActive?"Moonlight speed=":"Chopin speed=")+std::to_string(leap->speed()));
@@ -925,7 +944,7 @@ void Piarno::saveDisplaySettings() const {
     std::ofstream file(temporary);
     file << keyVisibility << ' ' << (savedSize ? widthWhite * pianoScene.scl.x : 0.f)
          << ' ' << (savedSize ? heightWhite * pianoScene.scl.z : 0.f) << ' ' << engine->hands.blend.percent << ' ' << int(showStaff)
-         << ' ' << engine->hands.blend.guide.percent << ' ' << engine->hands.blend.skeleton.percent << '\n';
+         << ' ' << engine->hands.blend.guide.percent << ' ' << engine->hands.blend.skeleton.percent << ' ' << engine->hands.blend.notes.percent << '\n';
     file.close();
     if (!file || std::rename(temporary.c_str(), settingsPath.c_str()) != 0)
         log("Failed to save keyboard display settings");
@@ -1460,12 +1479,16 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     const auto& layers=engine->hands.blend;
     const auto& blend=layers.current();
     const bool showBlend=moonPractice.enabled && introPage==IntroPage::Leap;
-    const bool controls=compact && showBlend && leap->paused && !moonPractice.done();
-    const auto board=base*translate({0,compact && !controls?.093f:.337f,-.444f})*rotate(tilt);
+    const bool controls=showBlend && leap->paused && !moonPractice.done();
+    const auto board=base*translate({0,controls?.369f:compact?.093f:.337f,-.444f})*rotate(tilt);
     if(controls) {
         std::vector<scoreview::Caption> labels;
+        const auto shown=picker.preview<0?part:MoonParts::Part(picker.preview);
+        const int total=MoonParts::total(shown);
+        const int completed=picker.preview<0?int(moonPractice.completed()):int(parts.saved[shown]);
         scoreview::layerSurface(drawing,labels,layers.selected,
-            {layers.percent,layers.guide.percent,layers.skeleton.percent},heading);
+            {layers.percent,layers.guide.percent,layers.skeleton.percent,layers.notes.percent},
+            int(shown),picker.preview>=0,completed,total,leap->rate,showStaff);
         drawGlass(board);
         for(const auto& l:labels) {
             const float size=l.size*.001f;
@@ -1504,6 +1527,7 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     std::bitset<128> hits;
     const bool follow=practice && (showBlend || ghostLesson.phase()==ghost::Phase::Follow);
     scoreview::Cues cues;
+    if(showBlend) cues.intensity=layers.notes.percent*.01f;
     if(showBlend) {
         if(moonPractice.waiting(leap->cursor)) cues.targets=moonPractice.missing();
         for(int k=28;k<=100;k++) {
@@ -1524,7 +1548,7 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     for(const auto& c:captions)
         engine->renderText(c.finger?std::to_string(c.value):names[c.value],
             ramp.Transform({c.x,c.y,.004f}),{c.size,c.size,c.size},pianoScene.rot+incline,
-            {255,255,255,color_t(255*std::clamp((.330f-c.y)/.094f,0.f,1.f))});
+            {255,255,255,color_t(255*cues.intensity*std::clamp((.330f-c.y)/.094f,0.f,1.f))});
     if(practice) for(int k=0;k<numKeys;++k) {
         if(isBlack(k) || (showBlend && moonPractice.light(k+offset)!=MoonPractice::Light::None)) continue;
         const auto& key=pianoKeys[k];

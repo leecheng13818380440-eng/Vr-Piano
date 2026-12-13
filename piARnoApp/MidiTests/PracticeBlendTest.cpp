@@ -36,6 +36,18 @@ int main() {
     assert(layers.skeleton.percent==40 && layers.guide.percent==70);
     layers.adjust(1,0,false,false,dt);
     assert(layers.skeleton.percent==40);
+    assert(layers.notes.percent==100);
+    layers.adjust(0,0,false,true,dt);
+    layers.adjust(0,-1,false,true,dt);
+    layers.adjust(0,0,false,true,dt);
+    assert(layers.selected==3);
+    for(int i=0;i<250;i++) layers.adjust(-1,0,false,true,dt);
+    assert(layers.notes.percent==25 && layers.skeleton.percent==40);
+    assert(layers.adjust(0,0,true,true,dt) && layers.notes.percent==100);
+    layers.loadNotes(5);
+    assert(layers.notes.percent==100);
+    layers.loadNotes(65);
+    assert(layers.current().percent==65);
     scoreview::Drawing d;
     int last=-1;
     for(int v=0;v<=100;v+=5) {

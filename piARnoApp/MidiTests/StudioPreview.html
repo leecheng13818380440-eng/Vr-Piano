@@ -25,8 +25,8 @@ function mesh(n,ox,oy,scale){
  }}
 function show(){
  buttons.forEach((b,i)=>b.classList.toggle('on',i==page));ctx.clearRect(0,0,1440,1140);
- document.querySelector('small').textContent=page===3?'点击滑杆所在行切换选中项。数值为布局示例。':page===2?'音符为排版样例，未叠加真人手。实际显示以头显为准。':'点选卡片或列表项或按 ↑ ↓ 查看选中效果。背景与字体为桌面模拟。';
- if(page===3){mesh(13+row,720,570,2);return}
+ document.querySelector('small').textContent=page===3?'点击手别或滑杆所在行预览选中效果。数值为布局示例。':page===2?'音符为排版样例，未叠加真人手。实际显示以头显为准。':'点选卡片或列表项或按 ↑ ↓ 查看选中效果。背景与字体为桌面模拟。';
+ if(page===3){mesh(13+row,720,570,1.8);return}
  if(page<2){mesh(page*5+row,720,570,2);return}
  mesh(12,720,340,1.68);
  const dy=2.08,dx=23.6*dy;
@@ -44,8 +44,8 @@ function show(){
 }
 buttons.forEach((b,i)=>b.onclick=()=>{if(i===4)document.body.classList.toggle('light');else{page=i;row=0;show()}});
 canvas.onclick=e=>{if(page===2)return;const x=e.offsetX*1440/canvas.clientWidth,y=e.offsetY*1140/canvas.clientHeight;
-if(page===3){row=Math.max(0,Math.min(2,Math.round((y-448)/112)));show();return}
+if(page===3){if(y>350&&y<464&&x<900){row=x<353?4:x>623?5:0;show();return}row=Math.max(0,Math.min(3,Math.round((y-538)/77.4)));show();return}
 const k=page===0?(y<660?0:1+Math.floor((x-68)/326)):Math.floor((y-230)/152);if(k>=0&&k<5){row=k;show()}};
-onkeydown=e=>{if(['ArrowUp','ArrowDown','ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();row=Math.min(page===3?2:4,Math.max(0,row+(['ArrowDown','ArrowRight'].includes(e.key)?1:-1)));show()}};
+onkeydown=e=>{if(['ArrowUp','ArrowDown','ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();row=Math.min(page===3?5:4,Math.max(0,row+(['ArrowDown','ArrowRight'].includes(e.key)?1:-1)));show()}};
 page=location.hash==='#pause'?3:location.hash==='#score'?2:location.hash==='#practice'?1:0;show();
 </script></html>

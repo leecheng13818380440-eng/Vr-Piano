@@ -3,6 +3,25 @@
 #include <cmath>
 
 // Navigation is edge-triggered: one step per stick deflection, even if held.
+struct HandPicker {
+    int preview=-1;
+    bool armed=false;
+    void reset() {preview=-1;armed=false;}
+    // Screen order left, both, right. Moving only previews a checkpoint.
+    void move(float x,float y,int current,bool active) {
+        if(!active) {reset();return;}
+        if(std::max(std::abs(x),std::abs(y))<.28f) armed=true;
+        if(!armed || std::max(std::abs(x),std::abs(y))<.62f) return;
+        armed=false;
+        if(std::abs(y)>=std::abs(x)) return;
+        constexpr int order[]={1,0,2};
+        int shown=preview<0?current:preview;
+        int pos=shown==1?0:shown==0?1:2;
+        int candidate=order[std::clamp(pos+(x>0?1:-1),0,2)];
+        preview=candidate==current?-1:candidate;
+    }
+};
+
 struct PianoMenu {
     enum class Page { Home, Songs, More, History, Shows };
     enum class Action { None, LiveMoon, Moon, Demo, Practice, Align, Toggle, Fit, Free };

@@ -178,6 +178,7 @@ private:
     ghost::History history;
     bool refit=false, justFitted=false;
     PianoMenu menu;
+    HandPicker picker;
     std::vector<ghost::Exercise> lessons;
     Object ghostPad;
     enum class Calibration { Off, Left, Right, Back, Preview, FirstFront, AlongFront };
