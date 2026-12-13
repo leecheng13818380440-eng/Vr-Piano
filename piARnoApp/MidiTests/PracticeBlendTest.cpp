@@ -21,6 +21,21 @@ int main() {
     assert(b.update(0,true,dt) && b.percent==40);
     b.restore(123);
     assert(b.percent==40);
+    PracticeLayers layers;
+    layers.load(40,65,15);
+    layers.adjust(0,0,false,true,dt);
+    layers.adjust(.5f,-1,false,true,dt);
+    layers.adjust(.9f,-.1f,false,true,dt);
+    assert(layers.selected==1 && layers.guide.percent==65);
+    layers.adjust(0,0,false,true,dt);
+    layers.adjust(1,0,false,true,dt);
+    assert(layers.adjust(0,0,false,true,dt));
+    assert(layers.guide.percent==70 && layers.percent==40 && layers.skeleton.percent==15);
+    layers.adjust(0,-1,false,true,dt);
+    assert(layers.selected==2 && layers.adjust(0,0,true,true,dt));
+    assert(layers.skeleton.percent==40 && layers.guide.percent==70);
+    layers.adjust(1,0,false,false,dt);
+    assert(layers.skeleton.percent==40);
     scoreview::Drawing d;
     int last=-1;
     for(int v=0;v<=100;v+=5) {

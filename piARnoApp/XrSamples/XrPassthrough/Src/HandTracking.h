@@ -18,7 +18,7 @@ public:
     bool recital=false, simulated=false, practiceBones=false;
     RecitalSkin skin, moonSkin;
     bool liveMoon=false;
-    PracticeBlend blend;
+    PracticeLayers blend;
     int teacherMask=3;
     unsigned pressedDigits[2]{};
     double skinTime=0;

@@ -86,9 +86,11 @@ void Piarno::init(const char* dataPath) {
         if (saved >> level >> pitch >> depth) {
             keyVisibility = std::clamp(level, 0, 2);
             int percent;
-            if(saved>>percent) engine->hands.blend.restore(percent);
+            if(saved>>percent) engine->hands.blend.load(percent,percent,percent);
             int staff;
             if(saved>>staff) showStaff=staff==1;
+            int guide,bones;
+            if(saved>>guide>>bones) engine->hands.blend.load(percent,guide,bones);
             if (alignkeys::plausiblePitch(pitch) && depth >= alignkeys::minDepth && depth <= alignkeys::maxDepth) {
                 pianoScene.scl = {pitch / widthWhite, 1, depth / heightWhite};
                 savedSize = true;
@@ -533,9 +535,10 @@ void Piarno::update() {
     tracking.recital=false;
     const bool adjusting=moonPractice.enabled && introPage==IntroPage::Leap &&
                          placed && focused && !aligning;
-    if(tracking.blend.update(adjusting?scene->leftStick.x:0.f,adjusting && menuEdge,dt)) {
+    if(tracking.blend.adjust(scene->leftStick.x,scene->leftStick.y,menuEdge,adjusting,dt)) {
         saveDisplaySettings();
-        log("Practice blend="+std::to_string(tracking.blend.percent));
+        log("Practice layers keys="+std::to_string(tracking.blend.percent)+
+            " guide="+std::to_string(tracking.blend.guide.percent)+" bones="+std::to_string(tracking.blend.skeleton.percent));
     }
     tracking.teacherMask=moonPractice.enabled?MoonParts::mask(part):3;
     tracking.practiceBones=moonPractice.enabled && introPage==IntroPage::Leap;
@@ -921,7 +924,8 @@ void Piarno::saveDisplaySettings() const {
     const std::string temporary = settingsPath + ".tmp";
     std::ofstream file(temporary);
     file << keyVisibility << ' ' << (savedSize ? widthWhite * pianoScene.scl.x : 0.f)
-         << ' ' << (savedSize ? heightWhite * pianoScene.scl.z : 0.f) << ' ' << engine->hands.blend.percent << ' ' << int(showStaff) << '\n';
+         << ' ' << (savedSize ? heightWhite * pianoScene.scl.z : 0.f) << ' ' << engine->hands.blend.percent << ' ' << int(showStaff)
+         << ' ' << engine->hands.blend.guide.percent << ' ' << engine->hands.blend.skeleton.percent << '\n';
     file.close();
     if (!file || std::rename(temporary.c_str(), settingsPath.c_str()) != 0)
         log("Failed to save keyboard display settings");
@@ -1453,31 +1457,45 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     const vec3 tilt{-.18f,0,0};
     const bool practice=waterfall && (introPage==IntroPage::Lesson || moonPractice.enabled);
     const bool compact=practice && !showStaff;
-    const auto board=base*translate({0,compact?.093f:.337f,-.444f})*rotate(tilt);
-    const auto& blend=engine->hands.blend;
+    const auto& layers=engine->hands.blend;
+    const auto& blend=layers.current();
     const bool showBlend=moonPractice.enabled && introPage==IntroPage::Leap;
-    if(compact) drawing.compact(showBlend,blend.percent,blend.hint>0);
-    else {
-        drawing.staff(music,now);
-        if(showBlend) drawing.blendSlider(blend.percent,blend.hint>0);
-    }
-    drawGlass(board);
-    auto label=[&](const std::string& text,float y,float size,color tint) {
-        size=std::min(size,1.73f/std::max(1.f,float(text.size())));
-        engine->renderText(text,board.Transform({0,y,.005f}),{size,size,size},pianoScene.rot+tilt,tint);
-    };
-    if(showBlend) {
-        auto header=[&](const std::string& text,float x,float size,color ink) {
-            engine->renderText(text,board.Transform({x,.153f,.006f}),{size,size,size},pianoScene.rot+tilt,ink);
+    const bool controls=compact && showBlend && leap->paused && !moonPractice.done();
+    const auto board=base*translate({0,compact && !controls?.093f:.337f,-.444f})*rotate(tilt);
+    if(controls) {
+        std::vector<scoreview::Caption> labels;
+        scoreview::layerSurface(drawing,labels,layers.selected,
+            {layers.percent,layers.guide.percent,layers.skeleton.percent},heading);
+        drawGlass(board);
+        for(const auto& l:labels) {
+            const float size=l.size*.001f;
+            engine->renderText(l.text,board.Transform({l.x*.001f,(l.y-(l.centered?0:.36f*l.size))*.001f,.007f}),
+                {size,size,size},pianoScene.rot+tilt,{l.ink[0],l.ink[1],l.ink[2],l.ink[3]},l.centered);
+        }
+    } else {
+        if(compact) drawing.compact(showBlend,blend.percent,blend.hint>0);
+        else {
+            drawing.staff(music,now);
+            if(showBlend) drawing.blendSlider(blend.percent,blend.hint>0);
+        }
+        drawGlass(board);
+        auto label=[&](const std::string& text,float y,float size,color tint) {
+            size=std::min(size,1.73f/std::max(1.f,float(text.size())));
+            engine->renderText(text,board.Transform({0,y,.005f}),{size,size,size},pianoScene.rot+tilt,tint);
         };
-        header(blend.hint>0?"按下右摇杆恢复默认 40%":heading,-.224f,.018f,{242,250,255,255});
-        header("左摇杆 调虚实",.001f,.016f,{190,210,234,255});
-        header("真手",.087f,.016f,{112,241,217,255});
-        header("虚拟",.302f,.016f,{188,182,255,255});
-        header(std::to_string(blend.percent)+"%",.362f,.017f,{242,250,255,255});
-    } else label(heading,.153f,.021f,{242,250,255,255});
-    label(footer+(practice?(compact?"    X 展开谱面":"    X 收起谱面"):""),
-          compact?.117f:-.153f,.018f,footerColor);
+        if(showBlend) {
+            auto header=[&](const std::string& text,float x,float size,color ink) {
+                engine->renderText(text,board.Transform({x,.153f,.006f}),{size,size,size},pianoScene.rot+tilt,ink);
+            };
+            header(blend.hint>0?"按下右摇杆重置当前项":heading,-.224f,.018f,{242,250,255,255});
+            header(scoreview::layerName(layers.selected),.001f,.016f,{190,210,234,255});
+            header("淡",.087f,.016f,{112,241,217,255});
+            header("浓",.302f,.016f,{188,182,255,255});
+            header(std::to_string(blend.percent)+"%",.362f,.017f,{242,250,255,255});
+        } else label(heading,.153f,.021f,{242,250,255,255});
+        label(footer+(practice?(compact?"    X 展开谱面":"    X 收起谱面"):""),
+              compact?.117f:-.153f,.018f,footerColor);
+    }
     if(!waterfall) return;
     const vec3 incline{-1.15f,0,0};
     const auto ramp=base*translate({0,.016f,-heightWhite*pianoScene.scl.z/2-.013f})*rotate(incline);

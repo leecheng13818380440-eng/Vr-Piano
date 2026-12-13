@@ -67,11 +67,18 @@ inline void nocturne(Drawing& d) {
         d.box(x,y,1,9,paper);
     }
     d.z=1.6f;
-    for(int i=4;i>=1;--i) {
-        d.oval(173,97,40+i*8,40+i*8,{168,228,255,uint8_t(48/i)});
-        d.z+=.08f;
-    }
-    d.oval(173,97,39,39,{236,249,255,255});
+    auto disc=[&](float radius,Ink center,Ink rim) {
+        const int start=int(d.vertices.size()/3);
+        d.point(173,97,center);
+        for(int i=0;i<=48;++i) {
+            float a=i*.130899694f;
+            d.point(173+radius*std::cos(a),97+radius*std::sin(a),rim);
+            if(i) for(int k:{start,start+i,start+i+1}) d.indices.push_back(uint16_t(k));
+        }
+    };
+    disc(79,{172,229,255,177},{132,201,255,0});
+    d.z=1.8f;
+    disc(39,{255,255,255,255},{205,241,255,255});
     d.z=2;
     // Layered wave ribbons at dusk.
     for(int j=0;j<3;++j) {
@@ -142,6 +149,38 @@ inline void dashboard(Drawing& d,std::vector<Caption>& labels,const MenuView& me
         const char* desc[]={"","左右手跟练","真人与模拟","MIDI 导入","校准与成绩"};
         text(on?"A   "+item.action:std::string(desc[i]),x,y-46,16,on?navy:ice,true);
     }
+}
+
+inline const char* layerName(int i) {
+    return i==0?"虚拟琴键":i==1?"示范手":"我的骨架";
+}
+inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
+                         std::array<int,3> values,const std::string& title) {
+    labels.clear();
+    d.clear();
+    constexpr Ink white{245,250,255,255},soft{201,221,245,255};
+    d.slate(680,324,38);
+    labels.push_back({"已暂停",-295,122,23,white,false});
+    labels.push_back({title,78,122,18,soft,true});
+    for(int i=0;i<3;++i) {
+        const bool on=i==selected;
+        const float y=61-i*56.f;
+        const Ink ink=i==0?sky:i==1?Ink{196,175,255,255}:mint;
+        d.z=1;
+        if(on) d.glass(0,y,620,51,23,{102,155,211,178},{48,83,144,171},ink,1.8f);
+        d.z=2;
+        symbol(d,i==0?3:i==1?2:4,-271,y,ink);
+        labels.push_back({layerName(i),-229,y,20,on?white:soft,false});
+        const float n=320*std::clamp(values[i],0,100)/100.f;
+        d.card(50,y,320,7,3.5f,{30,45,72,242});
+        d.z=3;
+        d.card(-110+n/2,y,n,7,3.5f,ink);
+        d.z=4;
+        d.oval(-110+n,y,on?10:6,on?10:6,white);
+        labels.push_back({std::to_string(values[i])+"%",263,y,19,on?white:soft,true});
+    }
+    labels.push_back({"左摇杆上下选择  左右调节     按下右摇杆重置当前项",0,-101,16,soft,true});
+    labels.push_back({"A  继续      Y  变速      X  展开谱面      B  返回",0,-135,17,mint,true});
 }
 
 inline void menuSurface(Drawing& d,std::vector<Caption>& labels,const MenuView& menu) {

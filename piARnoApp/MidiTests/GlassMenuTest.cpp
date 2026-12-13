@@ -61,8 +61,8 @@ int main(int argc,char** argv) {
     d.staff(t,1.34);
     d.blendSlider(40,false);
     snapshot(out,d,{{"月光   双手跟弹     257 / 874     半速",-224,153,18,paper,true},
-        {"左摇杆 调虚实",1,153,16,paper,true},{"真手",87,153,16,mint,true},
-        {"虚拟",302,153,16,paper,true},{"40%",362,153,17,paper,true},
+        {"虚拟琴键",1,153,16,paper,true},{"淡",87,153,16,mint,true},
+        {"浓",302,153,16,paper,true},{"40%",362,153,17,paper,true},
         {"请弹    左 1  B3     右 5  D#5",0,-153,18,mint,true}});
     auto lane=[](int k){return (step(k)+(sharp(k)?.5f:0))*23.6f;};
     t.clear();
@@ -83,7 +83,16 @@ int main(int argc,char** argv) {
     snapshot(out,d,labels);
     d.compact(true,40,false);
     snapshot(out,d,{{"月光   双手跟弹     257 / 874     半速",-224,153,18,paper,true},
-        {"左摇杆 调虚实",1,153,16,paper,true},{"真手",87,153,16,mint,true},
-        {"虚拟",302,153,16,paper,true},{"40%",362,153,17,paper,true},
+        {"虚拟琴键",1,153,16,paper,true},{"淡",87,153,16,mint,true},
+        {"浓",302,153,16,paper,true},{"40%",362,153,17,paper,true},
         {"请弹    右 1  A4     X 展开谱面",0,117,18,mint,true}});
+    for(int i=0;i<3;++i) {
+        layerSurface(d,labels,i,{40,65,15},"月光   双手跟弹    257 / 874    半速");
+        snapshot(out,d,labels);
+    }
+    home.rows[0]={"月光","德彪西    双手演奏    4 分 32 秒","观看",0,true,-1};
+    home.connected=false;
+    home.status="钢琴未连接";
+    menuSurface(d,labels,home);
+    snapshot(out,d,labels);
 }

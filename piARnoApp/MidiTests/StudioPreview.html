@@ -1,0 +1,51 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>钢琴教室 · 界面预览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:white;font:15px system-ui,"Microsoft YaHei",sans-serif;background:radial-gradient(ellipse at 15% 22%,#9eafb9,transparent 55%),radial-gradient(ellipse at 80% 80%,#a78373,transparent 60%),linear-gradient(125deg,#444759,#596576 42%,#324457);min-height:100vh}main{max-width:1080px;margin:auto;padding:25px 12px 12px;text-align:center}nav{display:inline-flex;padding:5px;border:1px solid #ffffff40;border-radius:28px;background:#17274096;gap:3px}button{font:inherit;color:white;background:none;border:0;border-radius:22px;padding:9px 22px;cursor:pointer}button.on{color:#142c4d;background:#e8f7ff}canvas{margin:16px auto 0;display:block;width:min(100%,calc(121vh - 184px));filter:drop-shadow(0 18px 28px #13223b56);cursor:pointer}small{display:block;margin:12px auto;color:#f4f8ff;font-size:14px}body.light{background:linear-gradient(130deg,#dfdad1,#aabec8,#ecd7bd)}body.light small{color:#263852}@media(max-width:520px){button{padding:7px 5px;font-size:13px}canvas{width:100%}}
+</style><main><nav><button>首页</button><button>练习曲库</button><button>沉浸跟弹</button><button>暂停调节</button><button>切换背景</button></nav><canvas width="1440" height="1140"></canvas><small></small></main>
+<script>const snapshots=[/*SNAPSHOTS*/];
+const canvas=document.querySelector('canvas'),ctx=canvas.getContext('2d'),buttons=document.querySelectorAll('button');
+const s=snapshots[11];for(let k=0;k<s.v.length;k+=6)s.v[k]*=1-.001*s.v[k+1];for(let l of s.t)l[1]*=1-.001*l[2];
+let page=0,row=0;
+function mesh(n,ox,oy,scale){
+ const {v,i,t}=snapshots[n],W=canvas.width,H=canvas.height,img=ctx.createImageData(W,H),p=img.data;
+ for(let j=0;j<i.length;j+=3){
+ const a=i[j]*6,b=i[j+1]*6,c=i[j+2]*6,x=ox+scale*v[a],y=oy-scale*v[a+1],X=ox+scale*v[b],Y=oy-scale*v[b+1],u=ox+scale*v[c],w=oy-scale*v[c+1],det=(Y-w)*(x-u)+(u-X)*(y-w);
+ if(Math.abs(det)<.001)continue;
+ const minX=Math.max(0,Math.ceil(Math.min(x,X,u))),maxX=Math.min(W-1,Math.max(x,X,u)),maxY=Math.min(H-1,Math.max(y,Y,w));
+ for(let r=Math.max(0,Math.ceil(Math.min(y,Y,w)));r<=maxY;r++)for(let l=minX;l<=maxX;l++){
+ const A=((Y-w)*(l-u)+(u-X)*(r-w))/det,B=((w-y)*(l-u)+(x-u)*(r-w))/det,C=1-A-B;
+ if(A<-.00001||B<-.00001||C<-.00001)continue;
+ const o=4*(r*W+l),f=(A*v[a+5]+B*v[b+5]+C*v[c+5])/255,g=p[o+3]*(1-f)/255;
+ for(let k=0;k<3;k++)p[o+k]=((A*v[a+2+k]+B*v[b+2+k]+C*v[c+2+k])*f+p[o+k]*g)/(f+g);
+ p[o+3]=255*(f+g);
+ }}
+ const layer=document.createElement('canvas');layer.width=W;layer.height=H;layer.getContext('2d').putImageData(img,0,0);ctx.drawImage(layer,0,0);
+ for(const [label,x,y,size,center,r,g,b] of t){
+ ctx.fillStyle='rgb('+r+','+g+','+b+')';ctx.textBaseline='middle';ctx.textAlign=center?'center':'left';ctx.font='500 '+size*scale+'px "Microsoft YaHei",system-ui';ctx.fillText(label,ox+scale*x,oy-scale*y);
+ }}
+function show(){
+ buttons.forEach((b,i)=>b.classList.toggle('on',i==page));ctx.clearRect(0,0,1440,1140);
+ document.querySelector('small').textContent=page===3?'点击滑杆所在行切换选中项。数值为布局示例。':page===2?'音符为排版样例，未叠加真人手。实际显示以头显为准。':'点选卡片或列表项或按 ↑ ↓ 查看选中效果。背景与字体为桌面模拟。';
+ if(page===3){mesh(13+row,720,570,2);return}
+ if(page<2){mesh(page*5+row,720,570,2);return}
+ mesh(12,720,340,1.68);
+ const dy=2.08,dx=23.6*dy;
+ ctx.save();ctx.beginPath();ctx.roundRect(0,198,1440,942,30);ctx.clip();
+ const grad=ctx.createLinearGradient(0,200,0,900);grad.addColorStop(0,'#0e152000');grad.addColorStop(1,'#101521ce');ctx.fillStyle=grad;ctx.fillRect(0,200,1440,740);
+ mesh(11,720,899,dy);
+ ctx.fillStyle='#121622';ctx.fillRect(0,912,1440,228);
+ for(let k=-15;k<=15;k++){
+ const x=720+k*dx;ctx.fillStyle=[-2,0,2].includes(k)?'#fc639f':k===5?'#289dfb':'#ebe9e4';ctx.beginPath();ctx.roundRect(x-dx/2+1,917,dx-2,217,6);ctx.fill();
+ ctx.fillStyle='#101629';ctx.textAlign='center';ctx.font='bold 23px system-ui';ctx.fillText(k===0?'C4':'CDEFGAB'[(k+21)%7],x,1108);
+ }
+ for(let k=-15;k<=14;k++)if(![2,6].includes((k+28)%7)){
+ const x=720+(k+.5)*dx;ctx.fillStyle='#111520';ctx.beginPath();ctx.roundRect(x-14,914,28,126,4);ctx.fill();}
+ ctx.restore()
+}
+buttons.forEach((b,i)=>b.onclick=()=>{if(i===4)document.body.classList.toggle('light');else{page=i;row=0;show()}});
+canvas.onclick=e=>{if(page===2)return;const x=e.offsetX*1440/canvas.clientWidth,y=e.offsetY*1140/canvas.clientHeight;
+if(page===3){row=Math.max(0,Math.min(2,Math.round((y-448)/112)));show();return}
+const k=page===0?(y<660?0:1+Math.floor((x-68)/326)):Math.floor((y-230)/152);if(k>=0&&k<5){row=k;show()}};
+onkeydown=e=>{if(['ArrowUp','ArrowDown','ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();row=Math.min(page===3?2:4,Math.max(0,row+(['ArrowDown','ArrowRight'].includes(e.key)?1:-1)));show()}};
+page=location.hash==='#pause'?3:location.hash==='#score'?2:location.hash==='#practice'?1:0;show();
+</script></html>
