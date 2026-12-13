@@ -20,6 +20,7 @@ struct FingerDemo {
     int side = 0; // off, right, left
     int finger = 0; // thumb = 1
     float press = 0;
+    float thumbReach = 0;
     bool skeleton = true;
     double elapsed = 0;
     double held = 0;
@@ -70,7 +71,7 @@ struct FingerDemo {
             const int base = 2 + 5*f;
             const int tip = 5 + 5*f;
             const V root{spacing*knuckle[f], f ? .052f : .033f, depth[f]};
-            const V end{spacing*f, f ? .003f : .005f, tipZ[f]};
+            const V end{spacing*(f ? float(f) : thumbReach), f ? .003f : .005f, tipZ[f]};
             p[base] = root;
             if (f) p[base-1] = p[1]*.72f + root*.28f;
             if (f) p[base+1] = root*.52f + end*.48f + V{0,.017f,-.008f};

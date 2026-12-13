@@ -29,6 +29,7 @@ float stickAxis(float value) {
 
 const char* lessonName(ghost::Exercise exercise) {
     switch (exercise) {
+        case ghost::Exercise::Tigers: return "右手 两只老虎";
         case ghost::Exercise::LeftFull: return "左手 小脚印 整曲";
         case ghost::Exercise::LeftFirst: return "左手 小脚印 上半段";
         case ghost::Exercise::LeftSecond: return "左手 小脚印 下半段";
@@ -57,7 +58,8 @@ std::string noteName(int note) {
 }
 
 void Piarno::init(const char* dataPath) {
-    if (ghostLesson.hasScore()) introExercise = ghost::Exercise::LeftFirst;
+    if (ghostLesson.hasTigers()) introExercise=ghost::Exercise::Tigers;
+    else if (ghostLesson.hasScore()) introExercise = ghost::Exercise::LeftFirst;
     log(std::string("Home lesson ") + lessonName(introExercise)
         + " notes=" + std::to_string(ghostLesson.noteCount(introExercise)));
     if (dataPath && *dataPath) {
@@ -288,7 +290,10 @@ void Piarno::update() {
                 case E::LeftFull: introExercise = E::Full; break;
                 case E::First: introExercise = E::LeftSecond; break;
                 case E::Second: introExercise = E::LeftFull; break;
-                case E::FiveFingers: introExercise = ghostLesson.hasScore() ? E::LeftFirst : E::ThreeFingers; break;
+                case E::FiveFingers:
+                    if (ghostLesson.hasTigers()) { introExercise=E::Tigers; break; }
+                    [[fallthrough]];
+                case E::Tigers: introExercise = ghostLesson.hasScore() ? E::LeftFirst : E::ThreeFingers; break;
             }
             log(std::string("Selected lesson ") + lessonName(introExercise));
         } else if (focused && leapEdge && !leap.frames.empty()) {
@@ -446,6 +451,9 @@ void Piarno::update() {
         } else if (ghostLesson.fitting()) {
             beginGhost(introExercise);
             log("Hand fit skipped");
+        } else if (ghostLesson.tigerSong() && ghostLesson.phase()==ghost::Phase::Watch) {
+            ghostLesson.skipWatch();
+            log("Tigers skip to follow");
         } else if (ghostLesson.phase() == ghost::Phase::Complete) {
             beginIntroLesson();
         }
@@ -812,7 +820,9 @@ void Piarno::placeDemoHand(const mat4& worldFromPiano) {
     const int thumbMidi = ghostLesson.active() ? ghostLesson.thumbMidi() : middleC;
     const float thumb = pianoKeys[thumbMidi - offset].pos.x * pianoScene.scl.x;
     hands.spacing = widthWhite * pianoScene.scl.x;
-    hands.demoTransform = worldFromPiano * translate({thumb, 0, 0}) * scale({1, 1, pianoScene.scl.z});
+    const auto pose=ghostLesson.placement();
+    hands.demo.thumbReach=pose.reach;
+    hands.demoTransform = worldFromPiano * translate({thumb+pose.shift*hands.spacing, pose.lift, 0}) * scale({1, 1, pianoScene.scl.z});
 }
 
 void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
@@ -1099,7 +1109,10 @@ void Piarno::renderGhost() {
         const auto note = target->midi == 60 ? std::string("中央 C") :
             target->midi == 48 ? std::string("C3 中央 C 左侧低八度") : noteName(target->midi);
         cue = note + "   " + cue;
-        if (target->beats > 1) cue += "   " + std::to_string(target->beats) + " 拍";
+        if (ghostLesson.tigerSong()) {
+            cue += target->beats==1 ? "   半拍" : target->beats==4 ? "   两拍" : "   一拍";
+            if (target->midi==55) cue += "   中央 C 左边的低音 G";
+        } else if (target->beats > 1) cue += "   " + std::to_string(target->beats) + " 拍";
         const auto& result = ghostLesson.result();
         if (phase == ghost::Phase::Watch) {
             status = std::string(exercise) + "    先看幽灵手示范";
@@ -1176,7 +1189,7 @@ void Piarno::renderGhost() {
         : "A 重播    左 Y 换练习    短按左 X 回首页    B 说明";
     if (guided) {
         controls = "B 返回首页";
-        if (!setup && phase == ghost::Phase::Watch) controls = "看完自动跟弹    B 返回首页";
+        if (!setup && phase == ghost::Phase::Watch) controls = ghostLesson.tigerSong() ? "看完自动跟弹   A 跳过示范   B 返回首页" : "看完自动跟弹    B 返回首页";
         if (!setup && phase == ghost::Phase::Follow) controls = std::string(exercise) + "    跟弹    B 返回首页";
         if (!setup && phase == ghost::Phase::Complete) controls = "A 再练一次    B 返回首页";
     }

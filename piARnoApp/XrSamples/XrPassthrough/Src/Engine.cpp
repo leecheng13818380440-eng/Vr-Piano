@@ -58,6 +58,11 @@ Engine::Engine(Scene *scene, AAssetManager* assets, const char* dataPath) : scen
     const auto* data = clip ? static_cast<const char*>(AAsset_getBuffer(clip.get())) : nullptr;
     log(data && piarno.loadLeap(std::string(data,AAsset_getLength(clip.get()))) ?
         "Chopin leap ready" : "Chopin leap unavailable");
+    std::unique_ptr<AAsset, decltype(&AAsset_close)> song{
+        AAssetManager_open(assets, "tigers.mid", AASSET_MODE_BUFFER), &AAsset_close};
+    const auto* tune=song ? static_cast<const char*>(AAsset_getBuffer(song.get())) : nullptr;
+    log(tune && piarno.loadTigers(std::string(tune,AAsset_getLength(song.get()))) ?
+        "Tigers MIDI planned" : "Tigers MIDI unavailable");
     piarno.init(dataPath);
 }
 

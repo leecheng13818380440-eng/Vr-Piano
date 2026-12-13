@@ -21,6 +21,12 @@
 
 ## 接手进度
 
+2026-12-13　1.12.0-Chinese（34）首页默认右手《两只老虎》。A 对齐并开始，首次没有右手档案时可按 A 跳过手型校准。示范 25.6 秒后自动跟弹，也可在示范中按 A 跳过。B 回首页，左 Y 换练习。保留普通与严格模式，新增成绩编号 8。视觉示范无伴奏，跟弹听真琴发声。
+
+内置自行编排的传统儿歌 tigers.mid，C 大调 75 BPM，8 小节 32 音。Melody.h 读取内置单轨连续白键旋律，按小节选择五指位置，允许拇指向左再伸一键。右手指法分四句，每句两遍，1231、345、454321、414。最后一行的 G3 在中央 C 左侧。手腕平滑抬起移位，程序生成示范，无真人动捕。仅接入内置儿歌，不改变任意 MIDI 的原有导入和瀑布流逻辑。
+
+Windows 下 TigersTest.cpp 与 Src/midi/*.cpp 一起编译，以 assets/tigers.mid 为参数，已验证 32 音顺序、指法、指尖位置、时长、错键重试、普通模式未看清、跳过与完成。GhostLessonTest、FingerDemoTest、GateTest、OrientationTest 通过。Quest 2 已覆盖安装启动，日志确认 Tigers MIDI planned、首页 32 音、历史 17 条、左手档案已加载。测试时右手无档案，头显 Wi-Fi 未连接，待实琴复测快段移位、低音 G 和成绩保存。
+
 2026-12-12　1.11.0-Chinese（33）真人双手跳跃示范。首页按一下右手柄侧边握键（中指），若还没对齐，按提示用右扳机标两颗黑键并按 A 确认。半速自动循环。A 暂停或继续，左 Y 在半速、原速和四分之一速间切换，B 返回首页。原来的 A 仍进入跟练。示范无需钢琴 MIDI 输入，不计成绩，没有伴奏。橙色标左腕，蓝色标右腕，短线显示近几帧的移动方向，绿色标样本中按下的琴键。
 
 采用 [FürElise](https://for-elise.github.io/) 的[匿名演奏者样本 100](https://for-elise.github.io/static_visualizer/vis.html?id=100)，肖邦《第二钢琴奏鸣曲》第一乐章节选。Wang 等，SIGGRAPH Asia 2024。[数据许可](https://huggingface.co/datasets/rcwang/for_elise)为 CC BY-NC 4.0，派生的 chopin.leap 仅供非商业用途，署名和改动见 piARnoApp/XrSamples/XrPassthrough/assets/FurElise-NOTICE.txt。演奏者教师身份未确认。没有打包原视频、音频或原手部网格。后续商业版本须替换或另获授权。

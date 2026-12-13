@@ -3,6 +3,7 @@
 #include "OVR_Math.h"
 #include "WaitGate.h"
 #include "HandFit.h"
+#include "Melody.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -21,7 +22,7 @@ struct Note {
 };
 
 enum class Exercise { ThreeFingers = 0, FiveFingers = 1, Full = 2, First = 3, Second = 4,
-                      LeftFull = 5, LeftFirst = 6, LeftSecond = 7 };
+                      LeftFull = 5, LeftFirst = 6, LeftSecond = 7, Tigers = 8 };
 
 struct Score {
     std::vector<Note> notes;
@@ -167,11 +168,39 @@ public:
     int thumbMidi() const { return leftHand() ? 55 : 60; }
     int demoSide() const { return leftHand() ? 2 : 1; }
 
+    bool loadTigers(const std::string& data) {
+        if (active() || !tune.load(data)) return false;
+        tigers.clear();
+        for(const auto& n:tune.notes) tigers.push_back({n.midi,n.finger,n.eighths});
+        return true;
+    }
+    bool hasTigers() const { return !tigers.empty(); }
+    bool tigerSong() const { return !fit && exercise_==Exercise::Tigers; }
+    void skipWatch() {
+        if (phase_!=Phase::Watch) return;
+        phase_=Phase::Follow;
+        step_=0;
+        elapsed_=0;
+        clearInput();
+    }
+    struct Placement { float shift=0, lift=0, reach=0; };
+    Placement placement() const {
+        if (!tigerSong() || !target()) return {};
+        const auto& n=tune.notes[step_];
+        const auto& prev=tune.notes[step_ ? step_-1 :
+            (phase_==Phase::Follow ? tune.notes.size()-1 : 0)];
+        const float t=std::clamp(float(elapsed_/.19),0.f,1.f);
+        const float blend=t*t*(3-2*t);
+        const float arc=4*t*(1-t);
+        return {prev.anchor+(n.anchor-prev.anchor)*blend,
+                arc*(n.anchor!=prev.anchor ? .016f : .002f),
+                prev.reach+(n.reach-prev.reach)*blend};
+    }
     bool hasScore() const { return !score_.notes.empty(); }
 
     void start(Exercise exercise) {
         stop();
-        if (!hasScore() && exercise != Exercise::ThreeFingers && exercise != Exercise::FiveFingers)
+        if (exercise==Exercise::Tigers ? !hasTigers() : !hasScore() && exercise != Exercise::ThreeFingers && exercise != Exercise::FiveFingers)
             return;
         exercise_ = exercise;
         phase_ = Phase::Watch;
@@ -222,6 +251,7 @@ public:
             case Exercise::Second: return score_.notes.size() - score_.split;
             case Exercise::LeftFull:
             case Exercise::Full: return score_.notes.size();
+            case Exercise::Tigers: return tigers.size();
             case Exercise::FiveFingers: return fiveFingerPhrase.size();
             default: return threeFingerPhrase.size();
         }
@@ -240,9 +270,18 @@ public:
         return (phase_ == Phase::Watch || phase_ == Phase::Follow) ? &currentNote() : nullptr;
     }
 
+    double duration() const {
+        return (tigerSong() ? .40 : secondsPerNote) * currentNote().beats;
+    }
     float press() const {
         if (!target()) return 0.f;
-        const double period = secondsPerNote * currentNote().beats;
+        const double period = duration();
+        if (tigerSong()) {
+            const double loop=phase_==Phase::Follow ? std::max(.85,period) : period;
+            const float time=float(std::fmod(elapsed_,loop));
+            const float a=std::clamp(std::min((time-.09f)/.11f,(float(loop)-time)/.12f),0.f,1.f);
+            return a*a*(3-2*a);
+        }
         const float cycle = static_cast<float>(std::fmod(elapsed_, period));
         const float amount = std::clamp(std::min(cycle / .25f, (float(period) - .09f - cycle) / .24f), 0.f, 1.f);
         return amount * amount * (3.f - 2.f * amount);
@@ -258,8 +297,8 @@ public:
         }
         elapsed_ += input.delta;
         if (phase_ == Phase::Watch) {
-            while (elapsed_ >= secondsPerNote * currentNote().beats) {
-                elapsed_ -= secondsPerNote * currentNote().beats;
+            while (elapsed_ >= duration()) {
+                elapsed_ -= duration();
                 if (++step_ == noteCount()) {
                     phase_ = Phase::Follow;
                     step_ = 0;
@@ -395,6 +434,8 @@ private:
     std::deque<Sample> samples_;
     std::optional<double> pending_;
     Score score_;
+    Melody tune;
+    std::vector<Note> tigers;
     std::vector<Note> leftNotes_;
     Exercise exercise_;
     Phase phase_ = Phase::Off;
@@ -445,6 +486,7 @@ private:
         static const Note leftFit[]={{48,5},{50,4},{52,3},{53,2},{55,1}};
         static const Note rightFit[]={{60,1},{62,2},{64,3},{65,4},{67,5}};
         if (fit) return leftHand() ? leftFit[step_] : rightFit[step_];
+        if (tigerSong()) return tigers[step_];
         if (exercise_ == Exercise::ThreeFingers) return threeFingerPhrase[step_];
         if (exercise_ == Exercise::FiveFingers) return fiveFingerPhrase[step_];
         const bool second = exercise_ == Exercise::Second || exercise_ == Exercise::LeftSecond;
