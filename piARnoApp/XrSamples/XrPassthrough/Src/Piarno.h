@@ -13,6 +13,7 @@
 #include "GhostLesson.h"
 #include "LessonHistory.h"
 #include "PianoLeap.h"
+#include "MoonPractice.h"
 #include "PerformanceScore.h"
 #include "PianoMenu.h"
 #include "Alignment.h"
@@ -154,6 +155,8 @@ private:
     bool liveMoon() const { return leap==&liveClip; }
     bool moonActive=false;
     bool wantLeap=false, alignOnly=false;
+    MoonPractice moonPractice;
+    int extraSongs() const {return liveClip.frames.empty()?0:1;}
     void renderLeap();
     scoreview::Timeline recitalScore, lessonScore, fileScore;
     scoreview::Drawing drawing;
