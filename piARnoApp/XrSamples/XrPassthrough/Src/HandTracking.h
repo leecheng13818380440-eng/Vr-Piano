@@ -14,7 +14,7 @@ public:
     handfit::Pose lessonPose(bool left, const OVR::Matrix4f& pianoFromWorld) const;
     ghost::Tips lessonFingertips(bool left, const OVR::Matrix4f& pianoFromWorld) const;
     FingerDemo demo;
-    bool recital=false;
+    bool recital=false, simulated=false;
     RecitalSkin skin;
     unsigned pressedDigits[2]{};
     double skinTime=0;

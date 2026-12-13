@@ -147,7 +147,8 @@ private:
     Slider songListScroll;
 
     int demoKey = -1;
-    PianoLeap leap;
+    PianoLeap leap, alternate;
+    bool moonActive=false;
     bool wantLeap=false, alignOnly=false;
     void renderLeap();
     void lightKey(mat4& model,int k,color tint);

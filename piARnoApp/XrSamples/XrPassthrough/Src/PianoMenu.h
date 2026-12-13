@@ -5,7 +5,7 @@
 // Navigation is edge-triggered: one step per stick deflection, even if held.
 struct PianoMenu {
     enum class Page { Home, Songs, More, History };
-    enum class Action { None, Demo, Practice, Align, Toggle, Fit, Free };
+    enum class Action { None, Moon, Demo, Practice, Align, Toggle, Fit, Free };
     Page page=Page::Home;
     int row=0, song=0;
     bool armed=false;
@@ -20,7 +20,7 @@ struct PianoMenu {
     }
     int size(int songs,int records) const {
         switch(page) {
-            case Page::Home: return 3;
+            case Page::Home: return 4;
             case Page::More: return moreRows;
             case Page::Songs: return songs;
             case Page::History: return std::max(1,records);
@@ -31,14 +31,15 @@ struct PianoMenu {
         const int count=size(songs,records);
         if(back) {
             if(page==Page::History) {page=Page::More; row=1;}
-            else if(page!=Page::Home) {row=page==Page::Songs ? 1 : 2;page=Page::Home;}
+            else if(page!=Page::Home) {row=page==Page::Songs ? 2 : 3;page=Page::Home;}
             return Action::None;
         }
         row=std::clamp(row+step,0,count-1);
         if(!accept || step) return Action::None;
         if(page==Page::Home) {
-            if(!row) return Action::Demo;
-            page=row==1 ? Page::Songs : Page::More;
+            if(!row) return Action::Moon;
+            if(row==1) return Action::Demo;
+            page=row==2 ? Page::Songs : Page::More;
             row=page==Page::Songs ? std::min(song,songs-1) : 0;
         } else if(page==Page::Songs) {
             song=row;

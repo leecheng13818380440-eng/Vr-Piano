@@ -21,6 +21,10 @@
 
 ## 接手进度
 
+2026-12-13　1.18.0-Chinese（40）首页第一项按 A 观看德彪西《月光》开头 25 秒，第二项保留肖邦真人手。按 A 暂停或继续，右摇杆上下变速，B 返回。选自 [Mutopia 1778](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1778) 的 Keith OHara 公版录谱，使用前 52 次起音。Moonlight.h 手工编排示范指法，程序合成腕部和指节，非真人动作。换位前略缩短按键时间，保留长音和同音再击。原始 MIDI 和 PDF 留在本机。
+
+MoonTest.cpp 检查 52 次起音、落键位置、网格数值和相邻帧位移，峰值 15 毫米。额外传入 Practice.Load 解析后按行写出的 start end key part 文本可核对原曲前 25 秒，本次核对通过。MenuTest 通过，APK 签名验证成功，Quest 2 覆盖安装启动、无线 MIDI 在线。待戴机确认模拟手型和换指观感。下一步依据反馈再决定是否延长乐段。
+
 2026-12-13　1.17.0-Chinese（39）肖邦演示按下整颗键，左手亮粉、右手亮青，指号在键后。白键后段避开黑键，跟练目标也换成整键。指法根据录制的指尖与琴键位置联合估计，保持至松键。源数据无人工指法标注，第 133、225 帧的快速移动有明显位置偏差，待实机核对。派生数据沿用 assets/FurElise-NOTICE.txt 非商业条件。从 piARnoApp 运行 python MidiTests/BakeContacts.py 可重建指法和手指表面分区。
 
 LeapTest 使用 chopin.leap 与 chopin.skin 验证 720 个采样、105 次起音、和弦分配、持续按键及网格高亮区域。APK 签名通过，Quest 2 覆盖安装启动，肖邦动作和手部表面加载成功，无线 MIDI 在线。下一步实机看黑键可读性、颜色对比和快速换指。
