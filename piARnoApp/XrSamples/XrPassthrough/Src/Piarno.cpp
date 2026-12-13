@@ -518,6 +518,7 @@ void Piarno::update() {
 
     auto& tracking=engine->hands;
     tracking.recital=false;
+    tracking.practiceBones=moonPractice.enabled && introPage==IntroPage::Leap;
     if (introPage==IntroPage::Leap) {
         if(moonPractice.enabled && (!focused || aligning || !placed))
             moonPractice.resetInput();

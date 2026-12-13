@@ -14,7 +14,7 @@ public:
     handfit::Pose lessonPose(bool left, const OVR::Matrix4f& pianoFromWorld) const;
     ghost::Tips lessonFingertips(bool left, const OVR::Matrix4f& pianoFromWorld) const;
     FingerDemo demo;
-    bool recital=false, simulated=false;
+    bool recital=false, simulated=false, practiceBones=false;
     RecitalSkin skin, moonSkin;
     bool liveMoon=false;
     unsigned pressedDigits[2]{};
@@ -29,6 +29,8 @@ public:
 
 private:
     HandSurface surface;
+    int lastOverlay=-1;
+    void renderSurface(Geometry& mesh);
     void renderBones(Geometry& cube) const;
     struct Hand {
         XrHandTrackerEXT tracker = XR_NULL_HANDLE;

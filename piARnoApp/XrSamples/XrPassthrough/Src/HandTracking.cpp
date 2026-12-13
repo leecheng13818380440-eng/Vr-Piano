@@ -112,6 +112,24 @@ ghost::Tips HandTracking::lessonFingertips(bool left, const OVR::Matrix4f& piano
 
 void HandTracking::render(Geometry& cube, Geometry& mesh) {
     if (!recital && demo.skeleton) renderBones(cube);
+    renderSurface(mesh);
+    if (recital && practiceBones) {
+        // Keep the student's joints legible even inside the recorded hand.
+        // Do not affect depth for the controllers or the next frame.
+        glDepthMask(GL_FALSE);
+        glDepthFunc(GL_ALWAYS);
+        renderBones(cube);
+        glDepthFunc(GL_LEQUAL);
+        glDepthMask(GL_TRUE);
+        const int mask=int(hands[0].visible) | (int(hands[1].visible)<<1);
+        if (mask!=lastOverlay) {
+            HAND_LOG("Practice bones drawn L=%d R=%d",mask&1,mask>>1);
+            lastOverlay=mask;
+        }
+    } else lastOverlay=-1;
+}
+
+void HandTracking::renderSurface(Geometry& mesh) {
     surface.clear();
     vec3 p[XR_HAND_JOINT_COUNT_EXT]{};
     bool tracked[XR_HAND_JOINT_COUNT_EXT]{};
