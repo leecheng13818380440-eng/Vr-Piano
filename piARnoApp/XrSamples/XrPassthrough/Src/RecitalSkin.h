@@ -6,24 +6,26 @@
 // Animated, piano-relative surface samples. See assets/FurElise-NOTICE.txt.
 class RecitalSkin {
     using V=OVR::Vector3f;
-    static constexpr size_t count=2380, indices=4742*3, frames=360;
+    static constexpr size_t count=2380, indices=4742*3;
+    size_t frames=0;
     struct Hand {
         std::vector<uint16_t> triangles;
-        std::vector<int16_t> xyz;
+        const int16_t* xyz=nullptr;
     } hands[2];
     std::vector<V> positions, normals;
 public:
-    bool load(const void* bytes,size_t length) {
-        if(!bytes || length!=4+4*(indices+frames*count*3) || std::memcmp(bytes,"SKN1",4)) return false;
-        auto* p=static_cast<const uint8_t*>(bytes)+4;
+    bool load(const void* bytes,size_t length,size_t samples=360) {
+        frames=samples;
+        if(!bytes || !frames || length!=4*(indices+frames*count*3)) return false;
+        auto* p=static_cast<const uint8_t*>(bytes);
         for(auto& hand:hands) {
             hand.triangles.resize(indices);
             std::memcpy(hand.triangles.data(),p,indices*2);
             p+=indices*2;
             if(*std::max_element(hand.triangles.begin(),hand.triangles.end())>=count) return false;
-            hand.xyz.resize(frames*count*3);
-            std::memcpy(hand.xyz.data(),p,hand.xyz.size()*2);
-            p+=hand.xyz.size()*2;
+            // Owned by Engine for the render lifetime. Only page in visible frames.
+            hand.xyz=reinterpret_cast<const int16_t*>(p);
+            p+=frames*count*6;
         }
         positions.resize(count);
         normals.resize(count);
@@ -36,7 +38,7 @@ public:
         const double time=std::clamp(cursor,0.,double(frames-1));
         size_t frame=size_t(time);
         const float blend=float(time-frame);
-        const auto* a=hand.xyz.data()+frame*count*3;
+        const auto* a=hand.xyz+frame*count*3;
         const auto* b=frame+1<frames ? a+count*3 : a;
         for(size_t i=0;i<count;++i) {
             V point;

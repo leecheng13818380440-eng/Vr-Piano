@@ -6,14 +6,15 @@
 
 int main(int argc, char** argv) {
     assert(argc==2 || argc==3);
+    std::string raw;
     RecitalSkin skin;
     std::vector<float> previous;
     float maxShift=0;
     if(argc==3) {
         std::ifstream file(argv[2],std::ios::binary);
-        std::string raw((std::istreambuf_iterator<char>(file)),{});
-        assert(!raw.empty() && !skin.load(raw.data(),raw.size()-1));
-        assert(skin.load(raw.data(),raw.size()));
+        raw.assign(std::istreambuf_iterator<char>(file),std::istreambuf_iterator<char>());
+        assert(raw.size()>4 && raw.substr(0,4)=="SKN1" && !skin.load(raw.data()+4,raw.size()-4-1));
+        assert(skin.load(raw.data()+4,raw.size()-4));
     }
     std::ifstream in(argv[1]);
     std::string data((std::istreambuf_iterator<char>(in)), {});

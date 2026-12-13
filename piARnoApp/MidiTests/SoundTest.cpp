@@ -36,7 +36,7 @@ int main(int argc,char** argv) {
         block(); block();
         assert(block()==0);
     };
-    for(int k=42;k<=90;++k){
+    for(int k=27;k<=100;++k){
         assert(piano.finger(k,1)==1);
         assert(block()>.003f);
         assert(!piano.finger(k,.95f));

@@ -10,7 +10,7 @@ int main() {
     };
     auto select=[&](){return move(0,true);};
     auto back=[&](){return move(0,false,true);};
-    assert(select()==A::Moon);
+    assert(select()==A::LiveMoon);
     assert(back()==A::None && m.page==P::Home);
     assert(!m.vertical(-1,true));
     assert(!m.vertical(0,true) && m.vertical(-1,true)==1 && !m.vertical(-1,true));
@@ -18,7 +18,8 @@ int main() {
     assert(!m.vertical(0,true) && m.vertical(1,true)==-1);
     move(1);assert(select()==A::Demo);
     assert(move(1,true)==A::None && m.page==P::Home);
-    select();
+    assert(select()==A::Moon);
+    move(1);select();
     assert(m.page==P::Songs);
     for(int i=0;i<11;i++) move(1);
     assert(m.row==9 && m.song==0);
@@ -26,7 +27,7 @@ int main() {
     assert(m.row==0);
     move(1);
     assert(select()==A::Practice && m.song==1);
-    m.home();move(1);move(1);select();assert(m.row==1);
+    m.home();move(1);move(1);move(1);select();assert(m.row==1);
     back();move(1);select();
     assert(m.page==P::More && select()==A::Align);
     move(1);select();move(1);
@@ -36,7 +37,7 @@ int main() {
     move(1);assert(select()==A::Toggle);
     move(1);assert(select()==A::Fit);
     move(1);move(1);assert(select()==A::Free);
-    back();assert(m.page==P::Home && m.row==3);
-    m.home();assert(select()==A::Moon);
+    back();assert(m.page==P::Home && m.row==4);
+    m.home();assert(select()==A::LiveMoon);
     puts("Menu tests passed");
 }

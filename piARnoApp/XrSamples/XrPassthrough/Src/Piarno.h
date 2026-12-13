@@ -65,7 +65,8 @@ struct Tile {
 class Piarno {
 public:
     void init(const char* dataPath);
-    bool loadLeap(const std::string& text) { return leap.load(text); }
+    bool loadLeap(const std::string& text) { return chopinClip.load(text); }
+    bool loadMoon(const void* data,size_t bytes) { return liveClip.loadMoon(data,bytes); }
     bool loadStar(const std::string& bytes) { return ghostLesson.loadSong(bytes,ghost::Exercise::Star); }
     bool loadTigers(const std::string& bytes) { return ghostLesson.loadTigers(bytes); }
     bool loadScore(const std::string& text) { return ghostLesson.loadScore(text); }
@@ -147,7 +148,9 @@ private:
     Slider songListScroll;
 
     int demoKey = -1;
-    PianoLeap leap, alternate;
+    PianoLeap chopinClip, simulatedClip, liveClip;
+    PianoLeap* leap=&chopinClip;
+    bool liveMoon() const { return leap==&liveClip; }
     bool moonActive=false;
     bool wantLeap=false, alignOnly=false;
     void renderLeap();

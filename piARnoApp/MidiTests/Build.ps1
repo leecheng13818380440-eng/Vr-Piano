@@ -25,6 +25,10 @@ jar cf "$d/app.jar" -C "$d/classes" .
 & "$bt/aapt2.exe" link -I $api --manifest "$x/Projects/Android/AndroidManifest.xml" --rename-manifest-package org.piarno.midicheck --min-sdk-version 26 --target-sdk-version 32 -o "$d/base.apk"
 Copy-Item "$d/libs/arm64-v8a/*.so" "$stage/lib/arm64-v8a" -Force
 jar uf "$d/base.apk" -C $stage classes.dex -C $stage lib -C $x assets
+# Store the optional performance uncompressed so Android can map it directly.
+if (Test-Path "$d/assets/moon81.bin") {
+  jar u0f "$d/base.apk" -C $d assets/moon81.bin
+}
 & "$bt/zipalign.exe" -f -p 4 "$d/base.apk" "$d/aligned.apk"
 if (!(Test-Path "$d/debug.jks")) {
   keytool -genkeypair -keystore "$d/debug.jks" -storepass android -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=piARno local debug"

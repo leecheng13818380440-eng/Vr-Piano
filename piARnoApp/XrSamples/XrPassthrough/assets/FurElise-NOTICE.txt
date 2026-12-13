@@ -18,3 +18,10 @@ smoothed, quantized surfaces with wrist extensions and contact compression.
 The clip contains no original audio, videos or parametric model.
 Playback uses custom shading, overlays and user-selectable speed.
 The source researchers and performer do not endorse this application.
+
+Optional moon81.bin | Debussy, Clair de Lune, FürElise performance 81
+https://for-elise.github.io/static_visualizer/vis.html?id=81
+Same attribution and CC BY-NC 4.0 terms as above. Adapted all 16,309
+frames into piano-relative meshes, landmarks and key states. Fingering
+is estimated from motion, with uncertain assignments omitted. Playback
+uses a separate sampled instrument, not the original recording.

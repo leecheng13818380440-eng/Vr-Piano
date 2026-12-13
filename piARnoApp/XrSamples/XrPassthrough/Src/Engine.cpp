@@ -69,10 +69,17 @@ Engine::Engine(Scene *scene, AAssetManager* assets, const char* dataPath) : scen
     log(melody && piarno.loadStar(std::string(melody,AAsset_getLength(star.get()))) ?
         "Star MIDI planned" : "Star MIDI unavailable");
     {
-        std::unique_ptr<AAsset, decltype(&AAsset_close)> skin{
-            AAssetManager_open(assets,"chopin.skin",AASSET_MODE_BUFFER),&AAsset_close};
-        log(skin && hands.skin.load(AAsset_getBuffer(skin.get()),AAsset_getLength(skin.get())) ?
+        chopinAsset.reset(AAssetManager_open(assets,"chopin.skin",AASSET_MODE_BUFFER));
+        auto data=chopinAsset ? static_cast<const uint8_t*>(AAsset_getBuffer(chopinAsset.get())) : nullptr;
+        size_t length=data ? AAsset_getLength(chopinAsset.get()) : 0;
+        log(length>4 && !std::memcmp(data,"SKN1",4) && hands.skin.load(data+4,length-4) ?
             "Chopin surface ready" : "Chopin surface fallback");
+        moonAsset.reset(AAssetManager_open(assets,"moon81.bin",AASSET_MODE_BUFFER));
+        data=moonAsset ? static_cast<const uint8_t*>(AAsset_getBuffer(moonAsset.get())) : nullptr;
+        length=data ? AAsset_getLength(moonAsset.get()) : 0;
+        constexpr auto header=PianoLeap::moonHeader;
+        log(length>header && hands.moonSkin.load(data+header,length-header,PianoLeap::moonFrames)
+            && piarno.loadMoon(data,length) ? "Moon81 ready 16309 frames 1475 attacks" : "Moon81 unavailable");
     }
     sound.init(assets);
     piarno.init(dataPath);

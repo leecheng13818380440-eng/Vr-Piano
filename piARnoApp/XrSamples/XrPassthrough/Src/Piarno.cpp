@@ -283,14 +283,13 @@ void Piarno::update() {
             log("Menu page="+std::to_string(int(menu.page))+" row="+std::to_string(menu.row));
         using Action=PianoMenu::Action;
         switch(action) {
+            case Action::LiveMoon:
             case Action::Moon:
             case Action::Demo:
-                if(moonActive!=(action==Action::Moon)) {
-                    std::swap(leap,alternate);
-                    moonActive=!moonActive;
-                    if(moonActive && leap.frames.empty()) moon::build(leap);
-                }
-                if (!leap.frames.empty()) {
+                moonActive=action==Action::Moon;
+                leap=moonActive ? &simulatedClip : action==Action::LiveMoon ? &liveClip : &chopinClip;
+                if(moonActive && leap->frames.empty()) moon::build(*leap);
+                if (!leap->frames.empty()) {
                     wantLeap=true;
                     beginIntroLesson();
                 }
@@ -427,15 +426,15 @@ void Piarno::update() {
         if (focused && playEdge) {
             if (!placed) { introPage=IntroPage::Align; startCalibration(); }
             else {
-                if (leap.gap()) leap.cursor=0;
-                else leap.paused=!leap.paused;
-                log(std::string(moonActive?"Moonlight":"Chopin")+(leap.paused?" paused":" playing"));
+                if (leap->gap()) leap->cursor=0;
+                else leap->paused=!leap->paused;
+                log(std::string(liveMoon()?"Moon81":moonActive?"Moonlight":"Chopin")+(leap->paused?" paused":" playing"));
             }
         }
         const int speedStep=menu.vertical(scene->rightStick.y,focused);
         if (focused && (yEdge || speedStep)) {
-            leap.rate=yEdge ? (leap.rate+1)%3 : std::clamp(int(leap.rate)-speedStep,0,2);
-            log((moonActive?"Moonlight speed=":"Chopin speed=")+std::to_string(leap.speed()));
+            leap->rate=yEdge ? (leap->rate+1)%3 : std::clamp(int(leap->rate)-speedStep,0,2);
+            log((liveMoon()?"Moon81 speed=":moonActive?"Moonlight speed=":"Chopin speed=")+std::to_string(leap->speed()));
         }
     }
     const bool aligning = (bothTriggers && introPage == IntroPage::Free) ||
@@ -514,17 +513,17 @@ void Piarno::update() {
     tracking.recital=false;
     if (introPage==IntroPage::Leap) {
         if (placed && focused && !aligning) {
-            const double before=leap.cursor;
-            leap.advance(dt);
+            const double before=leap->cursor;
+            leap->advance(dt);
             // Scan every source frame crossed, including brief high-speed strikes.
-            if (!leap.paused && !leap.gap()) {
-                const int first=leap.cursor<before ? 0 : int(before);
-                for(int i=first;i<=leap.index();++i) engine->sound.chord(leap.frames[i].keys);
+            if (!leap->paused && !leap->gap()) {
+                const int first=leap->cursor<before ? 0 : int(before);
+                for(int i=first;i<=leap->index();++i) engine->sound.chord(leap->frames[i].keys);
             }
-            if (leap.cursor<before) log(moonActive?"Moonlight replay":"Chopin wrist study replay");
+            if (leap->cursor<before) log(liveMoon()?"Moon81 replay":moonActive?"Moonlight replay":"Chopin wrist study replay");
             tracking.recital=true;
             tracking.trailLength=0;
-            if (!leap.gap()) {
+            if (!leap->gap()) {
                 const auto model=translate(pianoScene.pos)*rotate(pianoScene.rot)*scale(pianoScene.scl);
                 const auto origin=pianoKeys[middleC-offset].pos.x;
                 const auto toWorld=[&](vec3 v) {
@@ -533,14 +532,15 @@ void Piarno::update() {
                 };
                 tracking.eye=scene->headPosition;
                 tracking.simulated=moonActive;
-                tracking.skinTime=leap.cursor;
-                for(int h=0;h<2;++h) tracking.pressedDigits[h]=leap.frames[leap.index()].mask[h];
+                tracking.liveMoon=liveMoon();
+                tracking.skinTime=leap->cursor;
+                for(int h=0;h<2;++h) tracking.pressedDigits[h]=leap->frames[leap->index()].mask[h];
                 tracking.skinModel=model*translate({origin,0,0});
-                tracking.trailLength=std::min(10,1+int(leap.cursor/2));
+                tracking.trailLength=std::min(10,1+int(leap->cursor/2));
                 for(int h=0;h<2;++h) {
-                    for(int j=0;j<26;++j) tracking.performance[h][j]=toWorld(leap.joint(h,j));
+                    for(int j=0;j<26;++j) tracking.performance[h][j]=toWorld(leap->joint(h,j));
                     for(int i=0;i<tracking.trailLength;++i)
-                        tracking.trail[h][i]=toWorld(leap.joint(h,1,i*2)+vec3{0,.020f,0});
+                        tracking.trail[h][i]=toWorld(leap->joint(h,1,i*2)+vec3{0,.020f,0});
                 }
             }
         }
@@ -573,7 +573,7 @@ void Piarno::update() {
     auto& sound=engine->sound;
     if (!focused || aligning) sound.mute();
     else if (introPage==IntroPage::Leap) {
-        if (!placed || leap.paused || leap.gap()) sound.mute();
+        if (!placed || leap->paused || leap->gap()) sound.mute();
     } else if (ghostLesson.active()) {
         const auto* target=ghostLesson.target();
         if (keyboardAligned && target && ghostLesson.phase()==ghost::Phase::Watch)
@@ -711,7 +711,7 @@ void Piarno::showIntroHome() {
 }
 
 void Piarno::beginIntroLesson() {
-    if (wantLeap && !leap.frames.empty()) {
+    if (wantLeap && !leap->frames.empty()) {
         if (!keyboardAligned && scene->headValid &&
             alignkeys::view(scene->headForward.x,scene->headForward.z,pianoScene.rot.y)) {
             const float yaw=pianoScene.rot.y;
@@ -722,9 +722,9 @@ void Piarno::beginIntroLesson() {
         isPaused=true;
         demoKey=-1;
         engine->hands.demo.update(false,false,0,true);
-        leap.restart();
-        if(moonActive) leap.rate=2;
-        log(moonActive?"Moonlight started":"Chopin wrist study started");
+        leap->restart();
+        if(moonActive || liveMoon()) leap->rate=2;
+        log(liveMoon()?"Moon81 started":moonActive?"Moonlight started":"Chopin wrist study started");
         return;
     }
     introPage = IntroPage::Lesson;
@@ -980,7 +980,7 @@ void Piarno::renderIntroHome() {
     const auto basis=rotate(rot);
     const auto right=basis.Transform(vec3{1,0,0}), up=basis.Transform(vec3{0,1,0});
     const auto center=scene->headPosition+.84f*look;
-    const float pitch=home?.081f:.064f;
+    const float pitch=home?.072f:.064f;
     const float height=visible*pitch+.144f;
     const float top=height*.5f;
     const color white{238,247,255,255}, muted{164,192,215,255}, mint{87,236,206,255};
@@ -1007,14 +1007,18 @@ void Piarno::renderIntroHome() {
         std::string name, detail, verb="进入";
         if(home) {
             if(i==0) {
-                name="幽灵手演示   月光";
-                detail="德彪西   双手模拟指法   开头 25 秒";
+                name="月光   真人幽灵手";
+                detail=liveClip.frames.empty()?"演示未载入":"德彪西   真人双手动作   4 分 32 秒";
                 verb="观看";
             } else if(i==1) {
                 name="幽灵手演示   肖邦";
-                detail=(moonActive?alternate:leap).frames.empty()?"演示未载入":"真人双手动作";
+                detail=chopinClip.frames.empty()?"演示未载入":"真人双手动作";
                 verb="观看";
             } else if(i==2) {
+                name="月光   模拟指法";
+                detail="德彪西   开头 25 秒";
+                verb="观看";
+            } else if(i==3) {
                 name="指法跟练"; detail="选一首曲子，跟着亮键弹"; verb="选曲";
             } else {
                 name="更多"; detail="对齐琴键、练习记录与设置";
@@ -1033,7 +1037,7 @@ void Piarno::renderIntroHome() {
         }
         label(name,-.267f,y+(home?.015f:0.f),home?.027f:.023f,title);
         if(home) label(detail,-.267f,y-.017f,.018f,secondary);
-        if(selected && !(home && i==1 && (moonActive?alternate:leap).frames.empty())) {
+        if(selected && !(home && ((i==1 && chopinClip.frames.empty()) || (i==0 && liveClip.frames.empty())))) {
             box(.218f,y,.113f,.040f,.0015f,ink);
             label("A  "+verb,.181f,y,.020f,white);
         }
@@ -1342,12 +1346,13 @@ void Piarno::renderLeap() {
     auto& faces=*engine->getGeometry(Mesh::keyFaces);
     faces.updateColors({209,223,236,color_t(keyboardAligned?keyFillAlpha[keyVisibility]:172)});
     faces.render(model);
-    for(int k=0;k<numKeys;++k) if(isBlack(k) && (leap.gap() || !leap.frames[leap.index()].keys[k+offset])) lightKey(model,k,{8,16,31,235});
-    const auto& frame=leap.frames[leap.index()];
-    if (!leap.gap()) for(int k=0;k<numKeys;++k) {
+    for(int k=0;k<numKeys;++k) if(isBlack(k) && (leap->gap() || !leap->frames[leap->index()].keys[k+offset])) lightKey(model,k,{8,16,31,235});
+    const auto& frame=leap->frames[leap->index()];
+    if (!leap->gap()) for(int k=0;k<numKeys;++k) {
         if (!frame.keys[k+offset]) continue;
         const auto& key=pianoKeys[k];
         const int f=frame.finger[k+offset]-1;
+        if(f<0) { lightKey(model,k,{255,211,111,255}); continue; }
         const color accent=f<5?color{255,42,132,255}:color{10,248,230,255};
         lightKey(model,k,accent);
         engine->renderText(std::to_string(f%5+1),key.globalPos(vec3{key.pos.x,.020f,-heightWhite/2-.012f}),
@@ -1358,11 +1363,11 @@ void Piarno::renderLeap() {
     const auto text=[&](const std::string& s,float y,float size,color ink) {
         engine->renderText(s,c.globalPos(vec3{c.pos.x,y,-.19f}),{size,size*1.15f,size},tilt,ink);
     };
-    const std::string speed=leap.rate==0?"四分之一速":leap.rate==1?"半速":"原速";
-    text((moonActive?"月光    模拟指法    ":"幽灵手演示    肖邦    ")+speed,.168f,.018f,{202,224,255,255});
-    text(leap.gap()?"即将重播":(!moonActive && leap.jump())?"看左腕移动，再看手指落键":"粉色左手    青色右手    数字是指法",
-         .123f,.022f,(!moonActive && leap.jump())?color{255,193,94,255}:color{236,245,255,255});
-    text(std::string(leap.gap()?"A 重播":leap.paused?"A 继续":"A 暂停")+"    右摇杆上下变速    B 返回首页",.081f,.016f,{185,224,240,255});
+    const std::string speed=leap->rate==0?"四分之一速":leap->rate==1?"半速":"原速";
+    text((liveMoon()?"月光    真人幽灵手    ":moonActive?"月光    模拟指法    ":"幽灵手演示    肖邦    ")+speed,.168f,.018f,{202,224,255,255});
+    text(leap->gap()?"即将重播":(leap==&chopinClip && leap->jump())?"看左腕移动，再看手指落键":"粉色左手    青色右手    数字是指法",
+         .123f,.022f,(leap==&chopinClip && leap->jump())?color{255,193,94,255}:color{236,245,255,255});
+    text(std::string(leap->gap()?"A 重播":leap->paused?"A 继续":"A 暂停")+"    右摇杆上下变速    B 返回首页",.081f,.016f,{185,224,240,255});
 }
 
 void Piarno::render() {

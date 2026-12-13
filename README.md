@@ -21,6 +21,14 @@
 
 ## 接手进度
 
+### 2026-12-13　1.19.0-Chinese（41）《月光》真人双手
+
+首页依次为《月光》真人、肖邦真人、《月光》模拟、指法跟练、更多。第一项按 A 观看德彪西《月光》全曲（FürElise 第 81 号，约 4 分 32 秒）。默认原速，右摇杆上下变速，A 暂停或继续，B 返回。本项只供观看，无需跟弹。真人动作来自采集，琴声由本机采样合成。粉色左手、青色右手，数字由指尖位置估算。金色亮键不标指法，表示推断把握不足。
+
+本机已安装。短时播放、变速、返回和整曲离线测试通过。画面贴键、主观音画同步和连续整曲播放待验收。详见 [开发日志](开发日志.md)。
+
+**换机重建**　动作素材遵循 [FürElise 署名与非商业使用说明](piARnoApp/XrSamples/XrPassthrough/assets/FurElise-NOTICE.txt)。本机使用 D:/piARnoBuild 作为 BuildDir。大型素材未提交，缺少 assets/moon81.bin 时第一项显示演示未载入。可迁移该文件，或将数据集 dataset/081/motion.pkl、dataset/081/vis/pressed_keys.pkl 和可视化工具 assets/mano_faces.json 分别复制为 BuildDir 下的 motion81.bin、keys81.bin、81faces.json。使用带 NumPy 的 Python 从仓库根目录运行 `python piARnoApp/MidiTests/BakeMoon81.py D:/piARnoBuild`，然后按原 Build.ps1 流程打包。生成器校验三个输入的 SHA-256，只读取已知数组布局。
+
 2026-12-13　1.18.0-Chinese（40）首页第一项按 A 观看德彪西《月光》开头 25 秒，第二项保留肖邦真人手。按 A 暂停或继续，右摇杆上下变速，B 返回。选自 [Mutopia 1778](https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=1778) 的 Keith OHara 公版录谱，使用前 52 次起音。Moonlight.h 手工编排示范指法，程序合成腕部和指节，非真人动作。换位前略缩短按键时间，保留长音和同音再击。原始 MIDI 和 PDF 留在本机。
 
 MoonTest.cpp 检查 52 次起音、落键位置、网格数值和相邻帧位移，峰值 15 毫米。额外传入 Practice.Load 解析后按行写出的 start end key part 文本可核对原曲前 25 秒，本次核对通过。MenuTest 通过，APK 签名验证成功，Quest 2 覆盖安装启动、无线 MIDI 在线。待戴机确认模拟手型和换指观感。下一步依据反馈再决定是否延长乐段。

@@ -118,7 +118,7 @@ void HandTracking::render(Geometry& cube, Geometry& mesh) {
     if (recital) {
         if (!trailLength) return;
         for (int h=0;h<2;++h) {
-            if (!simulated && skin.draw(surface,h,skinTime,skinModel,eye,pressedDigits[h]))
+            if (!simulated && (liveMoon ? moonSkin : skin).draw(surface,h,skinTime,skinModel,eye,pressedDigits[h]))
                 surface.wristPath(trail[h],trailLength,h==0);
             else
                 surface.recital(performance[h],trail[h],trailLength,eye,h==0,pressedDigits[h]);

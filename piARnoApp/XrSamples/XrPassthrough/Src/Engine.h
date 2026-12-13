@@ -5,6 +5,8 @@
 #pragma once
 
 #include <array>
+#include <memory>
+#include <android/asset_manager.h>
 #include <string>
 
 #include "Global.h"
@@ -67,6 +69,8 @@ public:
     /**************** YOU ARE NOW ENTERING LOW LEVEL ****************/
 
     //API calls for lower level stuff (OpenXR and OpenGL)
+    using Asset=std::unique_ptr<AAsset,decltype(&AAsset_close)>;
+    Asset chopinAsset{nullptr,&AAsset_close}, moonAsset{nullptr,&AAsset_close};
     HandTracking hands;
     DemoSound sound;
     Engine(Scene *scene, AAssetManager* assets, const char* dataPath);

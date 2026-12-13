@@ -5,6 +5,7 @@
 #include <array>
 #include <bitset>
 #include <cmath>
+#include <cstring>
 #include <sstream>
 #include <vector>
 
@@ -63,6 +64,41 @@ struct PianoLeap {
             }
         }
         if(event!=std::size(chopin::attacks)) return false;
+        frames.swap(next);
+        restart();
+        return true;
+    }
+    static constexpr size_t moonFrames=16309, moonHeader=4+400*moonFrames;
+    bool loadMoon(const void* data,size_t bytes) {
+        if(!data || bytes<moonHeader || std::memcmp(data,"M81A",4)) return false;
+        auto p=static_cast<const unsigned char*>(data)+4;
+        std::vector<Frame> next(moonFrames);
+        int attacks=0;
+        std::bitset<128> previous;
+        for(auto& frame:next) {
+            for(auto& hand:frame.hand) for(auto& joint:hand) for(int j=0;j<3;++j) {
+                int16_t v;
+                std::memcpy(&v,p,2);
+                p+=2;
+                if(v < -10000 || v > 10000) return false;
+                joint[j]=v*.0001f;
+            }
+            unsigned used=0;
+            for(int key=21;key<=108;++key) {
+                int f=*p++;
+                if(!f) continue;
+                if(f>11 || key<27 || key>100) return false;
+                frame.keys.set(key);
+                if(!previous[key]) ++attacks;
+                if(f==11) continue; // key known, fingertip uncertain
+                if(used & (1u<<f)) return false;
+                used|=1u<<f;
+                frame.finger[key]=f;
+                frame.mask[(f-1)/5]|=1u<<((f-1)%5);
+            }
+            previous=frame.keys;
+        }
+        if(attacks!=1475) return false;
         frames.swap(next);
         restart();
         return true;
