@@ -101,6 +101,18 @@ struct Drawing {
         oval(-363,-23,4.7f,4.7f,dark);
         for(int i:{-1,1}) oval(-337,-22+i*5,2,2,dark);
     }
+    void blendSlider(int percent,bool active) {
+        const float x=116+1.56f*std::clamp(percent,0,100);
+        z=1;
+        box(194,153,156,5,{96,100,154,255});
+        z=2;
+        box((116+x)/2,153,x-116,5,mint);
+        box(178.4f,153,1.6f,10,{169,191,214,255});
+        z=3;
+        oval(x,153,active?10:8,active?10:8,active?mint:paper);
+        z=4;
+        oval(x,153,3.5f,3.5f,dark);
+    }
     void staff(const Timeline& song,double now) {
         clear();
         Window win(now);

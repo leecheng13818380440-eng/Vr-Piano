@@ -120,7 +120,7 @@ void HandTracking::render(Geometry& cube, Geometry& mesh) {
         glDepthFunc(GL_ALWAYS);
         revealLiveHands(mesh);
         glBlendEquationSeparate(GL_FUNC_ADD,GL_MAX);
-        renderBones(cube);
+        if(blend.percent>0) renderBones(cube);
         glBlendEquation(GL_FUNC_ADD);
         glDepthFunc(GL_LEQUAL);
         glDepthMask(GL_TRUE);
@@ -152,7 +152,8 @@ void HandTracking::revealLiveHands(Geometry& mesh) {
     surface.clear();
     collectLiveHands();
     if(surface.indices.empty()) return;
-    for(size_t i=3;i<surface.colors.size();i+=4) surface.colors[i]=36;
+    const auto cap=uint8_t(blend.throughHand());
+    for(size_t i=3;i<surface.colors.size();i+=4) surface.colors[i]=cap;
     mesh.updateVertices(surface.vertices);
     mesh.updateColors(surface.colors);
     mesh.updateIndices(surface.indices);
@@ -168,7 +169,7 @@ void HandTracking::renderSurface(Geometry& mesh) {
     vec3 p[XR_HAND_JOINT_COUNT_EXT]{};
     bool tracked[XR_HAND_JOINT_COUNT_EXT]{};
     if (recital) {
-        if (!trailLength) return;
+        if (!trailLength || (practiceBones && !blend.percent)) return;
         for (int h=0;h<2;++h) {
             if (!(teacherMask & (1<<h))) continue;
             if (!simulated && (liveMoon ? moonSkin : skin).draw(surface,h,skinTime,skinModel,eye,pressedDigits[h]))
@@ -188,7 +189,7 @@ void HandTracking::renderSurface(Geometry& mesh) {
     if (surface.indices.empty()) return;
     if(practiceBones && recital) {
         for(size_t i=3;i<surface.colors.size();i+=4)
-            surface.colors[i]=uint8_t(surface.colors[i]*(surface.colors[i]>=248?.82f:.60f));
+            surface.colors[i]=uint8_t(surface.colors[i]*blend.teacher(surface.colors[i]>=248));
     }
     mesh.updateVertices(surface.vertices);
     mesh.updateColors(surface.colors);
@@ -209,10 +210,11 @@ void HandTracking::renderSurface(Geometry& mesh) {
 
 void HandTracking::renderBones(Geometry& cube) const {
     static const std::vector<color_t> colors[] = {{39,221,255,255}, {255,173,46,255}};
-    static const std::vector<color_t> faint[] = {{39,221,255,68}, {255,173,46,68}};
+    static std::vector<color_t> faint[] = {{39,221,255,68}, {255,173,46,68}};
     const bool soft=recital && practiceBones;
     for (int i = 0; i < 2; ++i) {
         if (!hands[i].visible) continue;
+        if(soft) faint[i][3]=color_t(blend.bones());
         cube.updateColors(soft?faint[i]:colors[i]);
         const auto* joints = hands[i].joints;
         for (int j = 0; j < XR_HAND_JOINT_COUNT_EXT; ++j) {

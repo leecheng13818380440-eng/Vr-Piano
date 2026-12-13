@@ -2,6 +2,7 @@
 
 #include <openxr/openxr.h>
 #include "HandSurface.h"
+#include "PracticeBlend.h"
 #include "RecitalSkin.h"
 #include "FingerDemo.h"
 #include "GhostLesson.h"
@@ -17,6 +18,7 @@ public:
     bool recital=false, simulated=false, practiceBones=false;
     RecitalSkin skin, moonSkin;
     bool liveMoon=false;
+    PracticeBlend blend;
     int teacherMask=3;
     unsigned pressedDigits[2]{};
     double skinTime=0;

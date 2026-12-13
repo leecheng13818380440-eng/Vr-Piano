@@ -83,12 +83,15 @@ void Piarno::init(const char* dataPath) {
         float pitch = 0, depth = 0;
         if (saved >> level >> pitch >> depth) {
             keyVisibility = std::clamp(level, 0, 2);
+            int percent;
+            if(saved>>percent) engine->hands.blend.restore(percent);
             if (alignkeys::plausiblePitch(pitch) && depth >= alignkeys::minDepth && depth <= alignkeys::maxDepth) {
                 pianoScene.scl = {pitch / widthWhite, 1, depth / heightWhite};
                 savedSize = true;
             }
         }
     }
+    log("Practice blend loaded="+std::to_string(engine->hands.blend.percent));
     buildPiano();
     buildKeyboardOverlay();
     log("P121 keys " + std::to_string(pianoKeys.size()) + " first " +
@@ -521,6 +524,12 @@ void Piarno::update() {
 
     auto& tracking=engine->hands;
     tracking.recital=false;
+    const bool adjusting=moonPractice.enabled && introPage==IntroPage::Leap &&
+                         placed && focused && !aligning;
+    if(tracking.blend.update(adjusting?scene->leftStick.x:0.f,adjusting && menuEdge,dt)) {
+        saveDisplaySettings();
+        log("Practice blend="+std::to_string(tracking.blend.percent));
+    }
     tracking.teacherMask=moonPractice.enabled?MoonParts::mask(part):3;
     tracking.practiceBones=moonPractice.enabled && introPage==IntroPage::Leap;
     if (introPage==IntroPage::Leap) {
@@ -901,7 +910,7 @@ void Piarno::saveDisplaySettings() const {
     const std::string temporary = settingsPath + ".tmp";
     std::ofstream file(temporary);
     file << keyVisibility << ' ' << (savedSize ? widthWhite * pianoScene.scl.x : 0.f)
-         << ' ' << (savedSize ? heightWhite * pianoScene.scl.z : 0.f) << '\n';
+         << ' ' << (savedSize ? heightWhite * pianoScene.scl.z : 0.f) << ' ' << engine->hands.blend.percent << '\n';
     file.close();
     if (!file || std::rename(temporary.c_str(), settingsPath.c_str()) != 0)
         log("Failed to save keyboard display settings");
@@ -1428,12 +1437,24 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     const vec3 tilt{-.18f,0,0};
     const auto board=base*translate({0,.337f,-.444f})*rotate(tilt);
     drawing.staff(music,now);
+    const auto& blend=engine->hands.blend;
+    const bool showBlend=moonPractice.enabled && introPage==IntroPage::Leap;
+    if(showBlend) drawing.blendSlider(blend.percent,blend.hint>0);
     draw(board);
     auto label=[&](const std::string& text,float y,float size,color tint) {
         size=std::min(size,1.73f/std::max(1.f,float(text.size())));
         engine->renderText(text,board.Transform({0,y,.005f}),{size,size,size},pianoScene.rot+tilt,tint);
     };
-    label(heading,.153f,.021f,{242,250,255,255});
+    if(showBlend) {
+        auto header=[&](const std::string& text,float x,float size,color ink) {
+            engine->renderText(text,board.Transform({x,.153f,.006f}),{size,size,size},pianoScene.rot+tilt,ink);
+        };
+        header(blend.hint>0?"按下右摇杆恢复默认 40%":heading,-.224f,.018f,{242,250,255,255});
+        header("左摇杆 调虚实",.001f,.016f,{190,210,234,255});
+        header("真手",.087f,.016f,{112,241,217,255});
+        header("虚拟",.302f,.016f,{188,182,255,255});
+        header(std::to_string(blend.percent)+"%",.362f,.017f,{242,250,255,255});
+    } else label(heading,.153f,.021f,{242,250,255,255});
     label(footer,-.153f,.018f,footerColor);
     if(!waterfall) return;
     const vec3 incline{-1.15f,0,0};
@@ -1462,9 +1483,10 @@ void Piarno::renderLeap() {
     auto& faces=*engine->getGeometry(Mesh::keyFaces);
     const bool follow=moonPractice.enabled;
     const int opacity=keyboardAligned?keyFillAlpha[keyVisibility]:172;
-    faces.updateColors({209,223,236,color_t(follow?std::min(90,opacity):opacity)});
+    const auto& blend=engine->hands.blend;
+    faces.updateColors({209,223,236,color_t(follow?blend.mix(std::min(90,opacity),opacity):opacity)});
     faces.render(model);
-    for(int k=0;k<numKeys;++k) if(isBlack(k) && (leap->gap() || !leap->frames[leap->index()].keys[k+offset])) lightKey(model,k,{8,16,31,color_t(follow?112:235)});
+    for(int k=0;k<numKeys;++k) if(isBlack(k) && (leap->gap() || !leap->frames[leap->index()].keys[k+offset])) lightKey(model,k,{8,16,31,color_t(follow?blend.mix(112,235):235)});
     const auto& frame=leap->frames[leap->index()];
     const bool waiting=follow && moonPractice.waiting(leap->cursor);
     const auto missing=moonPractice.missing();

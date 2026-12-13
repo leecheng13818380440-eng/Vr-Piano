@@ -1,0 +1,36 @@
+#include "../XrSamples/XrPassthrough/Src/PracticeBlend.h"
+#include "../XrSamples/XrPassthrough/Src/PerformanceScore.h"
+#include <cassert>
+#include <iostream>
+
+int main() {
+    PracticeBlend b;
+    assert(b.percent==40 && b.bones()==68 && b.throughHand()==36);
+    assert(b.teacher(false)==.60f && b.teacher(true)==.82f);
+    const double dt=1./72.;
+    for(int i=0;i<100;++i) assert(!b.update(.2f,false,dt));
+    assert(b.percent==40);
+    assert(!b.update(-1,false,dt) && b.percent==35);
+    assert(b.update(0,false,dt) && !b.update(0,false,dt));
+    for(int i=0;i<250;++i) assert(!b.update(-1,false,dt));
+    assert(b.update(0,false,dt) && b.percent==0 && b.bones()==0 && b.throughHand()==0);
+    assert(!b.teacher(false) && !b.teacher(true));
+    for(int i=0;i<250;++i) b.update(1,false,dt);
+    assert(b.percent==100 && b.update(0,false,dt));
+    assert(b.throughHand()==255 && b.bones()==230 && b.teacher(true)==1.f);
+    assert(b.update(0,true,dt) && b.percent==40);
+    b.restore(123);
+    assert(b.percent==40);
+    scoreview::Drawing d;
+    int last=-1;
+    for(int v=0;v<=100;v+=5) {
+        b.restore(v);
+        assert(b.percent==v && b.bones()>last);
+        last=b.bones();
+        d.staff({},0);
+        d.blendSlider(v,true);
+        for(auto i:d.indices) assert(i<d.vertices.size()/3);
+        for(auto f:d.vertices) assert(std::isfinite(f));
+    }
+    std::cout<<"Blend OK: 21 levels, hold, tap, dead zone, save, reset and geometry"<<std::endl;
+}
