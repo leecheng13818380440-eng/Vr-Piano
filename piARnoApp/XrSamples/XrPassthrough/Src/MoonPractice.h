@@ -69,6 +69,13 @@ class MoonPractice {
     std::vector<Group> groups;
     size_t next=0;
     practice::Keys held,hits;
+    practice::AttackTimes attacks;
+    double elapsed=0,age=0;
+    bool retry=false;
+    void discardChord() {
+        hits.reset();
+        retry=(target() & held).any();
+    }
 public:
     enum class Light {None,Early,Correct,Wrong};
 private:
@@ -91,7 +98,8 @@ public:
     bool waiting(double cursor) const {return !done() && cursor>=stop();}
     practice::Keys target() const {return done()?practice::Keys{}:groups[next].notes;}
     practice::Keys missing() const {return target() & ~hits;}
-    void resetInput() {held.reset();hits.reset();flashes={};wrong=-1;}
+    bool retryChord() const {return retry;}
+    void resetInput() {held.reset();hits.reset();flashes={};wrong=-1;retry=false;}
     void restart(PianoLeap& clip) {
         clip.restart();
         next=0;
@@ -121,7 +129,10 @@ public:
     }
     void update(PianoLeap& clip,double dt,bool online,bool reset,
                 const std::vector<practice::Change>& changes) {
+        elapsed+=dt;
         if(reset || !online) resetInput();
+        if(clip.paused) discardChord();
+        if(hits.any()) age+=dt;
         for(auto& flash:flashes) flash.left=std::max(0.,flash.left-dt);
         if(wrong>=0 && light(wrong)!=Light::Wrong) wrong=-1;
         if(done()) {
@@ -141,6 +152,9 @@ public:
                 if(held[e.note] && f.light!=Light::None)
                     f.left=std::max(f.left,f.light==Light::Wrong?.30:.12);
                 held.reset(e.note);
+                // A short, complete chord may release before the next video frame.
+                if(hits[e.note] && missing().any()) discardChord();
+                if(retry && (held & target()).none()) retry=false;
                 continue;
             }
             if(held[e.note]) continue;
@@ -149,7 +163,11 @@ public:
             auto& flash=flashes[e.note];
             if(!armed) {flash={Light::Early,.22}; continue;}
             if(target()[e.note]) {
+                if(retry) continue;
+                if(hits.none()) age=0;
+                attacks.at[e.note]=e.receivedAt>0?e.receivedAt:elapsed;
                 hits.set(e.note);
+                if(!attacks.together(hits)) {discardChord();continue;}
                 flash={Light::Correct,.40};
                 wrong=-1;
             } else {
@@ -157,6 +175,7 @@ public:
                 flash={Light::Wrong,.85};
             }
         }
+        if(hits.any() && missing().any() && age>practice::chordWindow) discardChord();
         if(armed && waiting(clip.cursor) && missing().none()) {
             ++next;
             hits.reset();

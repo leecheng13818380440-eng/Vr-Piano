@@ -7,6 +7,20 @@
 namespace practice {
 using Keys = std::bitset<128>;
 struct Change { int note; bool down; double receivedAt = 0; };
+constexpr double chordWindow=.120;
+// Use MIDI receipt time, independent of playback speed and render batching.
+struct AttackTimes {
+    double at[128]{};
+    bool together(Keys notes) const {
+        if(notes.count()<2) return true;
+        double first=1e30,last=0;
+        for(int k=0;k<128;++k) if(notes[k]) {
+            first=std::min(first,at[k]);
+            last=std::max(last,at[k]);
+        }
+        return last-first<=chordWindow+1e-8;
+    }
+};
 struct Target { double time; Keys notes; };
 
 // All times are seconds on the same clock as the visible tiles.
@@ -14,6 +28,7 @@ class Gate {
     std::vector<Target> targets;
     size_t next = 0;
     Keys fresh, held;
+    AttackTimes attacks;
     bool matched = false;
 public:
     void clear() { targets.clear(); next = 0; resetInput(); }
@@ -45,10 +60,10 @@ public:
             if (!e.down) { held.reset(e.note); fresh.reset(e.note); }
             else if (!held[e.note]) {
                 held.set(e.note);
-                if (armed) fresh.set(e.note);
+                if (armed) {fresh.set(e.note); attacks.at[e.note]=e.receivedAt;}
             }
             // Latch a short strike even when note-off arrives in the same render frame.
-            if (armed && (fresh & required) == required && held == required) matched = true;
+            if (armed && (fresh & required) == required && held == required && attacks.together(required)) matched = true;
             if (armed && (held & ~required).any()) matched = false;
         }
         if (!active) { fresh.reset(); matched = false; return end; }

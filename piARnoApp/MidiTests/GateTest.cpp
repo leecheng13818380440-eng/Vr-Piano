@@ -33,5 +33,8 @@ int main() {
     g.clear(); g.add(1,60);
     assert(g.step(1,.01,true,{{60,true},{61,true}})==1);
     assert(g.step(1,.01,true,{{61,false}})>1);
+    g.clear();g.add(1,60);g.add(1,64);
+    assert(g.step(1,.01,true,{{60,true,1},{64,true,1.121}})==1);
+    assert(g.step(1,.01,true,{{60,false},{64,false},{64,true,2},{60,true,2.12}})>1);
     std::cout << "Gate tests passed\n";
 }

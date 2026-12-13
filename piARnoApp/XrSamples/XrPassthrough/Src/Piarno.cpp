@@ -1588,14 +1588,15 @@ void Piarno::renderLeap() {
     if(follow) {
         const std::string progress=std::to_string(moonPractice.completed())+" / "+std::to_string(moonPractice.count());
         std::string heading=std::string("月光    ")+MoonParts::name(part)+"跟弹    "+progress+"    "+speed;
-        std::string hint="看手指    和弦可以分开弹    A 暂停    B 返回";
+        std::string hint="看手指    和弦请同时按下    A 暂停    B 返回";
         if(moonPractice.done()) {
             heading="月光    跟弹完成    "+progress;
             hint="A 再练一次    B 返回首页";
         } else if(leap->paused) hint="已暂停    A 继续    B 返回首页";
         else if(!online) hint="未连接 MIDI，请检查钢琴和电脑转发";
         else if(waiting) {
-            hint="请弹";
+            hint=moonPractice.retryChord()?"松开后一起重弹":
+                group.count()>1?"同时按下":"请弹";
             constexpr const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
             if(moonPractice.wrong>=0) {
                 const int n=moonPractice.wrong;
