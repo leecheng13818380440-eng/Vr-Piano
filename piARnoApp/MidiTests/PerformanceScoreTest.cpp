@@ -31,6 +31,26 @@ int main(int argc,char** argv) {
     assert(clip.loadMoon(header.data(),header.size()));
     score.capture(clip);
     assert(score.notes.size()==1475);
+    for(const auto& n:score.notes) {
+        const auto& f=clip.frames[size_t(std::llround(n.start*PianoLeap::fps))];
+        int digit=f.finger[n.midi];
+        assert(n.finger==(digit?(digit-1)%5+1:0));
+    }
+    Timeline trial;
+    trial.add(0,.3,60,0,5);
+    trial.add(0,.3,64,-1);
+    std::bitset<128> hits;
+    auto lane=[](int k){return float(k-60)*12;};
+    int digits=0;
+    d.waterfall(trial,0,lane,[&](const Note& n,float,float,float,bool finger){
+        if(finger) {assert(n.midi==60 && n.finger==5); ++digits;}
+    },&hits);
+    assert(digits==1);
+    const auto waiting=d.vertices;
+    hits.set(60);
+    d.waterfall(trial,0,lane,[](const Note&,float,float,float,bool){},&hits);
+    assert(d.vertices.size()>waiting.size());
+    validate(d);
     int lowest=0;
     for(size_t i=0;i<clip.frames.size();++i) {
         double t=i/PianoLeap::fps;

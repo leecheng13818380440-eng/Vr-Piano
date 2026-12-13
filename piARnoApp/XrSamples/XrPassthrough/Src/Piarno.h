@@ -191,6 +191,7 @@ private:
     std::string calibrationError;
     bool helpOpen = false;
     bool savedSize = false;
+    bool showStaff = false;
     int keyVisibility = 2;
     std::string settingsPath;
     bool strictPractice=false;

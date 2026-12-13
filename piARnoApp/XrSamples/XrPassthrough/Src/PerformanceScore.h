@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -10,14 +11,15 @@ namespace scoreview {
 struct Note {
     double start,end;
     int midi,side; // -1 unknown, 0 left, 1 right, 2 track without hand metadata
+    int finger=0;
 };
 struct Timeline {
     std::vector<Note> notes;
     double length=0;
     void clear() {notes.clear(); length=0;}
-    void add(double a,double b,int midi,int side) {
+    void add(double a,double b,int midi,int side,int finger=0) {
         if(midi<21 || midi>108 || !(b>a)) return;
-        notes.push_back({a,b,midi,side});
+        notes.push_back({a,b,midi,side,finger});
         length=std::max(length,b);
     }
     template<class Clip> void capture(const Clip& clip) {
@@ -29,7 +31,7 @@ struct Timeline {
                 if(!f.keys[k]) { held[k]=0; continue; }
                 if(!held[k]) {
                     int digit=f.finger[k];
-                    add(i/Clip::fps,(i+1)/Clip::fps,k,!digit?-1:digit<=5?0:1);
+                    add(i/Clip::fps,(i+1)/Clip::fps,k,!digit?-1:digit<=5?0:1,digit?(digit-1)%5+1:0);
                     held[k]=notes.size();
                 } else notes[held[k]-1].end=(i+1)/Clip::fps;
             }
@@ -104,7 +106,15 @@ struct Drawing {
                 const float a=(q+j/6.f)*1.570796327f;
                 const float u=(q==0||q==3?1:-1)*(w/2-radius)+r*std::cos(a);
                 const float v=(q<2?1:-1)*(h/2-radius)+r*std::sin(a);
-                point(x+u,y+v,ring?edge:tint(std::clamp(.5f+.75f*v/h-.25f*u/w,0.f,1.f)));
+                Ink col=tint(std::clamp(.5f+.75f*v/h-.25f*u/w,0.f,1.f));
+                if(ring) {
+                    // Opposing highlights on the curved rim.
+                    const float light=std::sin(a)-.72f*std::cos(a);
+                    col=edge;
+                    col[3]=uint8_t(edge[3]*(.38f+.40f*light*light));
+                    if(light<0) col[0]=uint8_t(col[0]*.78f);
+                }
+                point(x+u,y+v,col);
             }
         }
         for(int i=0;i<n;++i) {
@@ -117,7 +127,9 @@ struct Drawing {
         glass(x,y,w,h,radius,c,c);
     }
     void slate(float w,float h,float radius) {
-        glass(0,0,w,h,radius,{39,63,96,195},{11,20,41,221},{215,239,255,214},1.6f);
+        glass(0,0,w,h,radius,{71,97,134,172},{12,22,44,204},{249,254,255,254},2.4f);
+        z=.1f;
+        glass(0,0,w-6,h-6,radius-3,{178,231,255,22},{97,86,195,10},{162,217,255,108},3.f);
     }
     void path(float x,float y,const std::vector<std::array<float,2>>& p,float w) {
         for(size_t i=1;i<p.size();++i)
@@ -189,34 +201,64 @@ struct Drawing {
         }
     }
     static constexpr float runway=330, horizon=2.4f;
-    template<class KeyX> void waterfall(const Timeline& song,double now,KeyX keyX) {
+    void compact(bool slider,int percent,bool adjusting) {
         clear();
-        box(0,0,1010,5,{21,45,68,172});
+        glass(0,134,810,80,38,{60,89,129,183},{10,19,41,212},{250,253,255,255},2.5f);
+        z=.2f;
+        glass(0,134,802,72,34,{204,238,255,28},{107,105,218,10},{172,221,255,130},2);
+        if(slider) blendSlider(percent,adjusting);
+    }
+    template<class KeyX,class Label>
+    void waterfall(const Timeline& song,double now,KeyX keyX,Label label,
+                   const std::bitset<128>* hits=nullptr) {
+        clear();
+        const float left=keyX(28)-10,right=keyX(100)+10;
+        const float mid=(left+right)/2;
+        for(float y=float(.4-std::fmod(now,.4))*runway/horizon;y<runway;y+=runway/6)
+            box(mid,y,right-left,1.1f,{220,238,255,68});
+        for(int k=36;k<=96;k+=12)
+            box(keyX(k),runway/2,1.2f,runway,{215,235,255,114});
         z=.4f;
-        box(0,0,1010,1.8f,{143,245,228,238});
-        for(int k=36;k<=96;k+=12) {
-            const float x=keyX(k);
-            box(x,runway/2,1.2f,runway,{158,202,248,98});
-            box(x,0,9,3,paper);
-        }
-        for(auto& n:song.notes) {
+        box(mid,0,right-left,4,{12,22,40,177});
+        z=.6f;
+        box(mid,0,right-left,1.4f,{205,240,255,231});
+        std::bitset<128> glow;
+        if(hits) glow=*hits;
+        for(const auto& n:song.notes) {
             if(n.midi<28 || n.midi>100 || n.end<=now || n.start>=now+horizon) continue;
             float x=keyX(n.midi),lo=float(std::max(0.,n.start-now))*runway/horizon;
             float hi=std::min(runway,float(n.end-now)*runway/horizon);
             float h=hi-lo;
+            if(!hits && n.start<=now) glow.set(n.midi);
             if(h<.5f) continue;
-            float w=sharp(n.midi)?10:14;
-            Ink c=accent(n.side);
+            bool black=sharp(n.midi);
+            float w=black?11.f:17.f;
+            Ink c=n.side==0?Ink{237,28,112,251}:n.side==1?Ink{0,130,244,251}:accent(n.side);
             Ink tail=c;
-            for(int i=0;i<3;++i) tail[i]=uint8_t(c[i]*.70f);
-            tail[3]=210;
-            z=1;
-            glass(x,lo+h/2,w,h,3.6f,tail,c,{230,252,255,228},.85f);
+            for(int i=0;i<3;++i) tail[i]=uint8_t(c[i]*.63f);
+            tail[3]=222;
+            z=black?1.4f:1;
+            glass(x,lo+h/2,w,h,3.4f,tail,c,{244,253,255,255},1.35f);
             z=2;
-            const bool active=n.start<=now;
-            card(x,lo+std::min(h,3.f)/2,w-2,std::min(h,3.f),1.5f,active?mint:paper);
-            if(active) oval(x,0,w*.57f,3,mint);
+            box(x,lo+std::min(h,2.f)/2,w-4,std::min(h,2.f),paper);
+            if(h>=11) {
+                const bool two=n.finger && h>=22;
+                label(n,x,lo+(two?16.f:std::min(h/2,9.f)),black?8.f:12.f,false);
+                if(two) label(n,x,lo+5.7f,9.f,true);
+            }
         }
+        for(int k=28;k<=100;++k) if(glow[k]) {
+            float x=keyX(k);
+            z=2.4f;
+            for(int j=4;j>=1;--j) {
+                oval(x,0,4+j*3,2+j*2,{16,255,103,uint8_t(190/j)});
+                z+=.2f;
+            }
+            oval(x,0,4,2,{200,255,219,255});
+        }
+    }
+    template<class KeyX> void waterfall(const Timeline& song,double now,KeyX keyX) {
+        waterfall(song,now,keyX,[](const Note&,float,float,float,bool){});
     }
 };
 }

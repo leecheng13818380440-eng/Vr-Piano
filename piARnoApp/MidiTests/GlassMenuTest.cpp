@@ -65,12 +65,25 @@ int main(int argc,char** argv) {
         {"虚拟",302,153,16,paper,true},{"40%",362,153,17,paper,true},
         {"请弹    左 1  B3     右 5  D#5",0,-153,18,mint,true}});
     auto lane=[](int k){return (step(k)+(sharp(k)?.5f:0))*23.6f;};
-    d.waterfall(t,1.34,lane);
-    labels.clear();
-    for(auto n:t.notes) if(n.end>1.44 && n.start<3.64) {
-        const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
-        labels.push_back({names[n.midi%12],lane(n.midi),float(std::max(0.,n.start-1.34)*137.5+8),
-                          sharp(n.midi)?8.f:11.f,dark,true});
+    t.clear();
+    for(int i=0;i<4;i++) {
+        double a=.31+i*.61;
+        for(int k:{57,60,64}) t.add(a,a+.32,k,0,k==57?5:k==60?3:1);
+        t.add(a-.25,a+.02,69,1,1);
+        t.add(a+.06,a+.31,71+i%2,1,2+i%2);
     }
+    labels.clear();
+    std::bitset<128> hits;
+    for(int k:{57,60,64}) hits.set(k);
+    d.waterfall(t,0,lane,[&](const Note& n,float x,float y,float size,bool finger){
+        const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+        labels.push_back({finger?std::to_string(n.finger):names[n.midi%12],x,y,size,paper,true});
+    },&hits);
+    assert(labels.size()==40);
     snapshot(out,d,labels);
+    d.compact(true,40,false);
+    snapshot(out,d,{{"月光   双手跟弹     257 / 874     半速",-224,153,18,paper,true},
+        {"左摇杆 调虚实",1,153,16,paper,true},{"真手",87,153,16,mint,true},
+        {"虚拟",302,153,16,paper,true},{"40%",362,153,17,paper,true},
+        {"请弹    右 1  A4     X 展开谱面",0,117,18,mint,true}});
 }

@@ -86,6 +86,8 @@ void Piarno::init(const char* dataPath) {
             keyVisibility = std::clamp(level, 0, 2);
             int percent;
             if(saved>>percent) engine->hands.blend.restore(percent);
+            int staff;
+            if(saved>>staff) showStaff=staff==1;
             if (alignkeys::plausiblePitch(pitch) && depth >= alignkeys::minDepth && depth <= alignkeys::maxDepth) {
                 pianoScene.scl = {pitch / widthWhite, 1, depth / heightWhite};
                 savedSize = true;
@@ -451,6 +453,11 @@ void Piarno::update() {
     }
     const bool aligning = (bothTriggers && introPage == IntroPage::Free) ||
                           wasBusy || calibration != Calibration::Off || helpOpen;
+    if(shortX && focused && placed && !aligning &&
+       (introPage==IntroPage::Lesson || (introPage==IntroPage::Leap && moonPractice.enabled))) {
+        showStaff=!showStaff;
+        saveDisplaySettings();
+    }
     if(frame.reset){lastKey=-1;feedback=0;}
     feedback=std::max(0.0,feedback-dt);
     for(const auto& change:frame.changes)if(change.down){
@@ -909,7 +916,7 @@ void Piarno::saveDisplaySettings() const {
     const std::string temporary = settingsPath + ".tmp";
     std::ofstream file(temporary);
     file << keyVisibility << ' ' << (savedSize ? widthWhite * pianoScene.scl.x : 0.f)
-         << ' ' << (savedSize ? heightWhite * pianoScene.scl.z : 0.f) << ' ' << engine->hands.blend.percent << '\n';
+         << ' ' << (savedSize ? heightWhite * pianoScene.scl.z : 0.f) << ' ' << engine->hands.blend.percent << ' ' << int(showStaff) << '\n';
     file.close();
     if (!file || std::rename(temporary.c_str(), settingsPath.c_str()) != 0)
         log("Failed to save keyboard display settings");
@@ -1354,7 +1361,7 @@ void Piarno::renderGhost() {
             const double start=lessonScore.length;
             if(i==ghostLesson.step()) now=start+ghostLesson.scoreElapsed();
             lessonScore.add(start,start+ghostLesson.scoreDuration(i),
-                            ghostLesson.scoreNote(i).midi,ghostLesson.leftHand()?0:1);
+                            ghostLesson.scoreNote(i).midi,ghostLesson.leftHand()?0:1,ghostLesson.scoreNote(i).finger);
         }
         const std::string mode=phase==ghost::Phase::Watch?"示范":ghostLesson.strict()?"严格跟弹":"跟弹";
         const std::string help=phase==ghost::Phase::Watch && ghostLesson.melodySong()?"    A 跳过示范":"";
@@ -1430,11 +1437,16 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
                          const std::string& footer,bool waterfall,color footerColor) {
     const auto base=translate(pianoScene.pos)*rotate(pianoScene.rot);
     const vec3 tilt{-.18f,0,0};
-    const auto board=base*translate({0,.337f,-.444f})*rotate(tilt);
-    drawing.staff(music,now);
+    const bool practice=waterfall && (introPage==IntroPage::Lesson || moonPractice.enabled);
+    const bool compact=practice && !showStaff;
+    const auto board=base*translate({0,compact?.093f:.337f,-.444f})*rotate(tilt);
     const auto& blend=engine->hands.blend;
     const bool showBlend=moonPractice.enabled && introPage==IntroPage::Leap;
-    if(showBlend) drawing.blendSlider(blend.percent,blend.hint>0);
+    if(compact) drawing.compact(showBlend,blend.percent,blend.hint>0);
+    else {
+        drawing.staff(music,now);
+        if(showBlend) drawing.blendSlider(blend.percent,blend.hint>0);
+    }
     drawGlass(board);
     auto label=[&](const std::string& text,float y,float size,color tint) {
         size=std::min(size,1.73f/std::max(1.f,float(text.size())));
@@ -1450,22 +1462,38 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
         header("虚拟",.302f,.016f,{188,182,255,255});
         header(std::to_string(blend.percent)+"%",.362f,.017f,{242,250,255,255});
     } else label(heading,.153f,.021f,{242,250,255,255});
-    label(footer,-.153f,.018f,footerColor);
+    label(footer+(practice?(compact?"    X 展开谱面":"    X 收起谱面"):""),
+          compact?.117f:-.153f,.018f,footerColor);
     if(!waterfall) return;
     const vec3 incline{-1.15f,0,0};
     const auto ramp=base*translate({0,.016f,-heightWhite*pianoScene.scl.z/2-.013f})*rotate(incline);
     auto laneX=[&](int midi){return pianoKeys[midi-offset].pos.x*pianoScene.scl.x*1000;};
-    drawing.waterfall(music,now,laneX);
-    drawGlass(ramp);
     constexpr const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
-    for(const auto& n:music.notes) {
-        if(n.midi<offset || n.midi>=offset+numKeys || n.end<=now || n.start>=now+drawing.horizon) continue;
-        double lo=std::max(0.,n.start-now),hi=std::min(double(drawing.horizon),n.end-now);
-        if(hi-lo<.10) continue;
-        float y=float(lo)*.001f*drawing.runway/drawing.horizon+.008f;
-        const float size=scoreview::sharp(n.midi)?.008f:.011f;
-        engine->renderText(names[n.midi%12],ramp.Transform({laneX(n.midi)*.001f,y,.004f}),
-                           {size,size,size},pianoScene.rot+incline,{9,25,45,255});
+    std::bitset<128> hits;
+    const bool follow=practice && (showBlend || ghostLesson.phase()==ghost::Phase::Follow);
+    if(showBlend) {
+        const auto target=moonPractice.target(),missing=moonPractice.missing();
+        for(int k=28;k<=100;k++)
+            hits[k]=moonPractice.light(k)==MoonPractice::Light::Correct ||
+                (moonPractice.waiting(leap->cursor) && target[k] && !missing[k]);
+    } else if(follow && feedback>0 && lastKey>=28 && lastKey<=100 &&
+              ghostLesson.result().verdict==ghost::Verdict::Match) hits.set(lastKey);
+    struct Caption {float x,y,size;int value;bool finger;};
+    static thread_local std::vector<Caption> captions;
+    captions.clear();
+    drawing.waterfall(music,now,laneX,[&](const scoreview::Note& n,float x,float y,float size,bool finger){
+        captions.push_back({x*.001f,y*.001f,size*.001f,finger?n.finger:n.midi%12,finger});
+    },follow?&hits:nullptr);
+    drawGlass(ramp);
+    for(const auto& c:captions)
+        engine->renderText(c.finger?std::to_string(c.value):names[c.value],
+            ramp.Transform({c.x,c.y,.004f}),{c.size,c.size,c.size},pianoScene.rot+incline,{255,255,255,255});
+    if(practice) for(int k=0;k<numKeys;++k) {
+        if(isBlack(k) || (showBlend && moonPractice.light(k+offset)!=MoonPractice::Light::None)) continue;
+        const auto& key=pianoKeys[k];
+        engine->renderText(k+offset==middleC?"C4":names[(k+offset)%12],
+            key.globalPos(vec3{key.pos.x,.005f,heightWhite/2-.012f}),
+            {.011f,.013f,.011f},pianoScene.rot+vec3{-1.24f,0,0},{11,23,39,246});
     }
 }
 
@@ -1484,7 +1512,7 @@ void Piarno::renderLeap() {
     for(int k=0;k<numKeys;++k) if(isBlack(k) && (leap->gap() || !leap->frames[leap->index()].keys[k+offset])) lightKey(model,k,{8,16,31,color_t(follow?blend.mix(112,235):235)});
     const auto& frame=leap->frames[leap->index()];
     // A thin front marker identifies middle C without painting over the fingers.
-    if(!follow || blend.percent>0) {
+    if(!follow) {
         const auto& c=pianoKeys[middleC-offset];
         engine->renderText("C4",c.globalPos(vec3{c.pos.x,.002f,heightWhite/2+.011f}),
                            {.012f,.014f,.012f},pianoScene.rot+vec3{-.9f,0,0},{181,235,255,245});
@@ -1519,9 +1547,9 @@ void Piarno::renderLeap() {
         const auto& key=pianoKeys[k];
         const int f=frame.finger[k+offset]-1;
         if(f<0) { lightKey(model,k,{255,211,111,255}); continue; }
-        const color accent=f<5?color{255,96,158,245}:color{63,206,255,245};
+        const color accent=f<5?color{249,39,126,204}:color{8,145,255,204};
         lightKey(model,k,accent);
-        engine->renderText(std::to_string(f%5+1),key.globalPos(vec3{key.pos.x,.020f,-heightWhite/2-.012f}),
+        engine->renderText(std::to_string(f%5+1),key.globalPos(vec3{key.pos.x,.020f,-heightWhite/2+.023f}),
                            {.017f,.019f,.017f},pianoScene.rot+vec3{-.74f,0,0},accent);
     }
     const std::string speed=leap->rate==0?"四分之一速":leap->rate==1?"半速":"原速";
