@@ -723,6 +723,7 @@ void Piarno::beginIntroLesson() {
         demoKey=-1;
         engine->hands.demo.update(false,false,0,true);
         leap->restart();
+        recitalScore.capture(*leap);
         if(moonActive || liveMoon()) leap->rate=2;
         log(liveMoon()?"Moon81 started":moonActive?"Moonlight started":"Chopin wrist study started");
         return;
@@ -1283,6 +1284,20 @@ void Piarno::renderGhost() {
     } else if (!setup && justFitted && phase==ghost::Phase::Watch) {
         status=ghostLesson.fitSaved() ? "手型已保存   请看示范" : "本次手型已生效   请看示范";
     }
+    if(!setup && target && !ghostLesson.fitting()) {
+        lessonScore.clear();
+        double now=0;
+        for(size_t i=0;i<ghostLesson.noteCount();++i) {
+            const double start=lessonScore.length;
+            if(i==ghostLesson.step()) now=start+ghostLesson.scoreElapsed();
+            lessonScore.add(start,start+ghostLesson.scoreDuration(i),
+                            ghostLesson.scoreNote(i).midi,ghostLesson.leftHand()?0:1);
+        }
+        const std::string mode=phase==ghost::Phase::Watch?"示范":ghostLesson.strict()?"严格跟弹":"跟弹";
+        const std::string help=phase==ghost::Phase::Watch && ghostLesson.melodySong()?"    A 跳过示范":"";
+        renderScore(lessonScore,now,mode+"    "+cue,status+help+"    B 返回",true,feedbackColor);
+        return;
+    }
     const vec3 tilt = pianoScene.rot + vec3{-.63f, 0, 0};
     if (!setup && phase == ghost::Phase::Complete) {
         const auto& score = ghostLesson.summary();
@@ -1337,6 +1352,45 @@ void Piarno::lightKey(mat4& model,int k,color tint) {
     strip(l,r,back,split,.0023f);
 }
 
+void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::string& heading,
+                         const std::string& footer,bool waterfall,color footerColor) {
+    auto& g=*engine->getGeometry(Mesh::scorePanel);
+    auto draw=[&](const mat4& model) {
+        if(drawing.indices.empty()) return;
+        g.updateVertices(drawing.vertices);
+        g.updateColors(drawing.colors);
+        g.updateIndices(drawing.indices);
+        g.render(model);
+    };
+    const auto base=translate(pianoScene.pos)*rotate(pianoScene.rot);
+    const vec3 tilt{-.18f,0,0};
+    const auto board=base*translate({0,.337f,-.444f})*rotate(tilt);
+    drawing.staff(music,now);
+    draw(board);
+    auto label=[&](const std::string& text,float y,float size,color tint) {
+        size=std::min(size,1.73f/std::max(1.f,float(text.size())));
+        engine->renderText(text,board.Transform({0,y,.005f}),{size,size,size},pianoScene.rot+tilt,tint);
+    };
+    label(heading,.153f,.021f,{242,250,255,255});
+    label(footer,-.153f,.018f,footerColor);
+    if(!waterfall) return;
+    const vec3 incline{-1.15f,0,0};
+    const auto ramp=base*translate({0,.016f,-heightWhite*pianoScene.scl.z/2-.013f})*rotate(incline);
+    auto x=[&](int midi){return pianoKeys[midi-offset].pos.x*pianoScene.scl.x*1000;};
+    drawing.waterfall(music,now,x);
+    draw(ramp);
+    constexpr const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+    for(const auto& n:music.notes) {
+        if(n.midi<offset || n.midi>=offset+numKeys || n.end<=now || n.start>=now+drawing.horizon) continue;
+        double lo=std::max(0.,n.start-now),hi=std::min(double(drawing.horizon),n.end-now);
+        if(hi-lo<.10) continue;
+        float y=float(lo)*.001f*drawing.runway/drawing.horizon+.008f;
+        const float size=scoreview::sharp(n.midi)?.008f:.011f;
+        engine->renderText(names[n.midi%12],ramp.Transform({x(n.midi)*.001f,y,.004f}),
+                           {size,size,size},pianoScene.rot+incline,{9,25,45,255});
+    }
+}
+
 void Piarno::renderLeap() {
     if (!placed) {
         renderPanel("真人双手示范",{"需要重新对齐琴键"},"A 对齐    B 返回首页");
@@ -1358,16 +1412,17 @@ void Piarno::renderLeap() {
         engine->renderText(std::to_string(f%5+1),key.globalPos(vec3{key.pos.x,.020f,-heightWhite/2-.012f}),
                            {.017f,.019f,.017f},pianoScene.rot+vec3{-.74f,0,0},accent);
     }
-    const auto& c=pianoKeys[middleC-offset];
-    const vec3 tilt=pianoScene.rot+vec3{-.64f,0,0};
-    const auto text=[&](const std::string& s,float y,float size,color ink) {
-        engine->renderText(s,c.globalPos(vec3{c.pos.x,y,-.19f}),{size,size*1.15f,size},tilt,ink);
-    };
     const std::string speed=leap->rate==0?"四分之一速":leap->rate==1?"半速":"原速";
-    text((liveMoon()?"月光    真人幽灵手    ":moonActive?"月光    模拟指法    ":"幽灵手演示    肖邦    ")+speed,.168f,.018f,{202,224,255,255});
-    text(leap->gap()?"即将重播":(leap==&chopinClip && leap->jump())?"看左腕移动，再看手指落键":"粉色左手    青色右手    数字是指法",
-         .123f,.022f,(leap==&chopinClip && leap->jump())?color{255,193,94,255}:color{236,245,255,255});
-    text(std::string(leap->gap()?"A 重播":leap->paused?"A 继续":"A 暂停")+"    右摇杆上下变速    B 返回首页",.081f,.016f,{185,224,240,255});
+    const std::string title=liveMoon()?"月光    真人双手":moonActive?"月光    模拟指法":"肖邦    真人双手";
+    auto clock=[](int seconds) {
+        return std::to_string(seconds/60)+(seconds%60<10?":0":":")+std::to_string(seconds%60);
+    };
+    const double now=std::min(recitalScore.length,leap->cursor/PianoLeap::fps);
+    const std::string time=clock(int(now))+" / "+clock(int(recitalScore.length+.5));
+    const std::string play=leap->gap()?"A 重播":leap->paused?"A 继续":"A 暂停";
+    const std::string guide=leap==&chopinClip && leap->jump()?"看左腕移动，再看手指落键":"粉色左手    青色右手";
+    renderScore(recitalScore,now,title+"      "+time+"      "+speed,
+                guide+"      "+play+"    右摇杆变速    B 返回");
 }
 
 void Piarno::render() {
@@ -1397,45 +1452,51 @@ void Piarno::render() {
             cue+=" "+noteName(i);++count;
         }
     }
-    engine->renderText(!online ? "MIDI 未连接" :
-        (isPaused ? (wifi ? "无线 MIDI 已连接" : "USB MIDI 已连接") : (waiting ? cue : "MIDI 已连接")),
-                       mid.globalPos(mid.pos + vec3{0, 1.35f + sin(engine->getFrame() / 72.0f) * 0.05f, -2}),
-                       vec3{0.14, 0.16, 0.16},
-                       pianoScene.rot,
-                       online ? color{80,255,190,255} : color{255,170,70,255});
-
-    std::string readout = imported ? "练习进度 " + std::to_string(gate.completed()) + " / "
-        + std::to_string(gate.count()) : "P-121   73 键";
-    const auto down = gate.pressed();
-    if (online && down.any()) {
-        readout = "按下";
-        int shown = 0;
-        for (int note = 0; note < 128 && shown < 5; ++note) {
-            if (!down[note]) continue;
-            readout += " " + noteName(note);
-            ++shown;
-        }
-    }
-    if(online && feedback>0 && lastKey>=0)
-        readout="刚才弹了 "+noteName(lastKey);
-    engine->renderText(readout,
-                       mid.globalPos(mid.pos + vec3{0, 1 + sin(engine->getFrame() / 72.0f) * 0.05f, -2}),
-                       vec3{0.095, 0.11, 0.11},
-                       pianoScene.rot,
-                       feedback>0 ? (lastWrong ? color{255,115,100,255}:color{90,255,175,255}) : color{215, 230, 255, 255});
-    engine->renderText("A 播放或暂停    B 返回首页    按下右摇杆查看说明",
-        mid.globalPos(mid.pos+vec3{0,0.60f,-2}),vec3{0.045f,0.055f,0.05f},
-        pianoScene.rot,color{230,240,255,240});
-
     auto& demo = engine->hands.demo;
-    const std::string hint = demo.side ?
-        std::string(demo.side==1 ? "右手示范" : "左手示范") +
-            (demo.finger ? std::string("   ") + fingerName(demo.finger) : "   休息") +
-            (demo.side==1 ? "   左 Y 切左手" : "   左 Y 关闭示范") :
-        (isPaused ? "短按左 Y 示范" : "暂停后可看指法示范");
-    engine->renderText(hint + (demo.skeleton ? "    长按左 Y 显示半透明手" : "    长按左 Y 显示骨骼线"),
-        mid.globalPos(mid.pos+vec3{0,.43f,-2}),vec3{.045f,.055f,.05f},
-        pianoScene.rot,color{200,187,255,255});
+    if(imported && placed && !fileScore.notes.empty()) {
+        const std::string status=!online?"MIDI 未连接":isPaused?"已暂停    A 开始":waiting?cue:"播放中";
+        renderScore(fileScore,currentTime,"MIDI    "+status,
+                    "练习进度    "+std::to_string(gate.completed())+" / "+std::to_string(gate.count()),false);
+    } else {
+        engine->renderText(!online ? "MIDI 未连接" :
+            (isPaused ? (wifi ? "无线 MIDI 已连接" : "USB MIDI 已连接") : (waiting ? cue : "MIDI 已连接")),
+                           mid.globalPos(mid.pos + vec3{0, 1.35f + sin(engine->getFrame() / 72.0f) * 0.05f, -2}),
+                           vec3{0.14, 0.16, 0.16},
+                           pianoScene.rot,
+                           online ? color{80,255,190,255} : color{255,170,70,255});
+
+        std::string readout = imported ? "练习进度 " + std::to_string(gate.completed()) + " / "
+            + std::to_string(gate.count()) : "P-121   73 键";
+        const auto down = gate.pressed();
+        if (online && down.any()) {
+            readout = "按下";
+            int shown = 0;
+            for (int note = 0; note < 128 && shown < 5; ++note) {
+                if (!down[note]) continue;
+                readout += " " + noteName(note);
+                ++shown;
+            }
+        }
+        if(online && feedback>0 && lastKey>=0)
+            readout="刚才弹了 "+noteName(lastKey);
+        engine->renderText(readout,
+                           mid.globalPos(mid.pos + vec3{0, 1 + sin(engine->getFrame() / 72.0f) * 0.05f, -2}),
+                           vec3{0.095, 0.11, 0.11},
+                           pianoScene.rot,
+                           feedback>0 ? (lastWrong ? color{255,115,100,255}:color{90,255,175,255}) : color{215, 230, 255, 255});
+        engine->renderText("A 播放或暂停    B 返回首页    按下右摇杆查看说明",
+            mid.globalPos(mid.pos+vec3{0,0.60f,-2}),vec3{0.045f,0.055f,0.05f},
+            pianoScene.rot,color{230,240,255,240});
+
+        const std::string hint = demo.side ?
+            std::string(demo.side==1 ? "右手示范" : "左手示范") +
+                (demo.finger ? std::string("   ") + fingerName(demo.finger) : "   休息") +
+                (demo.side==1 ? "   左 Y 切左手" : "   左 Y 关闭示范") :
+            (isPaused ? "短按左 Y 示范" : "暂停后可看指法示范");
+        engine->renderText(hint + (demo.skeleton ? "    长按左 Y 显示半透明手" : "    长按左 Y 显示骨骼线"),
+            mid.globalPos(mid.pos+vec3{0,.43f,-2}),vec3{.045f,.055f,.05f},
+            pianoScene.rot,color{200,187,255,255});
+    }
     pianoScene.render();
     if (placed)
         renderKeyboardOverlay(translate(pianoScene.pos) * rotate(pianoScene.rot) * scale(pianoScene.scl),
@@ -1447,10 +1508,7 @@ void Piarno::render() {
             vec3{.018f,.022f,.018f},pianoScene.rot+vec3{-.55f,0,0},fingerColor(demo.finger));
     }
 
-    if(imported) {
-        engine->renderText(isPaused ? "已暂停    按 A 开始" : "导入的 MIDI 曲谱",mid.globalPos(mid.pos+vec3{0,0.78f,-2}),
-            vec3{0.07,0.08,0.08},pianoScene.rot,color{100,220,255,255});
-    }
+    if(imported) return;
     //render song list
     {
         float height = 0.05;
@@ -1598,6 +1656,8 @@ void Piarno::importTiles(const std::vector<int>& data) {
         o.col=tileColor[(data[i*4+3]%(tileColor.size()/2))*2+(isBlack(key)?1:0)];
         pianoScene.attach(o);
     }
+    fileScore.clear();
+    for(const auto& t:allTiles) fileScore.add(t.startTime,t.endTime,t.key+offset,2);
     log("Imported tiles " + std::to_string(allTiles.size()));
 }
 

@@ -146,6 +146,7 @@ void Engine::render() {
 std::vector<Geometry> Engine::loadGeometries() {
     std::vector<Geometry> g((size_t) Mesh::NUM);
     g[(size_t) Mesh::handSurface].create(false);
+    g[(size_t) Mesh::scorePanel].create(false);
     g[(size_t) Mesh::keyGuides].create(true);
     g[(size_t) Mesh::keyFaces].create(true);
 

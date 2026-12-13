@@ -13,6 +13,7 @@
 #include "GhostLesson.h"
 #include "LessonHistory.h"
 #include "PianoLeap.h"
+#include "PerformanceScore.h"
 #include "PianoMenu.h"
 #include "Alignment.h"
 
@@ -154,6 +155,10 @@ private:
     bool moonActive=false;
     bool wantLeap=false, alignOnly=false;
     void renderLeap();
+    scoreview::Timeline recitalScore, lessonScore, fileScore;
+    scoreview::Drawing drawing;
+    void renderScore(const scoreview::Timeline& music, double now, const std::string& heading,
+                     const std::string& footer, bool waterfall=true, color footerColor={135,242,220,255});
     void lightKey(mat4& model,int k,color tint);
     enum class IntroPage { Home, Align, Lesson, Free, Leap };
     IntroPage introPage = IntroPage::Home;

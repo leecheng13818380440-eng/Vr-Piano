@@ -28,6 +28,8 @@ public:
         assert(lesson.phase() == Phase::Watch && lesson.step() == 0);
         size_t watched = 0;
         for (int i = 0; i < 200 && lesson.phase() == Phase::Watch; ++i) {
+            assert(lesson.scoreNote(lesson.step()).midi==lesson.target()->midi);
+            assert(lesson.scoreElapsed()>=0 && lesson.scoreElapsed()<lesson.scoreDuration(lesson.step()));
             watched = std::max(watched, lesson.step() + 1);
             assert(!frame(.05, {}, {{62, true, time}}, true, false));
         }
@@ -95,6 +97,8 @@ ghost::Result checkMotion(float drop, int finger, int hidden, bool common, bool 
     assert(trace.front().time >= -.21 && trace.back().time <= .070);
     if (hidden >= 0) assert(!trace.back().tips[hidden]);
     assert(trial.lesson.step() == (result->verdict == Verdict::Match ? 1 : 0));
+    assert(trial.lesson.scoreElapsed()==0);
+    assert(trial.lesson.scoreNote(trial.lesson.step()).midi==trial.lesson.target()->midi);
     return *result;
 }
 

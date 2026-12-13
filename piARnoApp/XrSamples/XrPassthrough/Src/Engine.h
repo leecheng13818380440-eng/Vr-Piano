@@ -30,6 +30,7 @@ enum class Mesh : size_t {
     wireframe,
     teapot,
     handSurface,
+    scorePanel,
     keyGuides,
     keyFaces,
     NUM

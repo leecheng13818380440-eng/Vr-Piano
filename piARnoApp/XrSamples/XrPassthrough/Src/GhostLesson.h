@@ -280,6 +280,20 @@ public:
             default: return threeFingerPhrase.size();
         }
     }
+    const Note& scoreNote(size_t index) const {
+        static const Note leftFit[]={{48,5},{50,4},{52,3},{53,2},{55,1}};
+        static const Note rightFit[]={{60,1},{62,2},{64,3},{65,4},{67,5}};
+        if (fit) return leftHand() ? leftFit[index] : rightFit[index];
+        if (melodySong()) return song().notes[index];
+        if (exercise_ == Exercise::ThreeFingers) return threeFingerPhrase[index];
+        if (exercise_ == Exercise::FiveFingers) return fiveFingerPhrase[index];
+        const bool second = exercise_ == Exercise::Second || exercise_ == Exercise::LeftSecond;
+        return (leftHand() ? leftNotes_ : score_.notes)[index + (second ? score_.split : 0)];
+    }
+    double scoreDuration(size_t i) const {
+        return (melodySong() ? .40 : secondsPerNote) * scoreNote(i).beats;
+    }
+    double scoreElapsed() const {return phase_==Phase::Watch?elapsed_:0.;}
     size_t step() const { return step_; }
     const Result& result() const { return last_; }
     const Summary& summary() const { return summary_; }
@@ -295,7 +309,7 @@ public:
     }
 
     double duration() const {
-        return (melodySong() ? .40 : secondsPerNote) * currentNote().beats;
+        return scoreDuration(step_);
     }
     float press() const {
         if (!target()) return 0.f;
@@ -510,16 +524,8 @@ private:
         return last_;
     }
 
-    const Note& currentNote() const {
-        static const Note leftFit[]={{48,5},{50,4},{52,3},{53,2},{55,1}};
-        static const Note rightFit[]={{60,1},{62,2},{64,3},{65,4},{67,5}};
-        if (fit) return leftHand() ? leftFit[step_] : rightFit[step_];
-        if (melodySong()) return song().notes[step_];
-        if (exercise_ == Exercise::ThreeFingers) return threeFingerPhrase[step_];
-        if (exercise_ == Exercise::FiveFingers) return fiveFingerPhrase[step_];
-        const bool second = exercise_ == Exercise::Second || exercise_ == Exercise::LeftSecond;
-        return (leftHand() ? leftNotes_ : score_.notes)[step_ + (second ? score_.split : 0)];
-    }
+    const Note& currentNote() const { return scoreNote(step_); }
+
 
     struct Contact {
         int finger;
