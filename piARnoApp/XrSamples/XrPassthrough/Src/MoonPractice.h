@@ -10,6 +10,14 @@
 struct MoonParts {
     enum Part { Both=0, Left=1, Right=2 };
     std::array<size_t,3> saved{};
+    std::array<long long,3> stamp{};
+    static int total(Part p) {return p==Both?874:p==Left?564:483;}
+    int recent() const {
+        int best=-1;
+        for(int i=0;i<3;++i)
+            if(saved[i] && (best<0 || stamp[i]>stamp[best])) best=i;
+        return best;
+    }
     int rows() const {return 3+int(saved[0]!=0)+int(saved[1]!=0)+int(saved[2]!=0);}
     Part partAt(int row) const {
         if(row>=0 && row<3) return Part(row);

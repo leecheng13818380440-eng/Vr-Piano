@@ -4,12 +4,15 @@
 
 // Navigation is edge-triggered: one step per stick deflection, even if held.
 struct PianoMenu {
-    enum class Page { Home, Songs, More, History };
+    enum class Page { Home, Songs, More, History, Shows };
     enum class Action { None, LiveMoon, Moon, Demo, Practice, Align, Toggle, Fit, Free };
     Page page=Page::Home;
     int row=0, song=0;
     bool armed=false;
-    static constexpr int moreRows=5;
+    static constexpr int moreRows=4;
+    int navigate(float x,float y,bool focused) {
+        return vertical(page==Page::Home && std::abs(x)>std::abs(y)?-x:y,focused);
+    }
     void home() { page=Page::Home; row=0; armed=false; }
     int vertical(float axis,bool focused) {
         if(!focused) { armed=false; return 0; }
@@ -21,27 +24,33 @@ struct PianoMenu {
     int size(int songs,int records) const {
         switch(page) {
             case Page::Home: return 5;
+            case Page::Shows: return 3;
             case Page::More: return moreRows;
             case Page::Songs: return songs;
             case Page::History: return std::max(1,records);
         }
         return 0;
     }
-    Action update(int step,bool accept,bool back,int songs,int records) {
+    Action update(int step,bool accept,bool back,int songs,int records,int resume=-1) {
         const int count=size(songs,records);
         if(back) {
             if(page==Page::History) {page=Page::More; row=1;}
-            else if(page!=Page::Home) {row=page==Page::Songs ? 3 : 4;page=Page::Home;}
+            else if(page!=Page::Home) {row=page==Page::Songs ? 1 : page==Page::Shows?2:4;page=Page::Home;}
             return Action::None;
         }
         row=std::clamp(row+step,0,count-1);
         if(!accept || step) return Action::None;
         if(page==Page::Home) {
-            if(!row) return Action::LiveMoon;
-            if(row==2) return Action::Moon;
-            if(row==1) return Action::Demo;
-            page=row==3 ? Page::Songs : Page::More;
+            if(!row) {
+                if(resume<0 || resume>=3 || resume>=songs) return Action::LiveMoon;
+                song=resume;
+                return Action::Practice;
+            }
+            if(row==3) return Action::Free;
+            page=row==1 ? Page::Songs : row==2 ? Page::Shows : Page::More;
             row=page==Page::Songs ? std::min(song,songs-1) : 0;
+        } else if(page==Page::Shows) {
+            return !row?Action::LiveMoon:row==1?Action::Demo:Action::Moon;
         } else if(page==Page::Songs) {
             song=row;
             return Action::Practice;
@@ -51,7 +60,7 @@ struct PianoMenu {
                 case 1:page=Page::History; row=0; break;
                 case 2:return Action::Toggle;
                 case 3:return Action::Fit;
-                case 4:return Action::Free;
+
             }
         }
         return Action::None;

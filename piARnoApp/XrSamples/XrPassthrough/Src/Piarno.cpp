@@ -4,6 +4,7 @@
 
 #include <sstream>
 #include <cstdio>
+#include <sys/stat.h>
 #include <fstream>
 
 #include "Piarno.h"
@@ -280,9 +281,9 @@ void Piarno::update() {
     } else if (introPage == IntroPage::Home) {
         const auto prevPage=menu.page;
         const int prevRow=menu.row;
-        const int move=menu.vertical(scene->rightStick.y,focused);
+        const int move=menu.navigate(scene->rightStick.x,scene->rightStick.y,focused);
         const auto action=menu.update(move,focused && playEdge,focused && flipEdge,
-                                      int(lessons.size())+extraSongs(),int(history.rows().size()));
+                                      int(lessons.size())+extraSongs(),int(history.rows().size()),parts.recent());
         if(menu.page!=prevPage || menu.row!=prevRow)
             log("Menu page="+std::to_string(int(menu.page))+" row="+std::to_string(menu.row));
         using Action=PianoMenu::Action;
@@ -894,12 +895,16 @@ void Piarno::openMoonProgress(const char* folder) {
         check.start(mode==MoonParts::Both?liveClip:soloClip);
         if(groups!=check.count()) continue;
         parts.saved[mode]=completed;
+        struct stat info{};
+        if(stat((moonPath+MoonParts::file(mode)).c_str(),&info)==0)
+            parts.stamp[mode]=info.st_mtim.tv_sec*1000000000LL+info.st_mtim.tv_nsec;
         log("Moon checkpoint part="+std::to_string(mode)+" loaded="+std::to_string(completed));
     }
 }
 
 void Piarno::saveMoonProgress() {
     parts.saved[part]=moonPractice.done()?0:moonPractice.completed();
+    parts.stamp[part]=*std::max_element(parts.stamp.begin(),parts.stamp.end())+1;
     menu.song=int(part);
     if(moonPath.empty()) return;
     const auto path=moonPath+MoonParts::file(part);
@@ -1041,6 +1046,7 @@ void Piarno::renderIntroHome() {
     if (!scene->headValid) return;
     const bool home=menu.page==PianoMenu::Page::Home;
     const bool songsPage=menu.page==PianoMenu::Page::Songs;
+    const bool shows=menu.page==PianoMenu::Page::Shows;
     const int count=menu.size(int(lessons.size())+extraSongs(),0);
     const int visible=std::min(count,5);
     const int first=std::clamp(menu.row-2,0,count-visible);
@@ -1050,18 +1056,26 @@ void Piarno::renderIntroHome() {
     vec3 rot{std::asin(std::clamp(look.y,-1.f,1.f)),yaw,0};
     const auto center=scene->headPosition+.87f*look;
     scoreview::MenuView view;
-    view.title=home?"钢琴教室":songsPage?"指法跟练":"更多";
+    view.title=home?"钢琴教室":songsPage?"练习曲库":shows?"演奏示范":"设置与记录";
     view.home=home;
     view.connected=online;
     view.status=online?"钢琴已连接":"钢琴未连接";
     view.first=first;view.selected=menu.row;view.count=count;
     for(int i=first;i<first+visible;++i) {
         float progress=-1;
-        int icon=home?i:songsPage?1:4;
+        int icon=home || shows?i:songsPage?1:4;
         std::string name, detail, verb="进入";
-        if(home) {
+        if(home && i==0 && parts.recent()>=0) {
+            const auto mode=MoonParts::Part(parts.recent());
+            const int total=MoonParts::total(mode);
+            progress=float(parts.saved[mode])/total;
+            name="月光";
+            detail=std::string(MoonParts::name(mode))+"跟弹    第 "+std::to_string(parts.saved[mode]+1)
+                +" / "+std::to_string(total)+" 组";
+            verb=keyboardAligned?"继续":"对齐";
+        } else if(shows || (home && i==0)) {
             if(i==0) {
-                name="月光   真人示范";
+                name=home?"月光":"月光   真人示范";
                 detail=liveClip.frames.empty()?"演示未载入":"德彪西    双手演奏    4 分 32 秒";
                 verb="观看";
             } else if(i==1) {
@@ -1072,19 +1086,19 @@ void Piarno::renderIntroHome() {
                 name="月光   模拟指法";
                 detail="德彪西   开头 25 秒";
                 verb="观看";
-            } else if(i==3) {
-                name="指法跟练"; detail="左右手分练与合练"; verb="选曲";
-            } else {
-                name="更多"; detail="对齐琴键、练习记录与设置";
             }
+        } else if(home) {
+            if(i==1) {name="练习曲库";verb="选曲";icon=1;}
+            if(i==2) {name="演奏示范";verb="选择";icon=2;}
+            if(i==3) {name="自由弹奏";detail="MIDI";icon=3;}
+            if(i==4) {name="设置记录";icon=4;}
         } else if(songsPage) {
             if(i>=extraSongs()) name=lessonName(lessons[i-extraSongs()]);
             else {
                 const auto mode=parts.partAt(i);
                 name=std::string("月光   ")+MoonParts::name(mode)+"跟弹";
                 icon=mode==MoonParts::Both?3:mode==MoonParts::Left?5:6;
-                constexpr int totals[]={874,564,483};
-                const int total=totals[mode];
+                const int total=MoonParts::total(mode);
                 if(i>=3) detail="从头开始";
                 else {
                     progress=float(parts.saved[mode])/total;
@@ -1099,10 +1113,10 @@ void Piarno::renderIntroHome() {
                 case 1:name="练习记录";verb="查看";break;
                 case 2:name=strictPractice?"严格模式":"普通模式";detail=strictPractice?"基础课需弹对指法":"基础课弹对键就继续";verb="切换";break;
                 case 3:name="重做手型校准";detail=lessonName(introExercise);verb="开始";break;
-                case 4:name="自由练习与 MIDI 导入";break;
+
             }
         }
-        const bool available=!(home && ((i==1 && chopinClip.frames.empty()) || (i==0 && liveClip.frames.empty())));
+        const bool available=!((shows && i==1 && chopinClip.frames.empty()) || ((home||shows) && i==0 && liveClip.frames.empty()));
         view.rows.push_back({name,detail,verb,icon,available,progress});
     }
     std::vector<scoreview::Caption> labels;

@@ -53,6 +53,97 @@ inline void symbol(Drawing& d,int icon,float x,float y,Ink c) {
     }
 }
 
+// Original nocturne, in panel millimetres. All layers share the menu draw call.
+inline void nocturne(Drawing& d) {
+    d.z=1.4f;
+    for(int i=0;i<39;++i) {
+        float x=-52+(i*127)%338,y=55+(i*31)%106;
+        const float r=i%4?.82f:1.55f;
+        d.oval(x,y,r,r,{216,238,255,uint8_t(110+i%6*25)});
+    }
+    for(int j=0;j<3;++j) {
+        float x=52+j*102,y=j==1?150:119;
+        d.box(x,y,8,1,paper);
+        d.box(x,y,1,9,paper);
+    }
+    d.z=1.6f;
+    for(int i=4;i>=1;--i) {
+        d.oval(173,97,40+i*8,40+i*8,{168,228,255,uint8_t(48/i)});
+        d.z+=.08f;
+    }
+    d.oval(173,97,39,39,{236,249,255,255});
+    d.z=2;
+    // Layered wave ribbons at dusk.
+    for(int j=0;j<3;++j) {
+        const Ink tones[]={{170,183,255,172},{103,149,243,229},{36,78,151,237}};
+        const int start=int(d.vertices.size()/3);
+        for(int i=0;i<=64;++i) {
+            float t=i/64.f,x=-98+409*t;
+            float y=31+15*std::sin(t*8+j)+11*std::sin(t*14+1.8f*j)-j*14+22*t;
+            Ink ink=tones[j];
+            ink[3]=uint8_t(ink[3]*std::min(1.f,t*3));
+            d.point(x,y,ink);
+            d.point(x,-21,{40,89,183,0});
+            if(i) {
+                int l=start+2*i;
+                for(int k:{l-2,l-1,l,l,l-1,l+1}) d.indices.push_back(uint16_t(k));
+            }
+        }
+        d.z+=.22f;
+    }
+    for(int i=0;i<10;++i) {
+        float x=173+std::sin(i*4.f)*i*2;
+        d.box(x,35-5*i,(12-i)*3+(i%3)*9,1.6f,{200,247,255,uint8_t(202-i*13)});
+    }
+}
+
+inline void dashboard(Drawing& d,std::vector<Caption>& labels,const MenuView& menu) {
+    const auto& hero=menu.rows[0];
+    const bool selected=menu.selected==0, resume=hero.progress>=0;
+    constexpr Ink white{249,253,255,255},ice{198,224,255,255},navy{15,37,68,255};
+    const auto text=[&](std::string s,float x,float y,float size,Ink ink,bool center=false){
+        labels.push_back({s,x,y,size,ink,center});
+    };
+    d.z=1;
+    d.glass(0,73,640,222,32,{52,53,122,224},{13,33,80,235},
+            selected?white:Ink{149,175,246,145},selected?3.2f:1.3f);
+    nocturne(d);
+    text(resume?"继续练习":"真人示范",-282,143,17,mint);
+    text(hero.title,-283,99,40,white);
+    text(hero.subtitle,-282,56,18,ice);
+    d.z=3;
+    if(resume) {
+        const float p=std::clamp(hero.progress,0.f,1.f);
+        d.card(-39,5,172,6,3,{105,126,172,211});
+        d.z=3.2f;
+        d.card(-125+86*p,5,172*p,6,3,mint);
+        d.z=3.4f;
+        d.oval(-125+172*p,5,5,5,white);
+        text(std::to_string(int(p*100))+"%",76,5,16,ice,true);
+    }
+    if(hero.enabled) {
+        d.glass(-220,5,128,43,21,selected?white:Ink{103,137,198,153},
+                selected?ice:Ink{55,85,150,164},white,1.4f);
+        text((selected?"A   ":"")+hero.action,-220,5,19,selected?navy:white,true);
+    }
+    const Ink colors[]={mint,{93,220,255,255},{193,161,255,255},mint,{255,193,134,255}};
+    for(int i=1;i<=4;++i) {
+        const auto& item=menu.rows[i];
+        bool on=menu.selected==i;
+        float x=(i-2.5f)*163,y=on?-126:-131;
+        d.z=1;
+        d.glass(x,y,151,144,27,on?white:Ink{104,130,167,129},
+                on?Ink{185,221,255,249}:Ink{36,55,89,148},on?white:ice,on?2.5f:1.4f);
+        d.z=2;
+        d.glass(x,y+31,51,51,18,{43,65,104,225},{17,33,66,242},colors[i],1);
+        d.z=3;
+        symbol(d,item.icon,x,y+31,colors[i]);
+        text(item.title,x,y-14,21,on?navy:white,true);
+        const char* desc[]={"","左右手跟练","真人与模拟","MIDI 导入","校准与成绩"};
+        text(on?"A   "+item.action:std::string(desc[i]),x,y-46,16,on?navy:ice,true);
+    }
+}
+
 inline void menuSurface(Drawing& d,std::vector<Caption>& labels,const MenuView& menu) {
     d.clear();
     labels.clear();
@@ -69,6 +160,12 @@ inline void menuSurface(Drawing& d,std::vector<Caption>& labels,const MenuView& 
     d.z=2;
     d.oval(167,top-48,4.8f,4.8f,menu.connected?mint:gold);
     text(menu.status,239,top-48,17,white,true);
+    if(menu.home && menu.rows.size()==5) {
+        dashboard(d,labels,menu);
+        text("右摇杆选择",-303,-240,17,soft);
+        text("A  确认",265,-240,17,white,true);
+        return;
+    }
     for(size_t i=0;i<menu.rows.size();++i) {
         const auto& item=menu.rows[i];
         const bool active=menu.first+int(i)==menu.selected;
@@ -87,9 +184,10 @@ inline void menuSurface(Drawing& d,std::vector<Caption>& labels,const MenuView& 
         text(item.title,-239,y+(detail?12:0),detail?22:23,active?navy:white);
         if(detail) text(item.subtitle,-239,y-14,16,active?Ink{45,77,106,255}:soft);
         if(item.progress>=0) {
-            d.box(109,y,95,4,active?Ink{135,177,201,255}:Ink{80,109,138,255});
+            text(std::to_string(int(item.progress*100))+"%",109,y+11,16,active?navy:soft,true);
+            d.card(109,y-10,95,5,2,active?Ink{135,177,201,255}:Ink{80,109,138,255});
             d.z=4;
-            d.box(61.5f+47.5f*item.progress,y,95*item.progress,4,active?Ink{0,117,134,255}:mint);
+            d.card(61.5f+47.5f*item.progress,y-10,95*item.progress,5,2,active?Ink{0,117,134,255}:mint);
         }
         if(active && item.enabled) {
             d.z=4;

@@ -240,6 +240,12 @@ struct Drawing {
             z=black?1.4f:1;
             glass(x,lo+h/2,w,h,3.4f,tail,c,{244,253,255,255},1.35f);
             z=2;
+            // Catch light on the bevel without washing out the note name.
+            if(h>8 && vertices.size()/3<65480) {
+                box(x-w*.38f,lo+h*.52f,1.f,h-6,{197,237,255,118});
+                box(x+w*.38f,lo+h*.52f,.9f,h-6,{100,196,255,105});
+                box(x,hi-2,w-5,1.3f,{223,244,255,160});
+            }
             box(x,lo+std::min(h,2.f)/2,w-4,std::min(h,2.f),paper);
             if(h>=11) {
                 const bool two=n.finger && h>=22;

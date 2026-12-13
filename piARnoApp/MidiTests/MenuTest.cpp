@@ -16,9 +16,8 @@ int main() {
     assert(!m.vertical(0,true) && m.vertical(-1,true)==1 && !m.vertical(-1,true));
     assert(!m.vertical(0,false) && !m.vertical(1,true));
     assert(!m.vertical(0,true) && m.vertical(1,true)==-1);
-    move(1);assert(select()==A::Demo);
-    assert(move(1,true)==A::None && m.page==P::Home);
-    assert(select()==A::Moon);
+    assert(m.navigate(0,0,true)==0 && m.navigate(1,.3f,true)==1);
+    assert(!m.navigate(1,0,true));
     move(1);select();
     assert(m.page==P::Songs);
     for(int i=0;i<11;i++) move(1);
@@ -27,8 +26,14 @@ int main() {
     assert(m.row==0);
     move(1);
     assert(select()==A::Practice && m.song==1);
-    m.home();move(1);move(1);move(1);select();assert(m.row==1);
+    m.home();move(1);select();assert(m.row==1);
     back();move(1);select();
+    assert(m.page==P::Shows && select()==A::LiveMoon);
+    move(1);assert(select()==A::Demo);
+    assert(move(1,true)==A::None && select()==A::Moon);
+    back();assert(m.row==2);
+    move(1);assert(select()==A::Free);
+    move(1);select();
     assert(m.page==P::More && select()==A::Align);
     move(1);select();move(1);
     assert(m.page==P::History && m.row==0);
@@ -36,8 +41,9 @@ int main() {
     back();assert(m.page==P::More && m.row==1);
     move(1);assert(select()==A::Toggle);
     move(1);assert(select()==A::Fit);
-    move(1);move(1);assert(select()==A::Free);
     back();assert(m.page==P::Home && m.row==4);
     m.home();assert(select()==A::LiveMoon);
+    for(int p=0;p<3;++p) assert(m.update(0,true,false,10,0,p)==A::Practice && m.song==p);
+    assert(m.update(0,true,false,10,0,3)==A::LiveMoon);
     puts("Menu tests passed");
 }

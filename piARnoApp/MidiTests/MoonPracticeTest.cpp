@@ -10,6 +10,12 @@ int main(int argc,char** argv) {
     std::ifstream file(argv[1],std::ios::binary);
     assert(file.read(header.data(),header.size()));
     assert(clip.loadMoon(header.data(),header.size()));
+    MoonParts rec;
+    assert(rec.recent()==-1);
+    rec.saved={50,1,0};rec.stamp={12,13,14};
+    assert(rec.recent()==1);
+    rec.saved[1]=0;
+    assert(rec.recent()==0);
     MoonPractice p;
     using Light=MoonPractice::Light;
     p.start(clip);

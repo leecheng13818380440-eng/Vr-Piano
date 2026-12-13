@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw, ImageFont
 ROOT = Path(__file__).resolve().parents[1] / "XrSamples" / "XrPassthrough"
 MAGIC = 0x315A4650
 EM = 64
-WIDTH = 1024
+WIDTH = 1280
 MAX_HEIGHT = 2048
 PADDING = 3
 
