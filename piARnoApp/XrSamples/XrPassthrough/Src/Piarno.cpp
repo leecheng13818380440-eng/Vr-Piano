@@ -8,6 +8,7 @@
 
 #include "Piarno.h"
 #include "Moonlight.h"
+#include "GlassMenu.h"
 #include "MidiBridge.h"
 #include "PracticeBridge.h"
 #include <iomanip>
@@ -20,7 +21,7 @@ namespace {
 constexpr int middleC = 60;
 constexpr int startGhostCommand = 7;
 constexpr int keyFillAlpha[] = {0, 146, 212};
-constexpr color_t keyLineAlpha[] = {157, 198, 241};
+constexpr color_t keyLineAlpha[] = {135, 166, 202};
 constexpr const char* keyVisibilityName[] = {"仅轮廓", "半透明", "醒目"};
 
 float stickAxis(float value) {
@@ -101,8 +102,6 @@ void Piarno::init(const char* dataPath) {
     ghostPad.scl = {widthWhite - 2 * gap, .014f, 1.f};
     calibrationMark.geometry = engine->getGeometry(Mesh::rect);
     calibrationMark.rot = ghostPad.rot;
-    panel.geometry = engine->getGeometry(Mesh::rect);
-    panel.col = color{11, 25, 42, 242};
 
     loadMidi(0);
     createTiles();
@@ -1042,49 +1041,32 @@ void Piarno::renderIntroHome() {
     float yaw=pianoScene.rot.y;
     alignkeys::view(scene->headForward.x,scene->headForward.z,yaw);
     vec3 rot{std::asin(std::clamp(look.y,-1.f,1.f)),yaw,0};
-    const auto basis=rotate(rot);
-    const auto right=basis.Transform(vec3{1,0,0}), up=basis.Transform(vec3{0,1,0});
-    const auto center=scene->headPosition+.84f*look;
-    const float pitch=home?.072f:.064f;
-    const float height=visible*pitch+.144f;
-    const float top=height*.5f;
-    const color white{238,247,255,255}, muted{164,192,215,255}, mint{87,236,206,255};
-    const color ink{6,32,43,255};
-    auto box=[&](float x,float y,float w,float h,float z,color fill) {
-        panel.pos=center+x*right+y*up+z*look;
-        panel.rot=rot; panel.scl={w,h,1}; panel.col=fill;
-        panel.render();
-    };
-    auto label=[&](const std::string& text,float x,float y,float size,color c) {
-        engine->renderText(text,center+x*right+(y-.36f*size)*up,
-                           {size,size,size},rot,c,false);
-    };
-    box(0,0,.64f,height,.006f,{8,21,36,249});
-    label(home?"钢琴教室":songsPage?"选择练习":"更多",-.284f,top-.044f,.032f,white);
-    if(songsPage) label(std::to_string(menu.row+1)+" / "+std::to_string(count),.203f,top-.044f,.020f,muted);
-    else label(online?"钢琴已连接":"钢琴未连接",.168f,top-.044f,.019f,online?mint:muted);
+    const auto center=scene->headPosition+.87f*look;
+    scoreview::MenuView view;
+    view.title=home?"钢琴教室":songsPage?"指法跟练":"更多";
+    view.home=home;
+    view.connected=online;
+    view.status=online?"钢琴已连接":"钢琴未连接";
+    view.first=first;view.selected=menu.row;view.count=count;
     for(int i=first;i<first+visible;++i) {
-        const bool selected=i==menu.row;
-        const float y=top-.084f-pitch*(float(i-first)+.5f);
-        const color title=selected?ink:white;
-        const color secondary=selected?color{19,74,81,255}:muted;
-        box(0,y,.586f,pitch-.009f,.003f,selected?mint:color{22,44,65,255});
+        float progress=-1;
+        int icon=home?i:songsPage?1:4;
         std::string name, detail, verb="进入";
         if(home) {
             if(i==0) {
-                name="月光   真人幽灵手";
-                detail=liveClip.frames.empty()?"演示未载入":"德彪西   真人双手动作   4 分 32 秒";
+                name="月光   真人示范";
+                detail=liveClip.frames.empty()?"演示未载入":"德彪西    双手演奏    4 分 32 秒";
                 verb="观看";
             } else if(i==1) {
-                name="幽灵手演示   肖邦";
-                detail=chopinClip.frames.empty()?"演示未载入":"真人双手动作";
+                name="肖邦   真人示范";
+                detail=chopinClip.frames.empty()?"演示未载入":"左手跳跃与换位";
                 verb="观看";
             } else if(i==2) {
                 name="月光   模拟指法";
                 detail="德彪西   开头 25 秒";
                 verb="观看";
             } else if(i==3) {
-                name="指法跟练"; detail="选一首曲子，跟着亮键弹"; verb="选曲";
+                name="指法跟练"; detail="左右手分练与合练"; verb="选曲";
             } else {
                 name="更多"; detail="对齐琴键、练习记录与设置";
             }
@@ -1092,31 +1074,40 @@ void Piarno::renderIntroHome() {
             if(i>=extraSongs()) name=lessonName(lessons[i-extraSongs()]);
             else {
                 const auto mode=parts.partAt(i);
-                name=std::string("月光   ")+MoonParts::name(mode);
-                if(i>=3) name+="从头跟弹";
-                else if(parts.saved[mode]) name+="  继续第 "+std::to_string(parts.saved[mode]+1)+" 组";
-                else name+="跟弹";
+                name=std::string("月光   ")+MoonParts::name(mode)+"跟弹";
+                icon=mode==MoonParts::Both?3:mode==MoonParts::Left?5:6;
+                constexpr int totals[]={874,564,483};
+                const int total=totals[mode];
+                if(i>=3) detail="从头开始";
+                else {
+                    progress=float(parts.saved[mode])/total;
+                    detail=parts.saved[mode]?"继续第 "+std::to_string(parts.saved[mode]+1)+" 组":"从第一组开始";
+                    detail+="    共 "+std::to_string(total)+" 组";
+                }
             }
             verb=keyboardAligned?"开始":"对齐";
         } else {
             switch(i) {
                 case 0:name="对齐琴键";verb="开始";break;
                 case 1:name="练习记录";verb="查看";break;
-                case 2:name=strictPractice?"严格模式   指法正确才继续":"普通模式   弹对键就继续";verb="切换";break;
-                case 3:name=std::string("重做手型校准   ")+lessonName(introExercise);verb="开始";break;
+                case 2:name=strictPractice?"严格模式":"普通模式";detail=strictPractice?"基础课需弹对指法":"基础课弹对键就继续";verb="切换";break;
+                case 3:name="重做手型校准";detail=lessonName(introExercise);verb="开始";break;
                 case 4:name="自由练习与 MIDI 导入";break;
             }
         }
-        label(name,-.267f,y+(home?.015f:0.f),home?.027f:.023f,title);
-        if(home) label(detail,-.267f,y-.017f,.018f,secondary);
-        if(selected && !(home && ((i==1 && chopinClip.frames.empty()) || (i==0 && liveClip.frames.empty())))) {
-            box(.218f,y,.113f,.040f,.0015f,ink);
-            label("A  "+verb,.181f,y,.020f,white);
-        }
+        const bool available=!(home && ((i==1 && chopinClip.frames.empty()) || (i==0 && liveClip.frames.empty())));
+        view.rows.push_back({name,detail,verb,icon,available,progress});
     }
-    label("右摇杆上下选择",-.277f,-top+.032f,.020f,muted);
-    if(!home) label("B  返回",.181f,-top+.032f,.020f,white);
-    panel.col={11,25,42,242};
+    std::vector<scoreview::Caption> labels;
+    scoreview::menuSurface(drawing,labels,view);
+    auto transform=translate(center)*rotate(rot);
+    drawGlass(transform);
+    for(const auto& l:labels) {
+        const float size=l.size*.001f;
+        const vec3 pos=transform.Transform({l.x*.001f,(l.y-(l.centered?0:.36f*l.size))*.001f,.007f});
+        engine->renderText(l.text,pos,{size,size,size},rot,
+                           {l.ink[0],l.ink[1],l.ink[2],l.ink[3]},l.centered);
+    }
 
 }
 
@@ -1241,10 +1232,11 @@ void Piarno::renderPanel(const std::string& title, std::initializer_list<std::st
     const float height = .096f + row * lines.size();
     const float topOffset = introPage == IntroPage::Home ? height / 2 : .235f;
     const auto top = scene->headPosition + .72f * look + topOffset * up;
-    panel.pos = top - (height / 2) * up + .004f * look;
-    panel.rot = rot;
-    panel.scl = {width, height, 1};
-    panel.render();
+    drawing.clear();
+    drawing.slate(width*1000,height*1000,25);
+    drawing.z=1;
+    drawing.box(0,height*500-57,width*1000-56,1.2f,{174,216,250,134});
+    drawGlass(translate(top-(height/2)*up+.005f*look)*basis);
     const auto start = top - (width / 2 - margin) * right;
     const color white{240, 248, 255, 255};
     engine->renderText(title, start - .041f * up, {.027f, .029f, .027f}, rot, color{112, 234, 255, 255}, false);
@@ -1423,16 +1415,19 @@ void Piarno::lightKey(mat4& model,int k,color tint) {
     strip(l,r,back,split,.0023f);
 }
 
+void Piarno::drawGlass(const mat4& model) {
+    if(drawing.indices.empty()) return;
+    auto& mesh=*engine->getGeometry(Mesh::scorePanel);
+    mesh.updateVertices(drawing.vertices);
+    mesh.updateColors(drawing.colors);
+    mesh.updateIndices(drawing.indices);
+    glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+    mesh.render(model);
+    glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+}
+
 void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::string& heading,
                          const std::string& footer,bool waterfall,color footerColor) {
-    auto& g=*engine->getGeometry(Mesh::scorePanel);
-    auto draw=[&](const mat4& model) {
-        if(drawing.indices.empty()) return;
-        g.updateVertices(drawing.vertices);
-        g.updateColors(drawing.colors);
-        g.updateIndices(drawing.indices);
-        g.render(model);
-    };
     const auto base=translate(pianoScene.pos)*rotate(pianoScene.rot);
     const vec3 tilt{-.18f,0,0};
     const auto board=base*translate({0,.337f,-.444f})*rotate(tilt);
@@ -1440,7 +1435,7 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     const auto& blend=engine->hands.blend;
     const bool showBlend=moonPractice.enabled && introPage==IntroPage::Leap;
     if(showBlend) drawing.blendSlider(blend.percent,blend.hint>0);
-    draw(board);
+    drawGlass(board);
     auto label=[&](const std::string& text,float y,float size,color tint) {
         size=std::min(size,1.73f/std::max(1.f,float(text.size())));
         engine->renderText(text,board.Transform({0,y,.005f}),{size,size,size},pianoScene.rot+tilt,tint);
@@ -1459,9 +1454,9 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     if(!waterfall) return;
     const vec3 incline{-1.15f,0,0};
     const auto ramp=base*translate({0,.016f,-heightWhite*pianoScene.scl.z/2-.013f})*rotate(incline);
-    auto x=[&](int midi){return pianoKeys[midi-offset].pos.x*pianoScene.scl.x*1000;};
-    drawing.waterfall(music,now,x);
-    draw(ramp);
+    auto laneX=[&](int midi){return pianoKeys[midi-offset].pos.x*pianoScene.scl.x*1000;};
+    drawing.waterfall(music,now,laneX);
+    drawGlass(ramp);
     constexpr const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
     for(const auto& n:music.notes) {
         if(n.midi<offset || n.midi>=offset+numKeys || n.end<=now || n.start>=now+drawing.horizon) continue;
@@ -1469,7 +1464,7 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
         if(hi-lo<.10) continue;
         float y=float(lo)*.001f*drawing.runway/drawing.horizon+.008f;
         const float size=scoreview::sharp(n.midi)?.008f:.011f;
-        engine->renderText(names[n.midi%12],ramp.Transform({x(n.midi)*.001f,y,.004f}),
+        engine->renderText(names[n.midi%12],ramp.Transform({laneX(n.midi)*.001f,y,.004f}),
                            {size,size,size},pianoScene.rot+incline,{9,25,45,255});
     }
 }
@@ -1488,6 +1483,12 @@ void Piarno::renderLeap() {
     faces.render(model);
     for(int k=0;k<numKeys;++k) if(isBlack(k) && (leap->gap() || !leap->frames[leap->index()].keys[k+offset])) lightKey(model,k,{8,16,31,color_t(follow?blend.mix(112,235):235)});
     const auto& frame=leap->frames[leap->index()];
+    // A thin front marker identifies middle C without painting over the fingers.
+    if(!follow || blend.percent>0) {
+        const auto& c=pianoKeys[middleC-offset];
+        engine->renderText("C4",c.globalPos(vec3{c.pos.x,.002f,heightWhite/2+.011f}),
+                           {.012f,.014f,.012f},pianoScene.rot+vec3{-.9f,0,0},{181,235,255,245});
+    }
     const bool waiting=follow && moonPractice.waiting(leap->cursor);
     const auto missing=moonPractice.missing();
     const auto group=moonPractice.target();
@@ -1518,7 +1519,7 @@ void Piarno::renderLeap() {
         const auto& key=pianoKeys[k];
         const int f=frame.finger[k+offset]-1;
         if(f<0) { lightKey(model,k,{255,211,111,255}); continue; }
-        const color accent=f<5?color{255,42,132,255}:color{10,248,230,255};
+        const color accent=f<5?color{255,96,158,245}:color{63,206,255,245};
         lightKey(model,k,accent);
         engine->renderText(std::to_string(f%5+1),key.globalPos(vec3{key.pos.x,.020f,-heightWhite/2-.012f}),
                            {.017f,.019f,.017f},pianoScene.rot+vec3{-.74f,0,0},accent);
@@ -1768,7 +1769,7 @@ void Piarno::renderKeyboardOverlay(const mat4& model, bool calibrationView, bool
         faces.render(model);
     }
     auto& lines = *engine->getGeometry(Mesh::keyGuides);
-    lines.updateColors({88, 224, 255, calibrationView ? color_t(255) : keyLineAlpha[keyVisibility]});
+    lines.updateColors(calibrationView?std::vector<color_t>{88,224,255,255}:std::vector<color_t>{192,222,247,keyLineAlpha[keyVisibility]});
     lines.render(model);
 }
 

@@ -83,10 +83,41 @@ struct Drawing {
             if(i>=2) for(int k:{0,i-1,i}) indices.push_back(uint16_t(base+k));
         }
     }
+    // Non-overlapping rounded fill and optional edge. Overlapping primitives
+    // would leave dark seams on the translucent passthrough layer.
+    void glass(float x,float y,float w,float h,float radius,Ink top,Ink bottom,
+               Ink edge={},float border=0) {
+        if(w<=0 || h<=0 || vertices.size()/3>65468) return;
+        radius=std::min(radius,.5f*std::min(w,h));
+        border=std::min(border,radius);
+        constexpr int n=28;
+        const int start=int(vertices.size()/3);
+        auto tint=[&](float a) {
+            Ink out{};
+            for(int i=0;i<4;++i) out[i]=uint8_t(top[i]*a+bottom[i]*(1-a)+.5f);
+            return out;
+        };
+        point(x,y,tint(.5f));
+        for(int ring=0;ring<=(border>0?1:0);++ring) {
+            float r=ring?radius:radius-border;
+            for(int q=0;q<4;++q) for(int j=0;j<=6;++j) {
+                const float a=(q+j/6.f)*1.570796327f;
+                const float u=(q==0||q==3?1:-1)*(w/2-radius)+r*std::cos(a);
+                const float v=(q<2?1:-1)*(h/2-radius)+r*std::sin(a);
+                point(x+u,y+v,ring?edge:tint(std::clamp(.5f+.75f*v/h-.25f*u/w,0.f,1.f)));
+            }
+        }
+        for(int i=0;i<n;++i) {
+            int l=start+1+i,r=start+1+(i+1)%n;
+            for(int k:{start,l,r}) indices.push_back(uint16_t(k));
+            if(border>0) for(int k:{l,l+n,r+n,l,r+n,r}) indices.push_back(uint16_t(k));
+        }
+    }
     void card(float x,float y,float w,float h,float radius,Ink c) {
-        box(x,y,w-2*radius,h,c);box(x,y,w,h-2*radius,c);
-        for(int i:{-1,1}) for(int j:{-1,1})
-            oval(x+i*(w/2-radius),y+j*(h/2-radius),radius,radius,c);
+        glass(x,y,w,h,radius,c,c);
+    }
+    void slate(float w,float h,float radius) {
+        glass(0,0,w,h,radius,{39,63,96,195},{11,20,41,221},{215,239,255,214},1.6f);
     }
     void path(float x,float y,const std::vector<std::array<float,2>>& p,float w) {
         for(size_t i=1;i<p.size();++i)
@@ -116,19 +147,19 @@ struct Drawing {
     void staff(const Timeline& song,double now) {
         clear();
         Window win(now);
-        card(0,0,806,344,19,dark);
-        z=1;card(0,0,790,271,12,paper);
+        slate(810,350,25);
+        z=1;glass(0,0,790,271,16,{253,254,255,255},{224,237,249,255},{255,255,255,255},1.4f);
         z=2;
         for(int base:{-52,22}) for(int j=0;j<5;++j) box(0,base+10*j,762,1.25f,rule);
         box(-381,5,1.8f,114,dark);
         clefs();
         float cursor=win.x(now);
-        box(cursor,0,13,263,{217,206,255,255});
+        box(cursor,0,14,263,{155,140,255,112});
         z=3;box(cursor,0,2.6f,263,{104,65,225,255});
         oval(cursor,129,5,5,{104,65,225,255});
         float progress=float(std::clamp(now/std::max(.001,song.length),0.,1.));
         box(0,-133,766,3,{188,208,218,255});
-        box(-383+383*progress,-133,766*progress,3,mint);
+        box(-383+383*progress,-133,766*progress,3,{0,150,142,255});
         // At a page turn a still-sounding note stays at the cursor.
         for(int pass=0;pass<2;++pass) for(const auto& n:song.notes) {
             const bool on=win.active(n);
@@ -160,7 +191,14 @@ struct Drawing {
     static constexpr float runway=330, horizon=2.4f;
     template<class KeyX> void waterfall(const Timeline& song,double now,KeyX keyX) {
         clear();
-        box(0,0,1010,3,mint);
+        box(0,0,1010,5,{21,45,68,172});
+        z=.4f;
+        box(0,0,1010,1.8f,{143,245,228,238});
+        for(int k=36;k<=96;k+=12) {
+            const float x=keyX(k);
+            box(x,runway/2,1.2f,runway,{158,202,248,98});
+            box(x,0,9,3,paper);
+        }
         for(auto& n:song.notes) {
             if(n.midi<28 || n.midi>100 || n.end<=now || n.start>=now+horizon) continue;
             float x=keyX(n.midi),lo=float(std::max(0.,n.start-now))*runway/horizon;
@@ -169,9 +207,15 @@ struct Drawing {
             if(h<.5f) continue;
             float w=sharp(n.midi)?10:14;
             Ink c=accent(n.side);
-            z=1;box(x,lo+h/2,w+1,h,dark);
-            z=2;box(x,lo+h/2,w-1,h,c);
-            z=3;box(x,lo+std::min(h,3.f)/2,w,std::min(h,3.f),n.start<=now?mint:paper);
+            Ink tail=c;
+            for(int i=0;i<3;++i) tail[i]=uint8_t(c[i]*.70f);
+            tail[3]=210;
+            z=1;
+            glass(x,lo+h/2,w,h,3.6f,tail,c,{230,252,255,228},.85f);
+            z=2;
+            const bool active=n.start<=now;
+            card(x,lo+std::min(h,3.f)/2,w-2,std::min(h,3.f),1.5f,active?mint:paper);
+            if(active) oval(x,0,w*.57f,3,mint);
         }
     }
 };

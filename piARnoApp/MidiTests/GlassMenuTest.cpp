@@ -1,0 +1,76 @@
+#include "../XrSamples/XrPassthrough/Src/GlassMenu.h"
+#include <cassert>
+#include <fstream>
+#include <iomanip>
+using namespace scoreview;
+
+// Optional geometry export for visual comparison outside the headset.
+static void snapshot(std::ostream& out,const Drawing& d,const std::vector<Caption>& labels) {
+    assert(d.vertices.size()/3==d.colors.size()/4 && d.indices.size()%3==0);
+    out<<"{v:[";
+    for(size_t i=0;i<d.vertices.size()/3;++i) {
+        float x=d.vertices[3*i]*1000,y=d.vertices[3*i+1]*1000;
+        assert(std::isfinite(x) && std::isfinite(y) && std::abs(x)<600 && std::abs(y)<400);
+        out<<x<<","<<y<<",";
+        for(int j=0;j<4;++j) out<<int(d.colors[4*i+j])<<",";
+    }
+    out<<"],i:[";
+    for(auto i:d.indices) {assert(i<d.vertices.size()/3);out<<i<<",";}
+    out<<"],t:[";
+    for(const auto& l:labels) {
+        out<<"["<<std::quoted(l.text)<<","<<l.x<<","<<l.y<<","<<l.size<<","<<l.centered;
+        for(auto c:l.ink) out<<","<<int(c);
+        out<<"],";
+    }
+    out<<"]},";
+}
+int main(int argc,char** argv) {
+    std::ofstream out;
+    if(argc>1) out.open(argv[1]);
+    MenuView home{"钢琴教室","钢琴已连接",{
+        {"月光   真人示范","德彪西    双手演奏    4 分 32 秒","观看",0},
+        {"肖邦   真人示范","左手跳跃与换位","观看",1},
+        {"月光   模拟指法","德彪西   开头 25 秒","观看",2},
+        {"指法跟练","左右手分练与合练","选曲",3},
+        {"更多","对齐琴键、练习记录与设置","进入",4}},0,5,0,true,true};
+    MenuView songs{"指法跟练","钢琴已连接",{
+        {"月光   双手跟弹","继续第 258 组    共 874 组","开始",3,true,257.f/874},
+        {"月光   左手跟弹","从第一组开始    共 564 组","开始",5,true,0},
+        {"月光   右手跟弹","继续第 59 组    共 483 组","开始",6,true,58.f/483},
+        {"月光   双手跟弹","从头开始","开始",3},
+        {"月光   右手跟弹","从头开始","开始",6}},0,15,0,false,true};
+    Drawing d;
+    std::vector<Caption> labels;
+    for(auto* view:{&home,&songs}) for(int row=0;row<5;++row) {
+        view->selected=row;
+        menuSurface(d,labels,*view);
+        int buttons=0;
+        for(const auto& l:labels) if(l.text.find("A   ")==0) ++buttons;
+        assert(buttons==1);
+        snapshot(out,d,labels);
+    }
+    home.rows[0].enabled=false;
+    home.selected=0;
+    menuSurface(d,labels,home);
+    for(const auto& l:labels) assert(l.text.find("A   ")!=0);
+    Timeline t;
+    for(int side:{0,1}) for(int j=0;j<12;++j) {
+        constexpr int melody[]={0,4,7,9,11,9,7,4,5,4,2,0};
+        t.add(.32*j,.32*j+.26,48+16*side+melody[j],side);
+    }
+    d.staff(t,1.34);
+    d.blendSlider(40,false);
+    snapshot(out,d,{{"月光   双手跟弹     257 / 874     半速",-224,153,18,paper,true},
+        {"左摇杆 调虚实",1,153,16,paper,true},{"真手",87,153,16,mint,true},
+        {"虚拟",302,153,16,paper,true},{"40%",362,153,17,paper,true},
+        {"请弹    左 1  B3     右 5  D#5",0,-153,18,mint,true}});
+    auto lane=[](int k){return (step(k)+(sharp(k)?.5f:0))*23.6f;};
+    d.waterfall(t,1.34,lane);
+    labels.clear();
+    for(auto n:t.notes) if(n.end>1.44 && n.start<3.64) {
+        const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
+        labels.push_back({names[n.midi%12],lane(n.midi),float(std::max(0.,n.start-1.34)*137.5+8),
+                          sharp(n.midi)?8.f:11.f,dark,true});
+    }
+    snapshot(out,d,labels);
+}

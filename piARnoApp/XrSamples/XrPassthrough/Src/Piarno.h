@@ -166,6 +166,7 @@ private:
     void renderLeap();
     scoreview::Timeline recitalScore, lessonScore, fileScore;
     scoreview::Drawing drawing;
+    void drawGlass(const mat4& model);
     void renderScore(const scoreview::Timeline& music, double now, const std::string& heading,
                      const std::string& footer, bool waterfall=true, color footerColor={135,242,220,255});
     void lightKey(mat4& model,int k,color tint);
@@ -186,7 +187,7 @@ private:
     alignkeys::Keyboard preview{};
     vec3 frontAnchor{}, frontRight{};
     std::optional<vec3> calibrationCursor;
-    Object calibrationMark, panel;
+    Object calibrationMark;
     std::string calibrationError;
     bool helpOpen = false;
     bool savedSize = false;
