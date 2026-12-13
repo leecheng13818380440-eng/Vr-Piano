@@ -21,6 +21,10 @@
 
 ## 接手进度
 
+2026-12-13　1.16.0-Chinese（38）简化首页。默认选中「幽灵手演示」，按 A 直接看肖邦双手，未对齐时在眼前放置预览琴，不写入实琴校准。演示中 A 暂停或继续，右摇杆上下调速，B 回首页。首页右摇杆向下选「指法跟练」，按 A 选曲并确认，按需引导黑键对齐。「更多」收纳对齐琴键、练习记录、普通与严格模式、手型校准、自由练习与 MIDI 导入。菜单中 B 退一级。旧版首页侧键入口已移除。
+
+MenuTest、GhostLessonTest、FingerDemoTest、GateTest、OrientationTest 通过，APK 签名通过。Quest 2 覆盖安装启动后读取双手档案和 24 条记录，无线 MIDI 在线。实机日志确认从首页进入肖邦演示、返回、移动选项、打开更多并开始黑键对齐。下一步请新用户试一次独立选曲跟练，核对菜单可读性和切换速度的手感。
+
 2026-12-13　1.15.0-Chinese（37）肖邦示范手型。针对手指像棍子、指根与手掌连接僵硬，改用同一 FürElise 样本 100 第 1430 至 1789 帧的连续手部表面，细分平滑后量化，在头显内插值并重算法线。保留腕部轨迹和原有 105 次起音，旧手型只在数据加载失败时回退。首页握右侧键进入。实手骨骼和其他跟练不变。
 
 非商业用途，许可及派生说明见 assets/FurElise-NOTICE.txt。piARnoApp 下用 python MidiTests/BakeSurface.py motion.json mano_faces.json XrSamples/XrPassthrough/assets/chopin.skin 重新生成。LeapTest.cpp 传入 chopin.leap 和 chopin.skin，720 组姿态通过有限数值、索引范围、位移和时钟检查。离线预览确认指根和掌面连贯，APK 签名通过，Quest 2 启动记录 Chopin surface ready、无线 MIDI 在线和 23 条成绩。待戴机核对指缝、快速跳跃时的帧率和实际落键高度。

@@ -13,6 +13,7 @@
 #include "GhostLesson.h"
 #include "LessonHistory.h"
 #include "PianoLeap.h"
+#include "PianoMenu.h"
 #include "Alignment.h"
 
 const std::vector<std::string> songs = {
@@ -147,7 +148,7 @@ private:
 
     int demoKey = -1;
     PianoLeap leap;
-    bool wantLeap=false, prevLeapGrip=false;
+    bool wantLeap=false, alignOnly=false;
     void renderLeap();
     enum class IntroPage { Home, Align, Lesson, Free, Leap };
     IntroPage introPage = IntroPage::Home;
@@ -156,8 +157,8 @@ private:
     ghost::Lesson ghostLesson;
     ghost::History history;
     bool refit=false, justFitted=false;
-    bool historyOpen = false;
-    size_t historyIndex = 0;
+    PianoMenu menu;
+    std::vector<ghost::Exercise> lessons;
     Object ghostPad;
     enum class Calibration { Off, Left, Right, Back, Preview, FirstFront, AlongFront };
     Calibration calibration = Calibration::Off;
@@ -172,7 +173,7 @@ private:
     bool savedSize = false;
     int keyVisibility = 2;
     std::string settingsPath;
-    bool strictPractice=false, prevModeTrigger=false;
+    bool strictPractice=false;
     bool prevRightTrigger = false, prevMenu = false, prevY = false;
     bool calibrationTriggerArmed = false;
     bool visibilityStickCentered = false;
