@@ -67,6 +67,7 @@ struct Tile {
 class Piarno {
 public:
     void init(const char* dataPath);
+    void openMoonProgress(const char* folder);
     bool loadLeap(const std::string& text) { return chopinClip.load(text); }
     bool loadMoon(const void* data,size_t bytes) { return liveClip.loadMoon(data,bytes); }
     bool loadStar(const std::string& bytes) { return ghostLesson.loadSong(bytes,ghost::Exercise::Star); }
@@ -156,7 +157,11 @@ private:
     bool moonActive=false;
     bool wantLeap=false, alignOnly=false;
     MoonPractice moonPractice;
-    int extraSongs() const {return liveClip.frames.empty()?0:1;}
+    std::string moonPath;
+    size_t savedGroups=0;
+    bool resumeMoon=false;
+    void saveMoonProgress();
+    int extraSongs() const {return liveClip.frames.empty()?0:savedGroups?2:1;}
     void renderLeap();
     scoreview::Timeline recitalScore, lessonScore, fileScore;
     scoreview::Drawing drawing;

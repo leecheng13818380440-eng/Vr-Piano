@@ -1084,6 +1084,7 @@ void android_main(struct android_app* androidApp) {
 
     //create Engine obj and initialize it
     Engine engine{&app.appRenderer.scene, androidApp->activity->assetManager, androidApp->activity->internalDataPath};
+    global::piarno->openMoonProgress(androidApp->activity->externalDataPath);
     engine.hands.init(app.Instance, app.Session, handExtension, handProperties.supportsHandTracking);
 
     while (androidApp->destroyRequested == 0) {
