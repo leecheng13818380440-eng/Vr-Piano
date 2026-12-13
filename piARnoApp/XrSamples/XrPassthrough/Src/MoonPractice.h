@@ -5,6 +5,54 @@
 
 // Follow the captured hands. The recording has no authoritative finger labels.
 // Require new MIDI strikes, not an optical match or an exact held-key snapshot.
+// Bits 0/1 identify left/right hands. Solo clips retain the original clock and
+// geometry so crossovers stay aligned with the captured performance.
+struct MoonParts {
+    enum Part { Both=0, Left=1, Right=2 };
+    std::array<size_t,3> saved{};
+    int rows() const {return 3+int(saved[0]!=0)+int(saved[1]!=0)+int(saved[2]!=0);}
+    Part partAt(int row) const {
+        if(row>=0 && row<3) return Part(row);
+        int item=3;
+        for(int i=0;i<3;++i) if(saved[i] && item++==row) return Part(i);
+        return Both;
+    }
+    static const char* name(Part p) {return p==Left?"左手":p==Right?"右手":"双手";}
+    static const char* file(Part p) {
+        return p==Left?"/moon81-left.v1":p==Right?"/moon81-right.v1":"/moon81-progress.v1";
+    }
+    static int mask(Part p) {return p==Both?3:int(p);}
+    static int handAt(const PianoLeap::Frame& f,int k) {
+        if(f.finger[k]) return f.finger[k]<=5?Left:Right;
+        // Use proximity only to choose a side. Never invent a finger number.
+        constexpr float lane[]={0,.5f,1,1.5f,2,3,3.5f,4,4.5f,5,5.5f,6};
+        float x=((k/12-5)*7+lane[k%12])*.0236f;
+        float y=(lane[k%12]!=int(lane[k%12]))?.014f:.006f;
+        float best=1e9f;
+        int side=Left;
+        for(int h=0;h<2;++h) for(int j=5;j<=25;j+=5) {
+            const auto& v=f.hand[h][j];
+            float d=(v.x-x)*(v.x-x)+.65f*(v.y-y)*(v.y-y);
+            if(d<best) {best=d;side=h+1;}
+        }
+        return side;
+    }
+    static void select(PianoLeap& solo,const PianoLeap& original,Part part) {
+        solo=original;
+        if(part==Both) return;
+        practice::Keys previous,keep;
+        for(auto& f:solo.frames) {
+            keep &= f.keys;
+            for(int k=28;k<=100;++k)
+                if(f.keys[k] && !previous[k] && handAt(f,k)==part) keep.set(k);
+            previous=f.keys;
+            f.keys=keep;
+            f.mask[part==Left?1:0]=0;
+            for(int k=21;k<=108;++k) if(!keep[k]) f.finger[k]=0;
+        }
+    }
+};
+
 class MoonPractice {
     struct Group {
         int first,stop;

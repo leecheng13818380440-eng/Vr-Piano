@@ -1,4 +1,5 @@
 #include "../XrSamples/XrPassthrough/Src/MoonPractice.h"
+#include "../XrSamples/XrPassthrough/Src/PerformanceScore.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -70,5 +71,60 @@ int main(int argc,char** argv) {
     assert(clip.cursor==14863);
     p.restart(clip);
     assert(!p.completed() && p.stop()==56 && !clip.cursor);
+    MoonParts parts;
+    assert(parts.rows()==3);
+    parts.saved={257,100,0};
+    assert(parts.rows()==5 && parts.partAt(3)==MoonParts::Both && parts.partAt(4)==MoonParts::Left);
+    assert(parts.partAt(2)==MoonParts::Right);
+    PianoLeap left,right;
+    MoonParts::select(left,clip,MoonParts::Left);
+    MoonParts::select(right,clip,MoonParts::Right);
+    for(size_t i=0;i<clip.frames.size();++i) {
+        const auto& a=left.frames[i];
+        const auto& b=right.frames[i];
+        auto keys=clip.frames[i].keys;
+        keys.reset(27);
+        assert((a.keys|b.keys)==keys && (a.keys&b.keys).none());
+        assert(!a.mask[1] && !b.mask[0]);
+        for(int k=28;k<=100;++k) {
+            if(a.keys[k]) assert(a.finger[k]<=5);
+            if(b.keys[k]) assert(!b.finger[k] || b.finger[k]>5);
+        }
+    }
+    int total=0;
+    for(auto* single:{&left,&right}) {
+        scoreview::Timeline score;
+        score.capture(*single);
+        MoonPractice solo;
+        solo.start(*single);
+        bool isLeft=single==&left;
+        assert(solo.stop()==(isLeft?56:91));
+        assert(solo.target()[isLeft?65:77] && solo.target()[isLeft?68:80]);
+        single->cursor=solo.stop();
+        solo.update(*single,.01,true,false,{{isLeft?77:65,true},{isLeft?77:65,false}});
+        assert(!solo.completed() && solo.wrong>=0 && solo.missing().count()==2);
+        int notes=0;
+        for(int i=0;i<40000 && !solo.done();++i) {
+            std::vector<practice::Change> events;
+            if(solo.waiting(single->cursor)) {
+                auto missing=solo.missing();
+                assert(missing.any() && (missing&single->frames[single->index()].keys)==missing);
+                for(int k=28;k<=100;++k) if(missing[k]) {
+                    events.push_back({k,true});
+                    events.push_back({k,false});
+                    ++notes;
+                }
+            }
+            solo.update(*single,.05,true,false,events);
+        }
+        assert(solo.done() && score.notes.size()==size_t(notes));
+        std::cout<<(isLeft?"Left":"Right")<<" groups="<<solo.count()<<" notes="<<notes<<std::endl;
+        total+=notes;
+        solo.start(*single,100);
+        assert(solo.completed()==100 && solo.waiting(single->cursor));
+        solo.restart(*single);
+        assert(solo.completed()==0);
+    }
+    assert(total==1473);
     std::cout<<"Moon practice OK: 874 groups, 1473 onsets, restart, pause, reset, per-key feedback, resume and split chords"<<std::endl;
 }

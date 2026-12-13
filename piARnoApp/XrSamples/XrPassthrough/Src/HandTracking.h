@@ -17,6 +17,7 @@ public:
     bool recital=false, simulated=false, practiceBones=false;
     RecitalSkin skin, moonSkin;
     bool liveMoon=false;
+    int teacherMask=3;
     unsigned pressedDigits[2]{};
     double skinTime=0;
     OVR::Matrix4f skinModel;
@@ -31,6 +32,8 @@ private:
     HandSurface surface;
     int lastOverlay=-1;
     void renderSurface(Geometry& mesh);
+    void collectLiveHands();
+    void revealLiveHands(Geometry& mesh);
     void renderBones(Geometry& cube) const;
     struct Hand {
         XrHandTrackerEXT tracker = XR_NULL_HANDLE;

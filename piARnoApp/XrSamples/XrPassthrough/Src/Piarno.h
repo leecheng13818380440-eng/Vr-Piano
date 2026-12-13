@@ -151,17 +151,18 @@ private:
     Slider songListScroll;
 
     int demoKey = -1;
-    PianoLeap chopinClip, simulatedClip, liveClip;
+    PianoLeap chopinClip, simulatedClip, liveClip, soloClip;
     PianoLeap* leap=&chopinClip;
-    bool liveMoon() const { return leap==&liveClip; }
+    bool liveMoon() const { return leap==&liveClip || leap==&soloClip; }
     bool moonActive=false;
     bool wantLeap=false, alignOnly=false;
     MoonPractice moonPractice;
     std::string moonPath;
-    size_t savedGroups=0;
+    MoonParts parts;
+    MoonParts::Part part=MoonParts::Both;
     bool resumeMoon=false;
     void saveMoonProgress();
-    int extraSongs() const {return liveClip.frames.empty()?0:savedGroups?2:1;}
+    int extraSongs() const {return liveClip.frames.empty()?0:parts.rows();}
     void renderLeap();
     scoreview::Timeline recitalScore, lessonScore, fileScore;
     scoreview::Drawing drawing;

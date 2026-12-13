@@ -118,7 +118,10 @@ void HandTracking::render(Geometry& cube, Geometry& mesh) {
         // Do not affect depth for the controllers or the next frame.
         glDepthMask(GL_FALSE);
         glDepthFunc(GL_ALWAYS);
+        revealLiveHands(mesh);
+        glBlendEquationSeparate(GL_FUNC_ADD,GL_MAX);
         renderBones(cube);
+        glBlendEquation(GL_FUNC_ADD);
         glDepthFunc(GL_LEQUAL);
         glDepthMask(GL_TRUE);
         const int mask=int(hands[0].visible) | (int(hands[1].visible)<<1);
@@ -129,6 +132,37 @@ void HandTracking::render(Geometry& cube, Geometry& mesh) {
     } else lastOverlay=-1;
 }
 
+void HandTracking::collectLiveHands() {
+    vec3 p[XR_HAND_JOINT_COUNT_EXT]{};
+    bool tracked[XR_HAND_JOINT_COUNT_EXT]{};
+    for (int i=0; i<2; ++i) {
+        if (!hands[i].visible) continue;
+        for (int j=0; j<XR_HAND_JOINT_COUNT_EXT; ++j) {
+            tracked[j] = valid(hands[i].joints[j]);
+            if (tracked[j]) p[j] = position(hands[i].joints[j]);
+        }
+        surface.add(p, tracked, i==0);
+    }
+}
+
+// The passthrough layer is already fully opaque. Limit the projection alpha
+// inside tracked palms and fingers without painting over the camera image.
+// MIN avoids accumulating opacity where finger segments overlap.
+void HandTracking::revealLiveHands(Geometry& mesh) {
+    surface.clear();
+    collectLiveHands();
+    if(surface.indices.empty()) return;
+    for(size_t i=3;i<surface.colors.size();i+=4) surface.colors[i]=36;
+    mesh.updateVertices(surface.vertices);
+    mesh.updateColors(surface.colors);
+    mesh.updateIndices(surface.indices);
+    glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_TRUE);
+    glBlendEquationSeparate(GL_FUNC_ADD,GL_MIN);
+    mesh.render(mat4::Identity());
+    glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
+    glBlendEquation(GL_FUNC_ADD);
+}
+
 void HandTracking::renderSurface(Geometry& mesh) {
     surface.clear();
     vec3 p[XR_HAND_JOINT_COUNT_EXT]{};
@@ -136,20 +170,14 @@ void HandTracking::renderSurface(Geometry& mesh) {
     if (recital) {
         if (!trailLength) return;
         for (int h=0;h<2;++h) {
+            if (!(teacherMask & (1<<h))) continue;
             if (!simulated && (liveMoon ? moonSkin : skin).draw(surface,h,skinTime,skinModel,eye,pressedDigits[h]))
                 surface.wristPath(trail[h],trailLength,h==0);
             else
                 surface.recital(performance[h],trail[h],trailLength,eye,h==0,pressedDigits[h]);
         }
     } else if (!demo.skeleton) {
-        for (int i=0; i<2; ++i) {
-            if (!hands[i].visible) continue;
-            for (int j=0; j<XR_HAND_JOINT_COUNT_EXT; ++j) {
-                tracked[j] = valid(hands[i].joints[j]);
-                if (tracked[j]) p[j] = position(hands[i].joints[j]);
-            }
-            surface.add(p, tracked, i==0);
-        }
+        collectLiveHands();
     }
     if (!recital && demo.side) {
         demo.pose(p, spacing);
@@ -158,6 +186,10 @@ void HandTracking::renderSurface(Geometry& mesh) {
         surface.add(p, tracked, demo.side==2, demo.finger, true);
     }
     if (surface.indices.empty()) return;
+    if(practiceBones && recital) {
+        for(size_t i=3;i<surface.colors.size();i+=4)
+            surface.colors[i]=uint8_t(surface.colors[i]*(surface.colors[i]>=248?.82f:.60f));
+    }
     mesh.updateVertices(surface.vertices);
     mesh.updateColors(surface.colors);
     mesh.updateIndices(surface.indices);
@@ -177,15 +209,17 @@ void HandTracking::renderSurface(Geometry& mesh) {
 
 void HandTracking::renderBones(Geometry& cube) const {
     static const std::vector<color_t> colors[] = {{39,221,255,255}, {255,173,46,255}};
+    static const std::vector<color_t> faint[] = {{39,221,255,68}, {255,173,46,68}};
+    const bool soft=recital && practiceBones;
     for (int i = 0; i < 2; ++i) {
         if (!hands[i].visible) continue;
-        cube.updateColors(colors[i]);
+        cube.updateColors(soft?faint[i]:colors[i]);
         const auto* joints = hands[i].joints;
         for (int j = 0; j < XR_HAND_JOINT_COUNT_EXT; ++j) {
             if (!valid(joints[j])) continue;
             const vec3 p = position(joints[j]);
             // Unit cube spans [-1,1]. Give fingertips a larger marker.
-            const float r = (j >= 5 && j % 5 == 0) ? 0.0045f : 0.0025f;
+            const float r = (j >= 5 && j % 5 == 0) ? (soft?.003f:.0045f) : (soft?.0015f:.0025f);
             cube.render(translate(p) * scale({r,r,r}));
             if (parent[j] < 0 || !valid(joints[parent[j]])) continue;
             const vec3 d = position(joints[parent[j]]) - p;
@@ -193,8 +227,9 @@ void HandTracking::renderBones(Geometry& cube) const {
             if (len < 0.0001f) continue;
             const float yaw = atan2f(d.x, d.z);
             const float pitch = -atan2f(d.y, hypotf(d.x, d.z));
+            const float width=soft?.0008f:.0015f;
             cube.render(translate(p + d * 0.5f) * mat4::RotationY(yaw) *
-                        mat4::RotationX(pitch) * scale({0.0015f,0.0015f,len * 0.5f}));
+                        mat4::RotationX(pitch) * scale({width,width,len * 0.5f}));
         }
     }
 }
