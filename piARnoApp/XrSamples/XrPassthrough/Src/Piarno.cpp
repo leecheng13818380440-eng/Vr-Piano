@@ -515,6 +515,11 @@ void Piarno::update() {
         if (keyboardAligned && focused && !aligning) {
             const double before=leap.cursor;
             leap.advance(dt);
+            // Scan every source frame crossed, including brief high-speed strikes.
+            if (!leap.paused && !leap.gap()) {
+                const int first=leap.cursor<before ? 0 : int(before);
+                for(int i=first;i<=leap.index();++i) engine->sound.chord(leap.frames[i].keys);
+            }
             if (leap.cursor<before) log("Chopin wrist study replay");
             tracking.recital=true;
             tracking.trailLength=0;
@@ -559,6 +564,19 @@ void Piarno::update() {
             log("FingerDemo side=" + std::to_string(demo.side) + " finger=" + std::to_string(demo.finger)
                 + " key=" + std::to_string(demoKey) + " bones=" + std::to_string(demo.skeleton));
     }
+
+    auto& sound=engine->sound;
+    if (!focused || aligning) sound.mute();
+    else if (introPage==IntroPage::Leap) {
+        if (!keyboardAligned || leap.paused || leap.gap()) sound.mute();
+    } else if (ghostLesson.active()) {
+        const auto* target=ghostLesson.target();
+        if (keyboardAligned && target && ghostLesson.phase()==ghost::Phase::Watch)
+            sound.finger(target->midi,ghostLesson.press());
+        else sound.mute();
+    } else if (introPage==IntroPage::Free && demoKey>=0)
+        sound.finger(demoKey,tracking.demo.press);
+    else sound.mute();
 
     const double limit = imported ? importEnd : midi.getFileDurationInSeconds() + waitTimeBegin;
     const bool playing = !isPaused && !aligning;

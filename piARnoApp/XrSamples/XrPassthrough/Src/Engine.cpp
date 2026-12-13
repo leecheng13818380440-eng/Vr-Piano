@@ -68,6 +68,7 @@ Engine::Engine(Scene *scene, AAssetManager* assets, const char* dataPath) : scen
     const auto* melody=star ? static_cast<const char*>(AAsset_getBuffer(star.get())) : nullptr;
     log(melody && piarno.loadStar(std::string(melody,AAsset_getLength(star.get()))) ?
         "Star MIDI planned" : "Star MIDI unavailable");
+    sound.init(assets);
     piarno.init(dataPath);
 }
 
@@ -98,6 +99,7 @@ void Engine::renderText(const std::string& text, vec3 pos, vec3 scl, vec3 rot,
 }
 
 void Engine::shutdown() {
+    sound.close();
     uiFont.destroy();
 }
 

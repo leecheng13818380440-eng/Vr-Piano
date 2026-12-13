@@ -29,7 +29,7 @@ LOCAL_SRC_FILES := ../../../Src/XrPassthrough.cpp \
     ../../../Src/midi/MidiFile.cpp \
     ../../../Src/midi/MidiMessage.cpp \
 
-LOCAL_LDLIBS 			:= -llog -landroid -lGLESv3 -lEGL
+LOCAL_LDLIBS 			:= -llog -landroid -laaudio -lGLESv3 -lEGL
 LOCAL_STATIC_LIBRARIES 	:= samplexrframework
 LOCAL_SHARED_LIBRARIES := openxr_loader
 

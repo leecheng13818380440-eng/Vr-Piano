@@ -1,0 +1,73 @@
+#pragma once
+#include "GrandPiano.h"
+#include <aaudio/AAudio.h>
+#include <android/asset_manager.h>
+#include <android/log.h>
+
+class DemoSound {
+    GrandPiano piano;
+    AAudioStream* stream=nullptr;
+    bool loaded=false, active=false;
+    int strikes=0;
+    static aaudio_data_callback_result_t fill(AAudioStream*,void* user,void* out,int32_t n) {
+        static_cast<DemoSound*>(user)->piano.render(static_cast<float*>(out),n);
+        return AAUDIO_CALLBACK_RESULT_CONTINUE;
+    }
+    void open() {
+        AAudioStreamBuilder* builder=nullptr;
+        auto rc=AAudio_createStreamBuilder(&builder);
+        if(rc==AAUDIO_OK) {
+            AAudioStreamBuilder_setFormat(builder,AAUDIO_FORMAT_PCM_FLOAT);
+            AAudioStreamBuilder_setSampleRate(builder,48000);
+            AAudioStreamBuilder_setChannelCount(builder,1);
+            AAudioStreamBuilder_setPerformanceMode(builder,AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+            AAudioStreamBuilder_setDataCallback(builder,fill,this);
+            rc=AAudioStreamBuilder_openStream(builder,&stream);
+            AAudioStreamBuilder_delete(builder);
+            if(rc==AAUDIO_OK) {
+                AAudioStream_setBufferSizeInFrames(stream,AAudioStream_getFramesPerBurst(stream)*2);
+                rc=AAudioStream_requestStart(stream);
+                if(rc!=AAUDIO_OK) close();
+            }
+        }
+        __android_log_print(ANDROID_LOG_INFO,"PianoSound","Grand stream %s",AAudio_convertResultToText(rc));
+    }
+    bool begin() {
+        if(!active) {
+            if(stream && AAudioStream_getState(stream)==AAUDIO_STREAM_STATE_DISCONNECTED) close();
+            if(loaded && !stream) open();
+            active=true;
+            strikes=0;
+        }
+        return stream!=nullptr;
+    }
+public:
+    void init(AAssetManager* assets) {
+        AAsset* asset=AAssetManager_open(assets,"grand.pcm",AASSET_MODE_BUFFER);
+        if(asset) {
+            loaded=piano.load(AAsset_getBuffer(asset),AAsset_getLength(asset));
+            AAsset_close(asset);
+        }
+        if(loaded) open();
+        else __android_log_print(ANDROID_LOG_ERROR,"PianoSound","Missing grand samples");
+    }
+    void finger(int key,float pressure) {
+        if(begin()) strikes+=piano.finger(key,pressure);
+    }
+    void chord(const std::bitset<128>& keys) {
+        if(begin()) strikes+=piano.keys(keys);
+    }
+    void mute() {
+        if(!active) return;
+        piano.silence();
+        active=false;
+        if(stream) __android_log_print(ANDROID_LOG_INFO,"PianoSound",
+            "Demo ended attacks=%d frames=%lld xruns=%d",strikes,
+            (long long)AAudioStream_getFramesWritten(stream),AAudioStream_getXRunCount(stream));
+    }
+    void close() {
+        mute();
+        if(stream) { AAudioStream_close(stream); stream=nullptr; }
+    }
+    ~DemoSound() { close(); }
+};

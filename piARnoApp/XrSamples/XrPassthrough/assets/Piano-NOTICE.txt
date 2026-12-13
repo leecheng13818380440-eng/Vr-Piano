@@ -1,0 +1,9 @@
+grand.pcm
+Adapted from Salamander Grand Piano V3 by Alexander Holm.
+https://github.com/sfzinstruments/SalamanderGrandPiano
+Creative Commons Attribution 3.0 Unported
+https://creativecommons.org/licenses/by/3.0/
+Changes for this app: selected velocity 8 samples F#2 to F#6 every three
+semitones, trimmed, mixed to mono, resampled to 24 kHz, level matched,
+faded and packed as signed 16-bit PCM. Intermediate pitches use resampling.
+The original creator does not endorse this app.

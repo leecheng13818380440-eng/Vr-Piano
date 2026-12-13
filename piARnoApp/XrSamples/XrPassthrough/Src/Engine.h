@@ -10,6 +10,7 @@
 #include "Global.h"
 #include "XrPassthroughGl.h"
 #include "Piarno.h"
+#include "DemoSound.h"
 #include "HandTracking.h"
 #include "UiFont.h"
 
@@ -67,6 +68,7 @@ public:
 
     //API calls for lower level stuff (OpenXR and OpenGL)
     HandTracking hands;
+    DemoSound sound;
     Engine(Scene *scene, AAssetManager* assets, const char* dataPath);
     void shutdown();
     void update();

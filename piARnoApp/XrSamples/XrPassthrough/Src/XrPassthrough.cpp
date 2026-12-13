@@ -1110,6 +1110,7 @@ void android_main(struct android_app* androidApp) {
         app.HandleXrEvents();
 
         if (app.SessionActive == false) {
+            engine.sound.close();
             previousProjection = ProjectionState::RuntimeHidden;
             previousFocus = false;
             continue;
