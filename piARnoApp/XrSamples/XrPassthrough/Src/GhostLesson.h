@@ -22,7 +22,7 @@ struct Note {
 };
 
 enum class Exercise { ThreeFingers = 0, FiveFingers = 1, Full = 2, First = 3, Second = 4,
-                      LeftFull = 5, LeftFirst = 6, LeftSecond = 7, Tigers = 8 };
+                      LeftFull = 5, LeftFirst = 6, LeftSecond = 7, Tigers = 8, Star = 9 };
 
 struct Score {
     std::vector<Note> notes;
@@ -168,14 +168,33 @@ public:
     int thumbMidi() const { return leftHand() ? 55 : 60; }
     int demoSide() const { return leftHand() ? 2 : 1; }
 
-    bool loadTigers(const std::string& data) {
-        if (active() || !tune.load(data)) return false;
-        tigers.clear();
-        for(const auto& n:tune.notes) tigers.push_back({n.midi,n.finger,n.eighths});
+    bool loadSong(const std::string& data, Exercise id) {
+        Song next;
+        if (active() || (id!=Exercise::Tigers && id!=Exercise::Star) ||
+            !next.motion.load(data)) return false;
+        auto& strokes=next.motion.notes;
+        if (id==Exercise::Star) {
+            if (strokes.size()!=42) return false;
+            // Prepare G with finger 4 before the A pair. Keep G on 4
+            // for the return, then move back to C position for F F E E.
+            for(size_t start : {0,28}) {
+                for(size_t i=start+2;i<start+7;++i) {
+                    auto& n=strokes[i];
+                    if (n.midi!=67 && n.midi!=69) return false;
+                    n.anchor=1;
+                    n.finger=Melody::white(n.midi);
+                    n.reach=0;
+                }
+            }
+        }
+        for(const auto& n:strokes) next.notes.push_back({n.midi,n.finger,n.eighths});
+        (id==Exercise::Star ? star : tigers)=std::move(next);
         return true;
     }
-    bool hasTigers() const { return !tigers.empty(); }
-    bool tigerSong() const { return !fit && exercise_==Exercise::Tigers; }
+    bool loadTigers(const std::string& data) { return loadSong(data,Exercise::Tigers); }
+    bool hasTigers() const { return !tigers.notes.empty(); }
+    bool hasStar() const { return !star.notes.empty(); }
+    bool melodySong() const { return !fit && (exercise_==Exercise::Tigers || exercise_==Exercise::Star); }
     void skipWatch() {
         if (phase_!=Phase::Watch) return;
         phase_=Phase::Follow;
@@ -185,7 +204,8 @@ public:
     }
     struct Placement { float shift=0, lift=0, reach=0; };
     Placement placement() const {
-        if (!tigerSong() || !target()) return {};
+        if (!melodySong() || !target()) return {};
+        const auto& tune=song().motion;
         const auto& n=tune.notes[step_];
         const auto& prev=tune.notes[step_ ? step_-1 :
             (phase_==Phase::Follow ? tune.notes.size()-1 : 0)];
@@ -200,8 +220,11 @@ public:
 
     void start(Exercise exercise) {
         stop();
-        if (exercise==Exercise::Tigers ? !hasTigers() : !hasScore() && exercise != Exercise::ThreeFingers && exercise != Exercise::FiveFingers)
-            return;
+        if (exercise==Exercise::Star) {
+            if (!hasStar()) return;
+        } else if (exercise==Exercise::Tigers) {
+            if (!hasTigers()) return;
+        } else if (!hasScore() && exercise!=Exercise::ThreeFingers && exercise!=Exercise::FiveFingers) return;
         exercise_ = exercise;
         phase_ = Phase::Watch;
     }
@@ -251,7 +274,8 @@ public:
             case Exercise::Second: return score_.notes.size() - score_.split;
             case Exercise::LeftFull:
             case Exercise::Full: return score_.notes.size();
-            case Exercise::Tigers: return tigers.size();
+            case Exercise::Star: return star.notes.size();
+            case Exercise::Tigers: return tigers.notes.size();
             case Exercise::FiveFingers: return fiveFingerPhrase.size();
             default: return threeFingerPhrase.size();
         }
@@ -271,12 +295,12 @@ public:
     }
 
     double duration() const {
-        return (tigerSong() ? .40 : secondsPerNote) * currentNote().beats;
+        return (melodySong() ? .40 : secondsPerNote) * currentNote().beats;
     }
     float press() const {
         if (!target()) return 0.f;
         const double period = duration();
-        if (tigerSong()) {
+        if (melodySong()) {
             const double loop=phase_==Phase::Follow ? std::max(.85,period) : period;
             const float time=float(std::fmod(elapsed_,loop));
             const float a=std::clamp(std::min((time-.09f)/.11f,(float(loop)-time)/.12f),0.f,1.f);
@@ -434,8 +458,12 @@ private:
     std::deque<Sample> samples_;
     std::optional<double> pending_;
     Score score_;
-    Melody tune;
-    std::vector<Note> tigers;
+    struct Song {
+        Melody motion;
+        std::vector<Note> notes;
+    };
+    Song tigers, star;
+    const Song& song() const { return exercise_==Exercise::Star ? star : tigers; }
     std::vector<Note> leftNotes_;
     Exercise exercise_;
     Phase phase_ = Phase::Off;
@@ -486,7 +514,7 @@ private:
         static const Note leftFit[]={{48,5},{50,4},{52,3},{53,2},{55,1}};
         static const Note rightFit[]={{60,1},{62,2},{64,3},{65,4},{67,5}};
         if (fit) return leftHand() ? leftFit[step_] : rightFit[step_];
-        if (tigerSong()) return tigers[step_];
+        if (melodySong()) return song().notes[step_];
         if (exercise_ == Exercise::ThreeFingers) return threeFingerPhrase[step_];
         if (exercise_ == Exercise::FiveFingers) return fiveFingerPhrase[step_];
         const bool second = exercise_ == Exercise::Second || exercise_ == Exercise::LeftSecond;

@@ -65,6 +65,7 @@ class Piarno {
 public:
     void init(const char* dataPath);
     bool loadLeap(const std::string& text) { return leap.load(text); }
+    bool loadStar(const std::string& bytes) { return ghostLesson.loadSong(bytes,ghost::Exercise::Star); }
     bool loadTigers(const std::string& bytes) { return ghostLesson.loadTigers(bytes); }
     bool loadScore(const std::string& text) { return ghostLesson.loadScore(text); }
 

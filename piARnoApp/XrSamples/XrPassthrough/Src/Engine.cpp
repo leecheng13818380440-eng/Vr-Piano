@@ -63,6 +63,11 @@ Engine::Engine(Scene *scene, AAssetManager* assets, const char* dataPath) : scen
     const auto* tune=song ? static_cast<const char*>(AAsset_getBuffer(song.get())) : nullptr;
     log(tune && piarno.loadTigers(std::string(tune,AAsset_getLength(song.get()))) ?
         "Tigers MIDI planned" : "Tigers MIDI unavailable");
+    std::unique_ptr<AAsset, decltype(&AAsset_close)> star{
+        AAssetManager_open(assets, "star.mid", AASSET_MODE_BUFFER), &AAsset_close};
+    const auto* melody=star ? static_cast<const char*>(AAsset_getBuffer(star.get())) : nullptr;
+    log(melody && piarno.loadStar(std::string(melody,AAsset_getLength(star.get()))) ?
+        "Star MIDI planned" : "Star MIDI unavailable");
     piarno.init(dataPath);
 }
 
