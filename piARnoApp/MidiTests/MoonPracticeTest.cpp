@@ -41,25 +41,31 @@ int main(int argc,char** argv) {
     assert(!p.completed() && p.missing().count()==2);
     tick({{68,true},{68,false}});
     assert(!p.completed());
+    assert(p.review.chords==2); // Two separate incomplete strikes.
     tick({{65,true}});
     assert(p.missing().count()==1 && p.light(65)==Light::Partial);
     tick();tick();tick();
+    assert(p.review.chords==3); // Timed out while holding the first note.
     assert(p.retryChord() && p.missing().count()==2 && p.light(65)==Light::None);
     tick({{68,true},{65,false},{68,false}});
     assert(!p.completed() && !p.retryChord());
     tick({{65,true,10},{68,true,10.121},{65,false},{68,false}});
     assert(!p.completed() && !p.retryChord());
     tick({{65,true}});
+    assert(p.review.chords==4); // Both keys landed, but 121 ms apart.
     clip.paused=true;
     tick({{68,true},{68,false}});
     assert(!p.completed());
     clip.paused=false;
     tick({{68,true}},true);
     assert(p.missing().count()==2);
+    assert(p.review.chords==4); // No penalty for pause or reconnect.
     tick({{68,false},{65,true},{65,false},{68,true},{68,false}});
     assert(!p.completed());
     tick({{68,true,20},{65,true,20.120},{68,false},{65,false}});
     assert(p.completed()==1 && p.stop()==91);
+    assert(p.review.groups==1 && p.review.clean==0 && p.review.wrong==3);
+    assert(p.review.chords==6); // After reset, two more isolated taps before success.
     assert(p.light(65)==Light::Correct && p.light(68)==Light::Correct);
     p.start(clip,143);
     assert(p.completed()==143 && p.waiting(clip.cursor));
@@ -88,6 +94,7 @@ int main(int argc,char** argv) {
         assert(p.completed()==prior+1);
     }
     assert(p.done() && p.completed()==874 && strikes==1473);
+    assert(p.review.groups==874 && p.review.clean==874 && p.review.wrong==0);
     tick();
     assert(clip.cursor==14863);
     p.restart(clip);

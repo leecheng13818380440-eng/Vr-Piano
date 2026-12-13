@@ -98,8 +98,11 @@ int main(int argc,char** argv) {
         {"虚拟琴键",1,153,16,paper,true},{"淡",87,153,16,mint,true},
         {"浓",302,153,16,paper,true},{"40%",362,153,17,paper,true},
         {"请弹    右 1  A4     X 展开谱面",0,117,18,mint,true}});
+    practice::Review sample;
+    sample.groups=40;sample.clean=35;sample.chords=2;
+    sample.mistake(66);sample.mistake(66);sample.mistake(68);
     for(int i=0;i<4;++i) {
-        layerSurface(d,labels,i,{40,65,15,85},0,false,257,874,1,false);
+        layerSurface(d,labels,i,{40,65,15,85},0,false,257,874,1,false,sample);
         snapshot(out,d,labels);
     }
     for(int i=1;i<=2;++i) {

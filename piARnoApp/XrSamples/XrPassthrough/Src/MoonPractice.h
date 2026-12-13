@@ -1,6 +1,7 @@
 #pragma once
 #include "PianoLeap.h"
 #include "WaitGate.h"
+#include "PracticeReview.h"
 #include <array>
 
 // Follow the captured hands. The recording has no authoritative finger labels.
@@ -10,6 +11,7 @@
 struct MoonParts {
     enum Part { Both=0, Left=1, Right=2 };
     std::array<size_t,3> saved{};
+    practice::Review reviews[3];
     std::array<long long,3> stamp{};
     static int total(Part p) {return p==Both?874:p==Left?564:483;}
     int recent() const {
@@ -90,6 +92,7 @@ public:
         if(!done() && missing()[note] && flash.light!=Light::Early) return Light::None;
         return held[note] || flash.left>0 ? flash.light : Light::None;
     }
+    practice::Review review;
     bool enabled=false;
     int wrong=-1;
     size_t completed() const {return next;}
@@ -104,6 +107,7 @@ public:
     void restart(PianoLeap& clip) {
         clip.restart();
         next=0;
+        review={};
         resetInput();
     }
     void start(PianoLeap& clip,size_t resume=0) {
@@ -154,7 +158,7 @@ public:
                     f.left=std::max(f.left,f.light==Light::Wrong?.30:.12);
                 held.reset(e.note);
                 // A short, complete chord may release before the next video frame.
-                if(hits[e.note] && missing().any()) discardChord();
+                if(hits[e.note] && missing().any()) {review.broken();discardChord();}
                 if(retry && (held & target()).none()) retry=false;
                 continue;
             }
@@ -168,16 +172,18 @@ public:
                 if(hits.none()) age=0;
                 attacks.at[e.note]=e.receivedAt>0?e.receivedAt:elapsed;
                 hits.set(e.note);
-                if(!attacks.together(hits)) {discardChord();continue;}
+                if(!attacks.together(hits)) {review.broken();discardChord();continue;}
                 flash={Light::Correct,.40};
                 wrong=-1;
             } else {
+                review.mistake(e.note);
                 wrong=e.note;
                 flash={Light::Wrong,.85};
             }
         }
-        if(hits.any() && missing().any() && age>practice::chordWindow) discardChord();
+        if(hits.any() && missing().any() && age>practice::chordWindow) {review.broken();discardChord();}
         if(armed && waiting(clip.cursor) && missing().none()) {
+            review.finish();
             ++next;
             hits.reset();
             wrong=-1;

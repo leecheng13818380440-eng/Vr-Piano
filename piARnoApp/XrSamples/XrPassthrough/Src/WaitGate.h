@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include "PracticeReview.h"
 #include <bitset>
 #include <vector>
 #include <cstdint>
@@ -31,7 +32,8 @@ class Gate {
     AttackTimes attacks;
     bool matched = false;
 public:
-    void clear() { targets.clear(); next = 0; resetInput(); }
+    Review review;
+    void clear() { review={}; targets.clear(); next = 0; resetInput(); }
     void resetInput() { held.reset(); fresh.reset(); matched = false; }
     void add(double time, int note) { // chronological input
         if (note < 0 || note > 127) return;
@@ -40,6 +42,7 @@ public:
         targets.back().notes.set(note);
     }
     void seek(double time) {
+        review={};
         next = std::lower_bound(targets.begin(), targets.end(), time - 0.00001,
             [](const Target& t, double x){ return t.time < x; }) - targets.begin();
         fresh.reset(); matched = false;
@@ -57,10 +60,20 @@ public:
         const Keys required = expected();
         for (const Change& e : input) {
             if (e.note < 0 || e.note >= 128) continue;
-            if (!e.down) { held.reset(e.note); fresh.reset(e.note); }
+            if (!e.down) {
+                if(armed && !matched && fresh[e.note] && required[e.note] && required.count()>1 &&
+                   (fresh & required).any()) {
+                    review.broken();
+                    // Keep held notes eligible for the original gate logic.
+                }
+                held.reset(e.note); fresh.reset(e.note);
+            }
             else if (!held[e.note]) {
                 held.set(e.note);
-                if (armed) {fresh.set(e.note); attacks.at[e.note]=e.receivedAt;}
+                if (armed) {
+                    if(!required[e.note]) review.mistake(e.note);
+                    fresh.set(e.note); attacks.at[e.note]=e.receivedAt;
+                }
             }
             // Latch a short strike even when note-off arrives in the same render frame.
             if (armed && (fresh & required) == required && held == required && attacks.together(required)) matched = true;
@@ -70,6 +83,7 @@ public:
         if (!waiting(end)) return end;
         const double stop = targets[next].time;
         if (matched) {
+            review.finish();
             ++next; matched = false; fresh.reset();
             return next < targets.size() ? std::min(end, targets[next].time) : end;
         }

@@ -10,6 +10,7 @@ int main() {
     assert(g.step(1,.01,true,{{59,true},{60,true},{72,true}})==1);
     assert(g.step(1,.01,true,{{59,false}})>1);
     assert(g.expected().count()==1);
+    assert(g.review.wrong==1 && g.review.clean==0 && g.review.groups==1);
     assert(g.step(1.9,.2,true,{{72,false}})==2);
     assert(g.step(2,.1,true,{{60,false},{60,true},{60,false}})>2);
     assert(g.expected().none());

@@ -29,6 +29,7 @@ public:
     OVR::Matrix4f demoTransform;
     float spacing = .0236f;
     void render(Geometry& cube, Geometry& mesh);
+    void pinchDistances(float minimumY,float (&out)[2][2]) const;
     void shutdown();
 
 private:

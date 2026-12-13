@@ -1,5 +1,6 @@
 #pragma once
 #include "PerformanceScore.h"
+#include "PracticeReview.h"
 #include <string>
 
 namespace scoreview {
@@ -158,7 +159,7 @@ inline const char* layerName(int i) {
 }
 inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
                          std::array<int,4> values,int part,bool preview,int completed,int total,
-                         int rate,bool staff) {
+                         int rate,bool staff,const practice::Review& stats={}) {
     labels.clear();
     d.clear();
     constexpr Ink white{245,250,255,255},soft{198,218,241,255},navy{16,34,62,255};
@@ -166,6 +167,13 @@ inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
         labels.push_back({s,x,y,size,c,center});
     };
     d.slate(780,398,38);
+    d.z=1;
+    d.glass(0,240,766,66,29,{41,73,110,224},{16,30,58,230},soft,1.5f);
+    text(stats.score(),-307,240,23,mint);
+    text("首次通过 "+std::to_string(stats.clean)+" / "+std::to_string(stats.groups)+
+         " 组     错键 "+std::to_string(stats.wrong)+" 次     和弦重试 "+std::to_string(stats.chords)+" 次",
+         57,254,17,white);
+    text(stats.wrong?"常错音    "+stats.frequent():"按首次通过的组数评分",57,226,16,soft);
     d.z=1;
     symbol(d,0,-337,152,{187,191,255,255});
     text("月光",-306,153,29,white,false);
@@ -347,7 +355,7 @@ inline void menuSurface(Drawing& d,std::vector<Caption>& labels,const MenuView& 
     text(menu.status,239,top-48,17,white,true);
     if(menu.home && menu.rows.size()==5) {
         dashboard(d,labels,menu);
-        text("右摇杆选择",-303,-240,17,soft);
+        text("抬手捏合   右食指确认   左食指返回   中指翻页",-303,-240,15,soft);
         text("A  确认",265,-240,17,white,true);
         return;
     }

@@ -16,6 +16,7 @@
 #include "MoonPractice.h"
 #include "PerformanceScore.h"
 #include "PianoMenu.h"
+#include "PracticeGesture.h"
 #include "Alignment.h"
 
 const std::vector<std::string> songs = {
@@ -177,6 +178,8 @@ private:
     ghost::Lesson ghostLesson;
     ghost::History history;
     bool refit=false, justFitted=false;
+    practice::Gestures gestures;
+    practice::Review lessonReview, lastMidiReview;
     PianoMenu menu;
     HandPicker picker;
     std::vector<ghost::Exercise> lessons;

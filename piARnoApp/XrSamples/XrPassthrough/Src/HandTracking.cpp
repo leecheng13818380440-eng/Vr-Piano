@@ -83,6 +83,19 @@ void HandTracking::update(XrSpace space, XrTime time) {
     }
 }
 
+void HandTracking::pinchDistances(float minimumY,float (&out)[2][2]) const {
+    for(int h=0;h<2;++h) {
+        const auto& hand=hands[h];
+        const auto& thumb=hand.joints[fingertip[0]];
+        out[h][0]=out[h][1]=-1;
+        if(!hand.visible || !tracked(thumb) || position(thumb).y<minimumY) continue;
+        for(int j=0;j<2;++j) {
+            const auto& tip=hand.joints[fingertip[j+1]];
+            if(tracked(tip)) out[h][j]=(position(tip)-position(thumb)).Length();
+        }
+    }
+}
+
 handfit::Pose HandTracking::lessonPose(bool left, const OVR::Matrix4f& pianoFromWorld) const {
     const auto& hand=hands[left ? 0 : 1];
     if (!hand.visible) return {};
