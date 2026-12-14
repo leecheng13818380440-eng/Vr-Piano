@@ -251,7 +251,14 @@ void Piarno::update() {
         keyboardAligned && !alignGesture && !homeGesture?pianoScene.pos.y+.19f:scene->headPosition.y-.29f),distances);
     const bool handsFree=!playEdge && !flipEdge && !a && !b && !x && !y && !rightTrigger &&
         !menuEdge && std::abs(scene->rightStick.y)<.28f && std::abs(scene->rightStick.x)<.28f;
-    const auto gesture=gestures.tick(focused && handsFree && (alignGesture || (calibration==Calibration::Off &&
+    handinput::Point midpoint;
+    if(homeGesture && focused && handsFree && gestures.quiet<=0 && !frame.reset && frame.changes.empty()) {
+        float limit=window.drag?.044f:.028f;
+        auto l=engine->hands.indexTip(true,false),r=engine->hands.indexTip(false,false);
+        if(l && r && distances[0][0]>=0 && distances[1][0]>=0 &&
+           distances[0][0]<limit && distances[1][0]<limit) midpoint=(*l+*r)*.5f;
+    }
+    const auto gesture=gestures.tick(focused && handsFree && !midpoint && (alignGesture || (calibration==Calibration::Off &&
         (homeGesture || replayGesture || basicGesture || playingGesture || freeGesture || fitGesture))),!frame.changes.empty() || frame.reset,
         homeGesture || replayGesture || alignGesture || fitGesture || freeGesture || pausedGesture ||
         (playingGesture && moonPractice.enabled && moonPractice.done()),
@@ -313,6 +320,16 @@ void Piarno::update() {
         keyboardAligned = false;
         log("Keyboard centered: initial or recovered origin");
     }
+    bool windowMoving=false;
+    if(focused && (homeGesture || alignGesture)) {
+        if(homeGesture && menuEdge) window={};
+        windowMoving=window.update(head,scene->headViewForward,placementChanged,homeGesture,
+            midpoint,scene->leftStick.x,scene->leftStick.y,float(dt));
+        if(windowMoving || (homeGesture && menuEdge)) pointer.clear();
+    } else {
+        window.valid=false;
+        window.drag=false;
+    }
     const bool panelInput=duet<0 && introPage==IntroPage::Leap && moonPractice.enabled && leap->paused &&
         !moonPractice.done() && placed && focused && calibration==Calibration::Off && !calibrationEdge;
     picker.move(scene->rightStick.x,scene->rightStick.y,int(part),panelInput);
@@ -336,19 +353,16 @@ void Piarno::update() {
         const auto prevPage=menu.page;
         const int prevRow=menu.row;
         const int move=gesture==G::Next?1:gesture==G::Previous?-1:menu.navigate(scene->rightStick.x,scene->rightStick.y,focused);
-        if(focused && handsFree && !move && !flipEdge && !playEdge && gesture==G::None &&
+        if(focused && !windowMoving && window.valid && handsFree && !move && !flipEdge && !playEdge && gesture==G::None &&
            gestures.quiet<=0 && prevPage!=PianoMenu::Page::History) {
-            const auto look=scene->headViewForward;
-            float yaw=pianoScene.rot.y;
-            alignkeys::view(scene->headForward.x,scene->headForward.z,yaw);
-            vec3 rot{std::asin(std::clamp(look.y,-1.f,1.f)),yaw,0};
+            const auto inverse=(translate(window.center)*rotate(window.rotation)).InvertedHomogeneousTransform();
             auto point=engine->hands.indexTip(false,true);
-            if(point) point=(translate(scene->headPosition+.87f*look)*rotate(rot)).InvertedHomogeneousTransform().Transform(*point);
+            if(point) point=inverse.Transform(*point);
             const int count=menu.size(int(lessons.size())+3,0,extraSongs(),studies());
             const int visible=std::min(count,5);
             const int hit=pointer.tick(point,prevPage==PianoMenu::Page::Home,
                 prevPage==PianoMenu::Page::Shows || prevPage==PianoMenu::Page::Songs,
-                std::clamp(menu.row-2,0,count-visible),visible,dt);
+                std::clamp(menu.row-2,0,count-visible),visible,dt,inverse.Transform(head));
             if(hit>=0 && hit<count) {
                 menu.row=hit;
                 playEdge=true;
@@ -1362,11 +1376,8 @@ void Piarno::renderIntroHome() {
     const int count=menu.size(int(lessons.size())+3,0,extraSongs(),studies());
     const int visible=std::min(count,5);
     const int first=std::clamp(menu.row-2,0,count-visible);
-    const auto look=scene->headViewForward;
-    float yaw=pianoScene.rot.y;
-    alignkeys::view(scene->headForward.x,scene->headForward.z,yaw);
-    vec3 rot{std::asin(std::clamp(look.y,-1.f,1.f)),yaw,0};
-    const auto center=scene->headPosition+.87f*look;
+    const auto rot=window.rotation;
+    const auto center=window.center;
     scoreview::MenuView view;
     view.title=home?"钢琴教室":songsPage?"基础课程":shows?"名曲研习":"设置与记录";
     view.home=home;
@@ -1475,6 +1486,10 @@ void Piarno::renderIntroHome() {
     }
     std::vector<scoreview::Caption> labels;
     scoreview::menuSurface(drawing,labels,view);
+    if(window.drag) {
+        drawing.z=8;
+        drawing.card(0,-280,120,9,4,{94,243,227,248});
+    }
     if(pointer.visible && !pointer.locked && std::abs(pointer.x)<390 && std::abs(pointer.y)<260) {
         drawing.z=9;
         drawing.oval(pointer.x,pointer.y,12,12,{12,38,68,246});
@@ -1673,14 +1688,16 @@ void Piarno::renderPanel(const std::string& title, std::initializer_list<std::st
     const auto& look = scene->headViewForward;
     float yaw = pianoScene.rot.y;
     alignkeys::view(scene->headForward.x, scene->headForward.z, yaw);
-    const vec3 rot{std::asin(std::clamp(look.y, -1.f, 1.f)), yaw, 0};
+    const bool anchored=window.valid && (introPage==IntroPage::Home || introPage==IntroPage::Align);
+    const vec3 rot=anchored?window.rotation:vec3{std::asin(std::clamp(look.y, -1.f, 1.f)), yaw, 0};
     const auto basis = rotate(rot);
     const auto up = basis.Transform(vec3{0, 1, 0});
     const auto right = basis.Transform(vec3{1, 0, 0});
     constexpr float width = .65f, margin = .026f, row = .034f;
     const float height = .096f + row * lines.size();
     const float topOffset = introPage == IntroPage::Home ? height / 2 : .235f;
-    const auto top = scene->headPosition + .72f * look + topOffset * up;
+    const auto top = anchored?window.center+(height*.5f+(introPage==IntroPage::Align?.14f:0.f))*up:
+        scene->headPosition + .72f * look + topOffset * up;
     drawing.clear();
     drawing.slate(width*1000,height*1000,25);
     drawing.z=1;

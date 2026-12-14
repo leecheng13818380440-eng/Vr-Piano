@@ -395,7 +395,7 @@ inline void menuSurface(Drawing& d,std::vector<Caption>& labels,const MenuView& 
     text(menu.status,239,top-48,17,white,true);
     if(menu.home && menu.rows.size()==5) {
         dashboard(d,labels,menu);
-        text("右食指指向停留    中指捏合翻页    左食指捏合返回",-303,-240,15,soft);
+        text("右食指指向停留    双手捏合移动    按右摇杆居中",-303,-240,15,soft);
         text("A  确认",265,-240,17,white,true);
         return;
     }

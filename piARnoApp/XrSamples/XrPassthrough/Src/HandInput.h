@@ -71,23 +71,86 @@ inline std::optional<alignkeys::Keyboard> keyboard(V left,V right,V head,bool dw
                     nominalPitch,nominalDepth,frontMidpoint};
 }
 
+// One pose per frame shared by both eyes and the fingertip hit test.
+struct Window {
+    V center{0,0,-1},rotation{0,0,0},grab{0,0,0},goal{0,0,-1};
+    bool valid=false,drag=false,returning=false;
+    double away=0;
+    float distance=1.04f, elevation=-.11f;
+    void face(V eye) {
+        V d=center-eye;
+        rotation={std::atan2(d.y,std::hypot(d.x,d.z)),std::atan2(-d.x,-d.z),0};
+    }
+    bool update(V eye,V look,bool reset,bool home,Point midpoint,float sx,float sy,float dt) {
+        const float horizontal=std::hypot(look.x,look.z);
+        if(horizontal<.15f) {drag=false;return false;}
+        V forward{look.x/horizontal,0,look.z/horizontal};
+        V right{-forward.z,0,forward.x};
+        const V target=eye+forward*distance+V{0,elevation,0};
+        if(reset || !valid) {
+            center=goal=target;valid=true;drag=returning=false;away=0;
+            face(eye);
+        }
+        V d=center-eye;
+        const bool stick=home && std::max(std::abs(sx),std::abs(sy))>.3f;
+        if(home && (midpoint || stick)) {
+            if(midpoint) {
+                if(!drag) grab=*midpoint;
+                else if(grab.Distance(*midpoint)<.10f) goal+=(*midpoint-grab)*1.6f;
+                grab=*midpoint;
+            } else goal+=(right*sx+V{0,sy,0})*(.43f*dt);
+            drag=bool(midpoint);
+            V g=goal-eye;
+            distance=std::clamp(g.Dot(forward),.78f,1.42f);
+            elevation=std::clamp(g.y,-.36f,.24f);
+            goal=eye+forward*distance+right*std::clamp(g.Dot(right),-.55f,.55f)+V{0,elevation,0};
+            center+=(goal-center)*(1-std::exp(-23*dt));
+            face(eye);away=0;returning=false;
+            return true;
+        }
+        drag=false;
+        // Ignore glances down at the piano. Reposition only after turning away.
+        float range=std::hypot(d.x,d.z);
+        bool far=range<.55f || range>1.8f || std::abs(d.y)>.65f ||
+                 (horizontal>.60f && d.Dot(forward)<range*.63f);
+        away=far?away+dt:0;
+        if(away>.9 && !returning) {goal=target;returning=true;}
+        if(returning) {
+            if((goal-eye).Length()<.7f || std::hypot(goal.x-eye.x,goal.z-eye.z)<.65f) goal=target;
+            // Swing around the viewer rather than cutting through their head.
+            V g=goal-eye;
+            float t=1-std::exp(-5*dt),a=std::atan2(d.x,-d.z);
+            float turn=std::atan2(g.x,-g.z)-a;
+            a+=std::atan2(std::sin(turn),std::cos(turn))*t;
+            range=std::max(.65f,range+(std::hypot(g.x,g.z)-range)*t);
+            center=eye+V{std::sin(a)*range,d.y+(g.y-d.y)*t,-std::cos(a)*range};
+            face(eye);
+            if(center.Distance(goal)<.004f) {returning=false;away=0;}
+            return true;
+        }
+        goal=center;
+        return false;
+    }
+};
+
 struct Pointer {
     float x=0,y=0;
     double time=0,release=0;
     bool locked=false,visible=false;
     int target=-1;
     void clear() { *this={}; }
-    int tick(Point local,bool home,bool library,int first,int visibleRows,double dt) {
-        visible=local && local->z>.14f && local->z<.64f;
+    int tick(Point local,bool home,bool library,int first,int visibleRows,double dt,V eye=V{0,0,.87f}) {
+        visible=local && local->z>-.05f && eye.z>.2f && eye.z-local->z>.18f && eye.z-local->z<.84f;
         if(!visible) {
             release+=dt;
             if(release>.20) locked=false;
             time=0;target=-1;return -1;
         }
         release=0;
-        // Perspective projection from the cyclopean eye to the menu at 87 cm.
-        x=870*local->x/(.87f-local->z);
-        y=870*local->y/(.87f-local->z);
+        // Intersect the eye-to-tip ray with the anchored panel in local space.
+        V hitPoint=eye+(*local-eye)*(eye.z/(eye.z-local->z));
+        x=1000*hitPoint.x;
+        y=1000*hitPoint.y;
         int hit=-1;
         if(home) {
             if(std::abs(x)<320 && std::abs(y-73)<111) hit=0;

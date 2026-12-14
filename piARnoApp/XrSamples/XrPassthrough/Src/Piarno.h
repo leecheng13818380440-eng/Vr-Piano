@@ -82,6 +82,7 @@ public:
 
     //run once per frame to render
     void render();
+    bool showTrackedHands() const { return introPage!=IntroPage::Home; }
 
 private:
     //internal helpers
@@ -207,6 +208,7 @@ private:
     vec3 frontAnchor{}, frontRight{};
     alignkeys::CornerFilter cornerFilter;
     alignkeys::Trim cornerTrim;
+    handinput::Window window;
     handinput::Pointer pointer;
     handinput::Tap tap;
     bool fingerAnchor=false, dwellMode=false, handGuide=false;
