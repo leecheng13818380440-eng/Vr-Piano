@@ -36,13 +36,14 @@ struct Touch {
     int owner=-1;
     float x=0,y=0;
     bool armed=false;
-    Id hover=None;
+    Id hover=None,pressed=None;
     Id tick(int hand,float px,float py,float z,const Layout& layout) {
-        if(hand!=owner) armed=false;
+        if(hand!=owner) {armed=false;pressed=None;}
         owner=hand;x=px;y=py;hover=layout.hit(x,y);
-        if(z>practice::TouchDepth::lift) armed=true;
-        if(armed && z<=practice::TouchDepth::press) {
+        if(z>practice::TouchDepth::lift) {armed=true;pressed=None;}
+        if(armed && z<=.009f) {
             armed=false;
+            pressed=hover;
             return hover;
         }
         return None;

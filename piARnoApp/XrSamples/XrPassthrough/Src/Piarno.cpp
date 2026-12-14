@@ -426,7 +426,7 @@ void Piarno::update() {
                 auto tip=engine->hands.indexTip(side==0,false);
                 if(!tip)continue;
                 auto q=inv.Transform(*tip);
-                if(std::abs(q.x)>.235f || std::abs(q.y)>(trimExpanded?.15f:.105f) || q.z<-.055f || q.z>.16f) continue;
+                if(std::abs(q.x)>.235f || std::abs(q.y)>(trimExpanded?.15f:.105f) || q.z<-.18f || q.z>.16f) continue;
                 found=true;
                 hit=trimTouch.tick(side,q.x*1000,q.y*1000,q.z-.002f,Layout(ready,trimExpanded));
                 break;
@@ -1785,6 +1785,7 @@ void Piarno::renderIntroHome() {
     const float factor=menuScale();
     auto transform=translate(center)*rotate(rot)*scale({factor,factor,factor});
     glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+    if(!grip.mode) engine->hands.contact.set(translate(center)*rotate(rot),frame.x*.001f*factor,frame.y*.001f*factor,.006f*factor);
     panel.render(transform);
     drawGlass(transform);
     if(grip.mode==3) {
@@ -1971,6 +1972,7 @@ void Piarno::renderTrimPanel(const std::string& title,std::initializer_list<std:
     bool ready=calibration==Calibration::Preview;
     Layout layout(ready,trimExpanded);
     auto board=translate(trimWindow.center)*rotate(trimWindow.rotation);
+    engine->hands.contact.set(board,.219f,trimExpanded?.138f:.089f,trimTouch.pressed==None?.004f:.001f);
     drawing.clear();
     drawing.slate(438,trimExpanded?276:178,17);
     auto label=[&](const std::string& s,float x,float y,float sz,color c) {
@@ -1984,12 +1986,17 @@ void Piarno::renderTrimPanel(const std::string& title,std::initializer_list<std:
     for(int i=0;i<layout.count;i++) {
         const auto& b=layout.cells[i];
         bool hot=trimTouch.owner>=0 && trimTouch.hover==b.id;
-        drawing.card(b.x,b.y,b.w,b.h,10,hot?scoreview::Ink{119,242,254,255}:
+        bool down=hot && trimTouch.pressed==b.id;
+        drawing.z=down?1:hot?4:2;
+        drawing.card(b.x,b.y,b.w-(down?5:0),b.h-(down?4:0),10,
+            down?scoreview::Ink{158,255,214,255}:hot?scoreview::Ink{119,242,254,255}:
             b.id==Confirm?scoreview::Ink{87,236,203,255}:scoreview::Ink{38,74,105,255});
     }
-    if(trimTouch.owner>=0) {
+    if(trimTouch.owner>=0 && trimTouch.hover!=None && (trimTouch.armed || trimTouch.pressed==trimTouch.hover)) {
         drawing.z=9;
-        drawing.oval(trimTouch.x,trimTouch.y,6,6,{255,211,74,255});
+        if(trimTouch.pressed!=None) drawing.oval(trimTouch.x,trimTouch.y,11,11,{21,136,132,200});
+        drawing.z=10;
+        drawing.oval(trimTouch.x,trimTouch.y,5,5,{255,255,255,255});
     }
     drawGlass(board);
     for(int i=0;i<layout.count;i++) {
@@ -2580,6 +2587,7 @@ void Piarno::renderDock() {
     drawing.clear();
     if(!(basic?lessonPaused:leap->paused)) {
         constexpr float px=D::pauseX*1000;
+        engine->hands.contact.set(board*translate({D::pauseX,0,0}),.028f,.028f,.002f);
         drawing.card(px,0,56,56,24,dock.hover?scoreview::Ink{36,137,157,235}:scoreview::Ink{13,35,60,178});
         drawing.z=2;
         for(float x:{px-6,px+6}) drawing.card(x,0,6,22,2,{227,249,255,240});
@@ -2589,6 +2597,7 @@ void Piarno::renderDock() {
         if(hint) label(dock.looping()?"循环  第 "+std::to_string(dock.rounds+1)+" 轮":"左掌朝向自己",px-91,0,.014f,mint);
         return;
     }
+    engine->hands.contact.set(board,.243f,.066f,.005f);
     drawing.slate(486,132,25);
     drawing.z=1;
     drawing.card(0,13,428,5,2,{109,143,177,220});
@@ -2735,6 +2744,7 @@ void Piarno::renderLeap() {
 }
 
 void Piarno::render() {
+    engine->hands.contact={};
     if (introPage == IntroPage::Home) {
         renderIntroHome();
         return;

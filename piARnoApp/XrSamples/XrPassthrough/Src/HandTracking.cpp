@@ -174,6 +174,7 @@ void HandTracking::drawGloves(Geometry& mesh,int cap,float intensity) {
         lastOverlay=mask;
     }
     if(!mask) return;
+    vec3 offsets[2]{};
     auto build=[&](bool outline) {
         surface.clear();
         for(auto& hand:hands) {
@@ -185,7 +186,11 @@ void HandTracking::drawGloves(Geometry& mesh,int cap,float intensity) {
                 p[j]=position(hand.joints[j]);
                 ok[j]=std::isfinite(p[j].x) && std::isfinite(p[j].y) && std::isfinite(p[j].z);
             }
+            const auto first=surface.vertices.size();
             surface.glove(p,ok,eye,outline,intensity);
+            auto& offset=offsets[&hand-hands];
+            if(!outline) offset=contact.correction(surface.vertices,first);
+            HandContact::shift(surface.vertices,first,offset);
         }
         if(surface.indices.empty()) return false;
         mesh.updateVertices(surface.vertices);

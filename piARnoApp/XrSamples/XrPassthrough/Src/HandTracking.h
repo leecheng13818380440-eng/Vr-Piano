@@ -2,6 +2,7 @@
 
 #include <openxr/openxr.h>
 #include "HandSurface.h"
+#include "HandContact.h"
 #include "PracticeBlend.h"
 #include "RecitalSkin.h"
 #include "FingerDemo.h"
@@ -14,6 +15,7 @@ public:
     void update(XrSpace space, XrTime time);
     handfit::Pose lessonPose(bool left, const OVR::Matrix4f& pianoFromWorld) const;
     ghost::Tips lessonFingertips(bool left, const OVR::Matrix4f& pianoFromWorld) const;
+    HandContact contact;
     FingerDemo demo;
     bool recital=false, simulated=false, practiceBones=false, lesson=false;
     RecitalSkin skin, moonSkin, studySkin;
