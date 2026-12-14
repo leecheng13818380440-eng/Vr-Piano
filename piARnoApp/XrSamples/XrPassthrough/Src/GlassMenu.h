@@ -267,7 +267,7 @@ inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
     }
     d.z=1;
     d.glass(239,-39,238,164,23,{37,60,100,168},{23,36,75,149},soft,1);
-    text(course.empty()?"Y   演奏速度":"Y   示范速度",145,16,17,white,false);
+    text(course.empty()?"Y   演奏速度":"Y   播放速度",145,16,17,white,false);
     d.z=2;
     d.card(166+rate*73,-23,68,34,17,mint);
     for(int i=0;i<3;i++) text(i==0?"25%":i==1?"50%":"原速",166+73*i,-23,16,i==rate?navy:soft);

@@ -200,6 +200,7 @@ public:
         phase_=Phase::Follow;
         step_=0;
         elapsed_=0;
+        travel_=scoreLead();
         clearInput();
     }
     struct Placement { float shift=0, lift=0, reach=0; };
@@ -233,7 +234,8 @@ public:
         paths = {base+"/right-hand.v1", base+"/left-hand.v1"};
         for(int i=0;i<2;++i) profiles[i].read(paths[i]);
     }
-    void practiceMode(bool requireFinger) {
+    void practiceMode(bool requireFinger, bool continuous=false) {
+        continuous_=continuous;
         strict_=requireFinger;
         extended_=true;
     }
@@ -253,6 +255,7 @@ public:
     void stop() {
         fit=false;
         phase_ = Phase::Off;
+        travel_=0;
         elapsed_ = 0;
         step_ = 0;
         last_ = {};
@@ -262,11 +265,12 @@ public:
         clearInput();
     }
 
-    void seekPractice(size_t index,Phase mode) {
+    void seekPractice(size_t index,Phase mode,bool restart=false) {
         if(fit || index>=noteCount() || (mode!=Phase::Watch && mode!=Phase::Follow)) return;
         clearInput();
         trace_.clear();summary_={};last_={};missedStep_=retried_=false;
         phase_=mode;step_=index;elapsed_=0;
+        travel_=restart?scoreLead():0.;
     }
     Phase phase() const { return phase_; }
     bool active() const { return phase_ != Phase::Off; }
@@ -299,7 +303,11 @@ public:
     double scoreDuration(size_t i) const {
         return (melodySong() ? .40 : secondsPerNote) * scoreNote(i).beats;
     }
-    double scoreElapsed() const {return phase_==Phase::Watch?elapsed_:0.;}
+    // The target is the next onset. Approach it from below in score time,
+    // then hold exactly at zero until a fresh strike passes judgement.
+    double scoreLead() const {return continuous_ && !fit && phase_==Phase::Follow ? secondsPerNote : 0.;}
+    bool approaching() const {return travel_>0.;}
+    double scoreElapsed() const {return phase_==Phase::Watch?elapsed_:-travel_;}
     size_t step() const { return step_; }
     const Result& result() const { return last_; }
     const Summary& summary() const { return summary_; }
@@ -318,7 +326,7 @@ public:
         return scoreDuration(step_);
     }
     float press() const {
-        if (!target()) return 0.f;
+        if (!target() || approaching()) return 0.f;
         const double period = duration();
         if (melodySong()) {
             const double loop=phase_==Phase::Follow ? std::max(.85,period) : period;
@@ -344,15 +352,20 @@ public:
             while (elapsed_ >= duration()) {
                 elapsed_ -= duration();
                 if (++step_ == noteCount()) {
-                    phase_ = Phase::Follow;
-                    step_ = 0;
-                    elapsed_ = 0;
+                    skipWatch();
                     break;
                 }
             }
             return {};
         }
 
+        if (approaching()) {
+            travel_=std::max(0.,travel_-input.delta);
+            if (!approaching()) {
+                elapsed_=0;
+                last_={};
+            }
+        }
         if (!input.midiOnline) {
             clearInput();
             return {};
@@ -361,6 +374,8 @@ public:
         samples_.push_back({input.time, input.tips, input.pose});
         while (samples_.front().time < input.time - historySeconds)
             samples_.pop_front();
+        // Keep pre-contact hand samples, never queue keys played during travel.
+        if (approaching()) return {};
         const auto& expected = currentNote();
         if (!input.reset) {
             const auto currentStrike = [&](const auto& change) {
@@ -447,6 +462,10 @@ public:
             ++summary_.adapted;
         }
         missedStep_=retried_=false;
+        if (continuous_ && !fit) {
+            travel_=step_+1<noteCount() ? duration() : 0.;
+            clearInput();
+        }
         ++step_;
         elapsed_ = 0;
         if (step_ == noteCount()) {
@@ -459,7 +478,8 @@ public:
 
 private:
     static constexpr double secondsPerNote = .85;
-    bool strict_=true, extended_=false;
+    bool strict_=true, extended_=false, continuous_=false;
+    double travel_=0;
     double settleSeconds=.070;
     std::deque<practice::Change> queued_;
     static constexpr double historySeconds = .32;

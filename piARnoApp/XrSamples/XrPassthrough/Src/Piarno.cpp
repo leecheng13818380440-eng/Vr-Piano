@@ -881,7 +881,7 @@ void Piarno::update() {
         }
     } else if (ghostLesson.active()) {
         const bool ready = keyboardAligned && scene->headValid && scene->practiceVisible && !aligning && !palm.open;
-        const double speed=ghostLesson.phase()==ghost::Phase::Watch ? (lessonRate==0?.25:lessonRate==1?.5:1.) : 1.;
+        const double speed=(ghostLesson.phase()==ghost::Phase::Watch || ghostLesson.approaching()) ? (lessonRate==0?.25:lessonRate==1?.5:1.) : 1.;
         if(lessonPaused) feedback=0;
         updateGhost(nowSeconds, dt*speed, ready && !lessonPaused, frame.reset || placementChanged || lessonPaused, frame.changes);
     } else {
@@ -954,7 +954,7 @@ void Piarno::update() {
             for (int n = 0; n < 128; ++n) if (gate.expected()[n]) out << n << ",";
             out << " aligned=" << keyboardAligned << " ghost=" << ghost::name(ghostLesson.phase())
                 << " hand=" << (ghostLesson.leftHand() ? "L" : "R")
-                << " step=" << ghostLesson.step() << " online=" << online
+                << " step=" << ghostLesson.step() << " scoreOffset=" << ghostLesson.scoreElapsed() << " online=" << online
                 << " calibrating=" << static_cast<int>(calibration)
                 << " pitchMm=" << widthWhite * pianoScene.scl.x * 1000.f
                 << " depthMm=" << heightWhite * pianoScene.scl.z * 1000.f
@@ -1104,7 +1104,7 @@ void Piarno::beginGhost(ghost::Exercise exercise) {
     demoKey = -1;
     engine->hands.demo.update(false, false, 0, true);
     justFitted=false;
-    ghostLesson.practiceMode(strictPractice);
+    ghostLesson.practiceMode(strictPractice,introPage==IntroPage::Lesson);
     lessonPaused=false;
     lessonReview={};
     ghostLesson.start(exercise);
@@ -1423,7 +1423,7 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
     }
     if(!wasFit && dock.looping() && (phase!=ghostLesson.phase() || dockIndex()>dock.b)) {
         ++dock.rounds;
-        ghostLesson.seekPractice(dock.a,phase);
+        ghostLesson.seekPractice(dock.a,phase,true);
         lessonReview={};
         feedback=0;
     } else if(phase==ghost::Phase::Watch && ghostLesson.phase()==ghost::Phase::Follow) {
@@ -1896,7 +1896,7 @@ void Piarno::renderGhost() {
             else if(judged.verdict==ghost::Verdict::WrongFinger || judged.verdict==ghost::Verdict::FingerUnclear)
                 lightKey(worldFromPiano,lastKey-offset,{255,178,42,227});
         }
-        if(!targetFeedback) lightKey(worldFromPiano,target->midi-offset,cueColor);
+        if(!targetFeedback && !ghostLesson.approaching()) lightKey(worldFromPiano,target->midi-offset,cueColor);
         cue = hand + fingerName(target->finger)
             + "   " + std::to_string(ghostLesson.step() + 1) + "/" + noteCount;
         const auto note = target->midi == 60 ? std::string("中央 C") :
@@ -1917,6 +1917,8 @@ void Piarno::renderGhost() {
         } else if (!online) {
             status = "未连接 MIDI，请检查钢琴和电脑转发";
             feedbackColor = color{255, 211, 95, 255};
+        } else if (ghostLesson.approaching()) {
+            status = "等音条落到琴键再弹";
         } else if (ghostLesson.checkingFinger()) {
             status = guided ? "正在看你用哪根手指" : "已收到 " + noteName(target->midi) + "，正在识别指法";
         } else if (result.verdict == ghost::Verdict::None) {
@@ -1971,6 +1973,7 @@ void Piarno::renderGhost() {
     }
     if(!setup && target && !ghostLesson.fitting()) {
         lessonScore.clear();
+        lessonScore.length=ghostLesson.scoreLead();
         double now=0;
         for(size_t i=0;i<ghostLesson.noteCount();++i) {
             const double start=lessonScore.length;
@@ -2134,7 +2137,7 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
             cues.wrong[k]=state==MoonPractice::Light::Wrong;
         }
     } else if(follow && ghostLesson.target()) {
-        cues.targets.set(ghostLesson.target()->midi);
+        if(!ghostLesson.approaching()) cues.targets.set(ghostLesson.target()->midi);
         const auto& result=ghostLesson.result();
         if(feedback>0 && lastKey>=28 && lastKey<=100 && result.played==lastKey && !ghostLesson.checkingFinger()) {
             hits[lastKey]=result.verdict==ghost::Verdict::Match;
@@ -2358,7 +2361,7 @@ void Piarno::renderDock() {
     std::string tip=dock.looping()?"循环 "+point(dock.a)+" - "+point(dock.b):
         dock.a>=0?(i<dock.a?"终点需在起点后":"选终点 "+point(dock.a)):demo?"拖动定位":basic?"按音定位":duet==2?"按双手组合定位":"按组定位";
     label(tip,23,44,.014f,mint);
-    label(dock.segment?"分段练习":basic && ghostLesson.phase()==ghost::Phase::Follow?"示范调速":"已暂停",178,44,.014f,white);
+    label(dock.segment?"分段练习":basic && ghostLesson.phase()==ghost::Phase::Follow?"跟弹调速":"已暂停",178,44,.014f,white);
     const char* names[]={demo?"-0.5s":"上一个","起点","终点","清除",rate==0?"0.25x":rate==1?"0.5x":"1x",demo?"+0.5s":"下一个","继续"};
     for(int j=D::Previous;j<=D::Resume;++j) label(names[j-D::Previous],D::column(j),-34,.015f,white);
 
