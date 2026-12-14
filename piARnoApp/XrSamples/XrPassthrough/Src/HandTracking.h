@@ -39,10 +39,10 @@ public:
 
 private:
     HandSurface surface;
+    std::vector<uint8_t> maskColors;
     int lastOverlay=-1;
     void renderSurface(Geometry& mesh);
-    void collectLiveHands();
-    void revealLiveHands(Geometry& mesh,int opacity);
+    void drawGloves(Geometry& mesh,int cap,float intensity);
     void renderBones(Geometry& cube) const;
     struct Hand {
         XrHandTrackerEXT tracker = XR_NULL_HANDLE;

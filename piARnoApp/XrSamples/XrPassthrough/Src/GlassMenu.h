@@ -199,7 +199,7 @@ inline void dashboard(Drawing& d,std::vector<Caption>& labels,const MenuView& me
 }
 
 inline const char* layerName(int i) {
-    return i==0?"虚拟琴键":i==1?"示范手":i==2?"我的骨架":"音块亮度";
+    return i==0?"虚拟琴键":i==1?"示范手":i==2?"透明手套":"音块亮度";
 }
 inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
                          std::array<int,4> values,int part,bool preview,int completed,int total,

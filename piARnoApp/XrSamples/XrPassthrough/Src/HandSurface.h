@@ -50,16 +50,39 @@ struct HandSurface {
         }
     }
 
+    // Live hand shell. Reject missing or collapsed joints rather than bridging
+    // an invalid fingertip to the origin. The outline follows the same pose.
+    void glove(const V* p,const bool* valid,V eye,bool outline,float intensity) {
+        for(int j:{1,7,12,17,22}) if(!valid[j]) return;
+        const size_t first=vertices.size()/3;
+        const float distance=(p[12]-eye).Length();
+        const float pad=outline?std::clamp(distance*.0034f,.0011f,.0023f):0.f;
+        recital(p,nullptr,0,eye,false,0,pad,valid);
+        if(first==vertices.size()/3) return;
+        const V axis=((p[7]+p[12]+p[17]+p[22])*.25f-p[1]).Normalized();
+        for(size_t i=first;i<vertices.size()/3;++i) {
+            V v{vertices[3*i],vertices[3*i+1],vertices[3*i+2]};
+            float fade=std::clamp(((v-p[1]).Dot(axis)+.082f)/.092f,0.f,1.f);
+            fade=fade*fade*(3-2*fade);
+            const float rim=std::clamp((float(colors[4*i+3])-142.f)/90.f,0.f,1.f);
+            colors[4*i]=outline?240:176;
+            colors[4*i+1]=outline?247:189;
+            colors[4*i+2]=outline?255:201;
+            colors[4*i+3]=uint8_t(std::clamp((outline?168.f:42.f+32.f*rim)*intensity*fade,0.f,245.f));
+        }
+    }
+
     // Smooth teaching mesh. The wrist cuff and trail follow recorded landmarks.
-    void recital(const V* p,const V* trail,int trailLength,V eye,bool left,unsigned pressed=0) {
+    void recital(const V* p,const V* trail,int trailLength,V eye,bool left,unsigned pressed=0,float pad=0,const bool* valid=nullptr) {
         camera=eye;
         glass=true;
+        shell=pad;
         const V tint=left ? V{248,173,204} : V{119,192,252};
         const V band=left ? V{253,130,189} : V{112,201,255};
         const V w=p[1];
         const V m=(p[7]+p[12]+p[17]+p[22])*.25f;
         V axis=m-w, span=p[22]-p[7];
-        if(axis.LengthSq()<1e-6f || axis.Cross(span).LengthSq()<1e-9f) { glass=false; return; }
+        if(axis.LengthSq()<1e-6f || axis.Cross(span).LengthSq()<1e-9f) { glass=false; shell=0; return; }
         V n=axis.Cross(span).Normalized();
         V u=n.Cross(axis).Normalized();
         float half=std::clamp(span.Length()*.5f+.009f,.028f,.054f);
@@ -73,9 +96,20 @@ struct HandSurface {
         ring(w+axis*.77f,u*half,n*.015f,tint,140);
         ring(m,u*half,n*.0105f,tint,147);
         ring(m+axis*.11f,u*(half*.73f),n*.002f,tint,125);
-        link(w+axis*.25f,p[2],.017f,.012f,tint,140);
+        if(!valid || valid[2]) link(w+axis*.25f,p[2],.017f,.012f,tint,140);
         for(int f=0;f<5;++f) {
             int root=2+5*f;
+            if(valid) {
+                bool ok=true;
+                for(int j=root;j<=root+3;++j) {
+                    if(!valid[j]) {ok=false;break;}
+                    if(j>root) {
+                        float d=(p[j]-p[j-1]).LengthSq();
+                        if(d<1e-8f || d>.009f) ok=false;
+                    }
+                }
+                if(!ok) continue;
+            }
             const float radius=f==0?.0108f:(f==4?.0073f:.0089f);
             V start=(p[root+1]-p[root]).Normalized();
             V across=n.Cross(start);
@@ -95,10 +129,12 @@ struct HandSurface {
                 section(p[root+j],t,radius*(1.f-j*.085f));
             }
             const V end=(p[root+3]-p[root+2]).Normalized();
-            section(p[root+3]+end*(radius*.48f),end,radius*.54f);
-            section(p[root+3]+end*(radius*.73f),end,.0006f);
+            section(p[root+3]+end*(radius*.48f+pad*.6f),end,radius*.54f);
+            section(p[root+3]+end*(radius*.73f+pad),end,.0006f);
         }
         glass=false;
+        shell=0;
+        if(valid) return;
         ring(w+back*.006f,u*.027f,n*.017f,band,185,false);
         ring(w+back*.003f,u*.028f,n*.018f,band,250);
         ring(w-back*.002f,u*.028f,n*.018f,band,250);
@@ -115,6 +151,7 @@ struct HandSurface {
     }
 
 private:
+    float shell=0;
     bool glass=false;
     V camera{};
 
@@ -124,8 +161,8 @@ private:
         for (int k=0; k<sides; ++k) {
             const float t = 6.2831853f*k/sides;
             V delta = a*cosf(t)+b*sinf(t);
-            V v = center+delta;
             V n = delta.Normalized();
+            V v = center+delta+n*shell;
             float light = .77f+.21f*n.y+.09f*n.z-.06f*n.x;
             vertices.insert(vertices.end(), {v.x,v.y,v.z});
             float rim=0;

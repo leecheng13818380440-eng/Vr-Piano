@@ -28,7 +28,7 @@ vec3 position(const XrHandJointLocationEXT& j) {
 }
 
 void HandTracking::init(XrInstance instance, XrSession session, bool extension, bool supported) {
-    HAND_LOG("extension=%d supported=%d liveView=%s", extension, supported, demo.skeleton ? "bones" : "surface");
+    HAND_LOG("extension=%d supported=%d liveView=%s", extension, supported, demo.skeleton ? "glove" : "bones");
     if (!extension || !supported) return;
     PFN_xrCreateHandTrackerEXT create = nullptr;
     if (XR_FAILED(xrGetInstanceProcAddr(instance, "xrCreateHandTrackerEXT", (PFN_xrVoidFunction*)&create)) ||
@@ -154,67 +154,76 @@ ghost::Tips HandTracking::lessonFingertips(bool left, const OVR::Matrix4f& piano
 }
 
 void HandTracking::render(Geometry& cube, Geometry& mesh) {
-    if (!recital && !lesson && demo.skeleton) renderBones(cube);
     renderSurface(mesh);
-    if (practiceBones) {
-        // Keep the student's joints legible even inside the recorded hand.
-        // Do not affect depth for the controllers or the next frame.
-        glDepthMask(GL_FALSE);
-        glDepthFunc(GL_ALWAYS);
-        revealLiveHands(mesh,blend.throughHand());
-        glBlendEquationSeparate(GL_FUNC_ADD,GL_MAX);
-        if(blend.skeleton.percent>0) renderBones(cube);
-        glBlendEquation(GL_FUNC_ADD);
-        glDepthFunc(GL_LEQUAL);
-        glDepthMask(GL_TRUE);
-        const int mask=int(hands[0].visible) | (int(hands[1].visible)<<1);
-        if (mask!=lastOverlay) {
-            HAND_LOG("Practice bones drawn L=%d R=%d",mask&1,mask>>1);
-            lastOverlay=mask;
-        }
-    } else lastOverlay=-1;
-}
-
-void HandTracking::collectLiveHands() {
-    vec3 p[XR_HAND_JOINT_COUNT_EXT]{};
-    bool tracked[XR_HAND_JOINT_COUNT_EXT]{};
-    for (int i=0; i<2; ++i) {
-        if (!hands[i].visible) continue;
-        for (int j=0; j<XR_HAND_JOINT_COUNT_EXT; ++j) {
-            tracked[j] = valid(hands[i].joints[j]);
-            if (tracked[j]) p[j] = position(hands[i].joints[j]);
-        }
-        surface.add(p, tracked, i==0);
+    if(practiceBones) {
+        drawGloves(mesh,blend.throughHand(),blend.skeleton.mix(.56f,1.38f));
+    } else if(!recital && !lesson) {
+        if(demo.skeleton) drawGloves(mesh,120,.88f);
+        else renderBones(cube);
     }
 }
 
-// The passthrough layer is already fully opaque. Limit the projection alpha
-// inside tracked palms and fingers without painting over the camera image.
-// MIN avoids accumulating opacity where finger segments overlap.
 void HandTracking::menuHands(Geometry& mesh) {
-    // Only reduce alpha inside tracked hands. Preserve the pointer and button text.
-    if(!hands[0].visible && !hands[1].visible) return;
-    glDepthMask(GL_FALSE);
-    glDepthFunc(GL_ALWAYS);
-    revealLiveHands(mesh,124);
-    glDepthFunc(GL_LEQUAL);
-    glDepthMask(GL_TRUE);
+    drawGloves(mesh,124,1.f);
 }
 
-void HandTracking::revealLiveHands(Geometry& mesh,int opacity) {
-    surface.clear();
-    collectLiveHands();
-    if(surface.indices.empty()) return;
-    const auto cap=uint8_t(opacity);
-    for(size_t i=3;i<surface.colors.size();i+=4) surface.colors[i]=cap;
-    mesh.updateVertices(surface.vertices);
-    mesh.updateColors(surface.colors);
-    mesh.updateIndices(surface.indices);
+void HandTracking::drawGloves(Geometry& mesh,int cap,float intensity) {
+    const int mask=int(hands[0].visible) | (int(hands[1].visible)<<1);
+    if(mask!=lastOverlay) {
+        HAND_LOG("Glove visible mask=%d",mask);
+        lastOverlay=mask;
+    }
+    if(!mask) return;
+    auto build=[&](bool outline) {
+        surface.clear();
+        for(auto& hand:hands) {
+            if(!hand.visible) continue;
+            vec3 p[XR_HAND_JOINT_COUNT_EXT]{};
+            bool ok[XR_HAND_JOINT_COUNT_EXT]{};
+            for(int j=0;j<XR_HAND_JOINT_COUNT_EXT;++j) {
+                if(!valid(hand.joints[j])) continue;
+                p[j]=position(hand.joints[j]);
+                ok[j]=std::isfinite(p[j].x) && std::isfinite(p[j].y) && std::isfinite(p[j].z);
+            }
+            surface.glove(p,ok,eye,outline,intensity);
+        }
+        if(surface.indices.empty()) return false;
+        mesh.updateVertices(surface.vertices);
+        mesh.updateIndices(surface.indices);
+        return true;
+    };
+    if(!build(false)) return;
+    // Reserve near depth for the tracked hands, after scene and teacher.
+    // Only the nearest surface receives tint, including where fingers cross.
+    glDepthRangef(0.f,.4f);
+    glDepthFunc(GL_LESS);
+    glDepthMask(GL_TRUE);
     glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_TRUE);
     glBlendEquationSeparate(GL_FUNC_ADD,GL_MIN);
+    maskColors.assign(surface.colors.size(),uint8_t(cap));
+    mesh.updateColors(maskColors);
     mesh.render(mat4::Identity());
     glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE);
     glBlendEquation(GL_FUNC_ADD);
+    if(intensity>0) {
+        glDepthMask(GL_FALSE);
+        glDepthFunc(GL_EQUAL);
+        glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+        mesh.updateColors(surface.colors);
+        mesh.render(mat4::Identity());
+        // A single depth for the dilated shell rejects duplicate fragments and
+        // all interior pixels. No outlines around individual bones or joints.
+        glDepthRangef(.5f,.5f);
+        glDepthFunc(GL_LESS);
+        glDepthMask(GL_TRUE);
+        if(build(true)) {
+            mesh.updateColors(surface.colors);
+            mesh.render(mat4::Identity());
+        }
+        glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
+    }
+    glDepthRangef(0.f,1.f);
+    glDepthFunc(GL_LEQUAL);
 }
 
 void HandTracking::renderSurface(Geometry& mesh) {
@@ -230,8 +239,6 @@ void HandTracking::renderSurface(Geometry& mesh) {
             else
                 surface.recital(performance[h],trail[h],trailLength,eye,h==0,pressedDigits[h]);
         }
-    } else if (!lesson && !demo.skeleton) {
-        collectLiveHands();
     }
     if (!recital && demo.side) {
         demo.pose(p, spacing);
