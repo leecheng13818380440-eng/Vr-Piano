@@ -25,6 +25,18 @@ static void snapshot(std::ostream& out,const Drawing& d,const std::vector<Captio
     out<<"]},";
 }
 int main(int argc,char** argv) {
+    Drawing preview;
+    cornerDiagram(preview,3,true);
+    const auto idle=preview.vertices.size();
+    for(int white=0;white<43;++white) {
+        preview.clear();
+        cornerDiagram(preview,3,true,white);
+        assert(preview.vertices.size()>idle);
+        float sum=0;
+        for(size_t i=idle;i<preview.vertices.size();i+=3) sum+=preview.vertices[i]*1000;
+        float center=sum*3/(preview.vertices.size()-idle);
+        assert(std::abs(center-(79+(white+.5f)*5))<1);
+    }
     std::ofstream out;
     if(argc>1) out.open(argv[1]);
     MenuView home{"钢琴教室","钢琴已连接",{

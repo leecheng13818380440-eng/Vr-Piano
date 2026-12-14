@@ -1531,14 +1531,14 @@ void Piarno::renderCalibration() {
                     scale({preview.pitch/widthWhite,1,preview.depth/heightWhite});
                 lightKey(model,lastKey-offset,{255,204,67,220});
             }
-            const char* hint=!online?"对照左边、中间和右边":
-                !(checkedZones&1)?"食指试弹左边白键，看黄光":
-                !(checkedZones&2)?"再试中间白键，看黄光":
-                !(checkedZones&4)?"最后试右边白键，看黄光":"三处已弹，请核对蓝线";
-            renderPanel("3 / 3    尺寸已锁定    核对蓝线",
-                {hint,fingerAnchor?"抬起右手，先张开再捏合":"左摇杆移动    右摇杆转向升降",
-                 fingerAnchor?"拇指和食指捏住半秒":alignOnly?"对齐后按 A 保存":"对齐后按 A 开始"},
-                 fingerAnchor?"右食指捏合确认    右中指捏合重来    左食指捏合返回":
+            const char* hint=!online?"看蓝线是否贴住白键前沿":
+                checkedZones?"黄光应和按下的键重合":"可试弹中间白键，看黄光";
+            const bool trimmed=cornerTrim.x || cornerTrim.z || cornerTrim.h || cornerTrim.angle;
+            renderPanel(trimmed?"微调中    看蓝线是否贴住白键前沿":
+                        alignOnly?"两端已定位    可直接保存":"两端已定位    可直接开始",
+                {fingerAnchor?"抬起右手，拇指和食指捏合":alignOnly?"按 A 保存":"按 A 开始",
+                 hint,"左摇杆平移    右摇杆转向升降"},
+                 fingerAnchor?"捏住半秒确认    右中指捏合重来    左食指捏合返回":
                     "轻推一次移 1 毫米    X 重来    Y 黑键对齐    B 返回");
             return;
         }
@@ -1586,7 +1586,7 @@ void Piarno::renderCalibration() {
                 state=first?"请露出左手食指再按":"请露出右手食指再按";
             else if(tap.error==handinput::Tap::Error::Moving) state="按稳一点再试";
             if(!calibrationError.empty() && tap.error==handinput::Tap::Error::None) state=calibrationError;
-            renderPanel(first?"1 / 3    真手对齐    左边":"2 / 3    真手对齐    右边",
+            renderPanel(first?"1 / 2    真手对齐    左边":"2 / 2    真手对齐    右边",
                 {tip,help,state},"右中指捏合重来    左食指捏合返回    也可用手柄");
             return;
         }
@@ -1604,7 +1604,7 @@ void Piarno::renderCalibration() {
             if(!first && calibrationCursor && previewAtFront(*calibrationCursor))
                 tip="位置合适，扣右扳机";
             if(calibrationCursor && !cornerStable) tip="停稳再扣右扳机";
-            renderPanel(first?"1 / 3    找最左边的白键":"2 / 3    找最右边的白键",
+            renderPanel(first?"1 / 2    找最左边的白键":"2 / 2    找最右边的白键",
                 {first?"黄十字放在白键左前角":"黄十字放在白键右前角",
                  "贴着白键，选靠自己的一角",tip},
                 "P-121    X 重来    Y 黑键对齐    B 返回");
@@ -1685,8 +1685,15 @@ void Piarno::renderPanel(const std::string& title, std::initializer_list<std::st
     drawing.slate(width*1000,height*1000,25);
     drawing.z=1;
     drawing.box(0,height*500-57,width*1000-56,1.2f,{174,216,250,134});
-    if(introPage==IntroPage::Align && calibrationMethod==CalibrationMethod::Corners && calibration!=Calibration::Off)
-        scoreview::cornerDiagram(drawing,calibration==Calibration::FirstFront?1:calibration==Calibration::AlongFront?2:3,handGuide);
+    if(introPage==IntroPage::Align && calibrationMethod==CalibrationMethod::Corners && calibration!=Calibration::Off) {
+        int lit=-1;
+        if(calibration==Calibration::Preview && online && feedback>0 && lastKey>=offset &&
+           lastKey<offset+numKeys && !isBlack(lastKey-offset)) {
+            lit=0;
+            for(int i=0;i<lastKey-offset;++i) if(!isBlack(i)) ++lit;
+        }
+        scoreview::cornerDiagram(drawing,calibration==Calibration::FirstFront?1:calibration==Calibration::AlongFront?2:3,handGuide,lit);
+    }
     drawGlass(translate(top-(height/2)*up+.005f*look)*basis);
     const auto start = top - (width / 2 - margin) * right;
     const color white{240, 248, 255, 255};

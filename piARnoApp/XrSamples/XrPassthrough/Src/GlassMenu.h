@@ -27,7 +27,7 @@ struct Caption {
 };
 
 // Miniature seen from the bench. A cross marks the actual outside corner.
-inline void cornerDiagram(Drawing& d,int step,bool finger=false) {
+inline void cornerDiagram(Drawing& d,int step,bool finger=false,int lit=-1) {
     constexpr Ink yellow{255,207,54,255},cyan{87,232,255,255},ink{13,26,48,255};
     constexpr float x=79,y=-13,pitch=5;
     d.z=2;
@@ -35,7 +35,7 @@ inline void cornerDiagram(Drawing& d,int step,bool finger=false) {
     d.z=3;
     for(int i=0;i<43;i++) {
         d.box(x+(i+.5f)*pitch,y+24,4.4f,48,
-            (step==1 && i==0) || (step==2 && i==42)?yellow:
+            (step==1 && i==0) || (step==2 && i==42) || (step==3 && i==lit)?yellow:
             (step>=2 && i==0) || (step==3 && i==42)?cyan:Ink{228,238,252,255});
     }
     d.z=4;
@@ -45,6 +45,7 @@ inline void cornerDiagram(Drawing& d,int step,bool finger=false) {
     if(step==3) {
         d.oval(x+215,y,5,5,cyan);
         d.box(x+107.5f,y,215,2,cyan);
+        if(lit>=0) d.oval(x+(lit+.5f)*pitch,y-7,6,6,yellow);
         return;
     }
     const float at=step==1?x+(finger?2.5f:0):x+215-(finger?2.5f:0);
