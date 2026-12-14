@@ -27,7 +27,7 @@ struct Caption {
 };
 
 // Miniature seen from the bench. A cross marks the actual outside corner.
-inline void cornerDiagram(Drawing& d,int step) {
+inline void cornerDiagram(Drawing& d,int step,bool finger=false) {
     constexpr Ink yellow{255,207,54,255},cyan{87,232,255,255},ink{13,26,48,255};
     constexpr float x=79,y=-13,pitch=5;
     d.z=2;
@@ -47,7 +47,7 @@ inline void cornerDiagram(Drawing& d,int step) {
         d.box(x+107.5f,y,215,2,cyan);
         return;
     }
-    const float at=step==1?x:x+215;
+    const float at=step==1?x+(finger?2.5f:0):x+215-(finger?2.5f:0);
     d.oval(at,y,10,10,ink);
     d.z=5;
     d.box(at,y,15,3,yellow);
@@ -264,7 +264,7 @@ inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
     d.card(305,-87,56,28,14,staff?mint:Ink{100,124,155,255});
     d.z=3;
     d.oval(staff?318:292,-87,11,11,white);
-    text("左摇杆上下选项  左右调节    按右摇杆重置",-350,-162,16,soft,false);
+    text("左摇杆调节    右中指捏合变速    左中指切谱",-350,-162,15,soft,false);
     text(preview?"B  取消":"B  返回",157,-162,17,white);
     d.glass(284,-162,144,41,20,white,preview?gold:mint,white,1);
     text(preview?"A  切换跟弹":"A  继续",284,-162,18,navy);
@@ -367,7 +367,7 @@ inline void librarySurface(Drawing& d,std::vector<Caption>& labels,const MenuVie
     }
     d.z=1;
     d.box(0,-211,708,1,{205,228,255,106});
-    text("右摇杆上下选择",-352,-238,16,soft,false);
+    text("指向停留    中指捏合翻页",-352,-238,15,soft,false);
     if(item.record) text("Y  查看上次记录",0,-238,17,mint);
     text("B  返回",309,-238,17,white);
 }
@@ -394,7 +394,7 @@ inline void menuSurface(Drawing& d,std::vector<Caption>& labels,const MenuView& 
     text(menu.status,239,top-48,17,white,true);
     if(menu.home && menu.rows.size()==5) {
         dashboard(d,labels,menu);
-        text("抬手捏合   右食指确认   左食指返回   中指翻页",-303,-240,15,soft);
+        text("右食指指向停留    中指捏合翻页    左食指捏合返回",-303,-240,15,soft);
         text("A  确认",265,-240,17,white,true);
         return;
     }

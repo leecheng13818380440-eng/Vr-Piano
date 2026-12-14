@@ -18,6 +18,7 @@
 #include "PianoMenu.h"
 #include "PracticeGesture.h"
 #include "Alignment.h"
+#include "HandInput.h"
 
 const std::vector<std::string> songs = {
 #ifdef PIARNO_INPUT_TEST
@@ -206,6 +207,10 @@ private:
     vec3 frontAnchor{}, frontRight{};
     alignkeys::CornerFilter cornerFilter;
     alignkeys::Trim cornerTrim;
+    handinput::Pointer pointer;
+    handinput::Tap tap;
+    bool fingerAnchor=false, dwellMode=false, handGuide=false;
+    void updateHandAlignment(double dt,bool reset,const std::vector<practice::Change>& changes);
     bool cornerStable=false;
     unsigned checkedZones=0;
     void checkCornerKey(int midi);

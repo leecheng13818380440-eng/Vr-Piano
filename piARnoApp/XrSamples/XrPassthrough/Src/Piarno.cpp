@@ -233,7 +233,7 @@ void Piarno::update() {
     prevRightTrigger = rightTrigger;
     bool playEdge=a && !prevA, flipEdge=b && !prevB;
     prevA=a; prevB=b;
-    const bool yEdge = y && !prevY;
+    bool yEdge = y && !prevY;
     prevY = y;
     const bool menuEdge = scene->rightStickClick && !prevMenu;
     prevMenu = scene->rightStickClick;
@@ -242,18 +242,25 @@ void Piarno::update() {
     const bool replayGesture=introPage==IntroPage::Lesson && ghostLesson.phase()==ghost::Phase::Complete;
     const bool basicGesture=introPage==IntroPage::Lesson && keyboardAligned && !ghostLesson.fitting() && !replayGesture;
     const bool playingGesture=introPage==IntroPage::Leap && placed;
+    const bool alignGesture=introPage==IntroPage::Align && calibration!=Calibration::Off;
+    const bool fitGesture=introPage==IntroPage::Lesson && ghostLesson.fitting();
+    const bool freeGesture=introPage==IntroPage::Free && !helpOpen && calibration==Calibration::Off;
+    const bool pausedGesture=(basicGesture && lessonPaused) || (playingGesture && leap->paused);
     float distances[2][2];
     engine->hands.pinchDistances(std::max(scene->headPosition.y-.29f,
-        keyboardAligned?pianoScene.pos.y+.19f:scene->headPosition.y-.29f),distances);
+        keyboardAligned && !alignGesture && !homeGesture?pianoScene.pos.y+.19f:scene->headPosition.y-.29f),distances);
     const bool handsFree=!playEdge && !flipEdge && !a && !b && !x && !y && !rightTrigger &&
         !menuEdge && std::abs(scene->rightStick.y)<.28f && std::abs(scene->rightStick.x)<.28f;
-    const auto gesture=gestures.tick(focused && handsFree && calibration==Calibration::Off &&
-        (homeGesture || replayGesture || basicGesture || playingGesture),!frame.changes.empty() || frame.reset,
-        homeGesture || replayGesture || (basicGesture && lessonPaused) || (playingGesture && (leap->paused || (moonPractice.enabled && moonPractice.done()))),
+    const auto gesture=gestures.tick(focused && handsFree && (alignGesture || (calibration==Calibration::Off &&
+        (homeGesture || replayGesture || basicGesture || playingGesture || freeGesture || fitGesture))),!frame.changes.empty() || frame.reset,
+        homeGesture || replayGesture || alignGesture || fitGesture || freeGesture || pausedGesture ||
+        (playingGesture && moonPractice.enabled && moonPractice.done()),
         dt,distances);
     using G=practice::Gesture;
     if(gesture!=G::None) log("Pinch action="+std::to_string(int(gesture)));
-    playEdge|=gesture==G::Accept;
+    if(!freeGesture) playEdge|=gesture==G::Accept;
+    if(pausedGesture && gesture==G::Next) yEdge=true;
+    if(!homeGesture) pointer.clear();
     flipEdge|=gesture==G::Back;
     // A resumed or reconnected controller may already report a held button.
     bool calibrationEdge = false;
@@ -311,6 +318,7 @@ void Piarno::update() {
     picker.move(scene->rightStick.x,scene->rightStick.y,int(part),panelInput);
     const bool cancelPick=panelInput && flipEdge && picker.preview>=0;
     if(cancelPick) picker.reset();
+    if(pausedGesture && gesture==G::Previous) shortX=true;
     const bool returnHome = focused && !cancelPick &&
         ((flipEdge && (introPage == IntroPage::Align || introPage == IntroPage::Lesson || introPage == IntroPage::Leap)) ||
          ((shortX || flipEdge) && introPage == IntroPage::Free && calibration == Calibration::Off && !helpOpen));
@@ -328,6 +336,25 @@ void Piarno::update() {
         const auto prevPage=menu.page;
         const int prevRow=menu.row;
         const int move=gesture==G::Next?1:gesture==G::Previous?-1:menu.navigate(scene->rightStick.x,scene->rightStick.y,focused);
+        if(focused && handsFree && !move && !flipEdge && !playEdge && gesture==G::None &&
+           gestures.quiet<=0 && prevPage!=PianoMenu::Page::History) {
+            const auto look=scene->headViewForward;
+            float yaw=pianoScene.rot.y;
+            alignkeys::view(scene->headForward.x,scene->headForward.z,yaw);
+            vec3 rot{std::asin(std::clamp(look.y,-1.f,1.f)),yaw,0};
+            auto point=engine->hands.indexTip(false,true);
+            if(point) point=(translate(scene->headPosition+.87f*look)*rotate(rot)).InvertedHomogeneousTransform().Transform(*point);
+            const int count=menu.size(int(lessons.size())+3,0,extraSongs(),studies());
+            const int visible=std::min(count,5);
+            const int hit=pointer.tick(point,prevPage==PianoMenu::Page::Home,
+                prevPage==PianoMenu::Page::Shows || prevPage==PianoMenu::Page::Songs,
+                std::clamp(menu.row-2,0,count-visible),visible,dt);
+            if(hit>=0 && hit<count) {
+                menu.row=hit;
+                playEdge=true;
+                log("Hand menu selected row="+std::to_string(hit));
+            }
+        } else pointer.clear();
         auto action=menu.update(move,focused && playEdge,focused && flipEdge,
                                       int(lessons.size())+3,int(history.rows().size()),parts.recent(),extraSongs(),
                                       suggestedCourse(),studies());
@@ -418,6 +445,14 @@ void Piarno::update() {
             calibration = Calibration::Off;
             calibrationCursor.reset();
             log("Keyboard calibration cancelled");
+        } else if (alignGesture && gesture==G::Next) {
+            startCalibration(CalibrationMethod::Corners);
+        } else if (alignGesture && calibration!=Calibration::Preview &&
+                   calibrationMethod==CalibrationMethod::Corners && gesture==G::Accept) {
+            startCalibration(CalibrationMethod::Corners);
+            dwellMode=true;
+            handGuide=true;
+            log("Hand alignment dwell armed");
         } else if (focused && introPage==IntroPage::Align && !calibrationEdge && yEdge) {
             startCalibration(calibrationMethod==CalibrationMethod::Corners ?
                 CalibrationMethod::BlackKeys : CalibrationMethod::Corners);
@@ -472,7 +507,16 @@ void Piarno::update() {
             const bool quickShortcutHeld = introPage == IntroPage::Free && bothTriggers;
             const bool capture = calibrationTriggerArmed && rightTriggerEdge &&
                                  !calibrationEdge && !quickShortcutHeld && !placementChanged;
-            updateCalibration(controllers[1], capture);
+            if(alignGesture && calibrationMethod==CalibrationMethod::Corners &&
+               !capture && (fingerAnchor || dwellMode || calibration==Calibration::FirstFront)) {
+                if(!dwellMode && !fingerAnchor) updateCalibration(controllers[1],false);
+                updateHandAlignment(dt,frame.reset || placementChanged || !focused,frame.changes);
+            } else if(!fingerAnchor) {
+                if(capture) {
+                    tap={};dwellMode=false;handGuide=false;
+                }
+                updateCalibration(controllers[1], capture);
+            }
             if (rightTrigger) calibrationTriggerArmed = false;
         }
     } else if (helpOpen) {
@@ -972,6 +1016,8 @@ void Piarno::startCalibration(CalibrationMethod method) {
     helpOpen = false;
     calibrationMethod = method;
     cornerFilter.clear();
+    fingerAnchor=dwellMode=handGuide=false;
+    tap={};
     cornerStable=false;
     cornerTrim={};
     checkedZones=0;
@@ -1013,6 +1059,50 @@ void Piarno::checkCornerKey(int midi) {
                                             hands.lessonFingertips(false,local)[1],x);
     log("Corner probe midi="+std::to_string(midi)+" zones="+std::to_string(checkedZones)+
         " indexDeltaMm="+(delta?std::to_string(*delta*1000.f):"untracked"));
+}
+
+void Piarno::updateHandAlignment(double dt,bool reset,const std::vector<practice::Change>& changes) {
+    const bool first=calibration==Calibration::FirstFront;
+    if(!scene->practiceVisible || !scene->headValid || reset) {
+        tap.interrupt();
+        calibrationCursor.reset();
+        return;
+    }
+    auto& hands=engine->hands;
+    const auto point=hands.indexTip(first,dwellMode);
+    handGuide=fingerAnchor || dwellMode || hands.visible(true) || hands.visible(false) || !calibrationCursor;
+    if(!handGuide) {tap.interrupt();return;}
+    calibrationCursor=point;
+    // A lifted menu gesture is not a piano contact.
+    auto tip=point;
+    if(tip && (tip->y>scene->headPosition.y-.18f || tip->y<scene->headPosition.y-.98f)) tip.reset();
+    if(!online && !dwellMode) { tap.interrupt();return; }
+    auto hit=tap.tick(tip,first?offset:offset+numKeys-1,dwellMode,dt,changes);
+    if(!hit) return;
+    calibrationError.clear();
+    if(first) {
+        frontAnchor=*hit;
+        fingerAnchor=true;
+        calibration=Calibration::AlongFront;
+        calibrationCursor.reset();
+        tap={};
+        log(dwellMode?"Hand alignment left dwell":"Hand alignment left MIDI 28");
+        return;
+    }
+    auto keyboard=handinput::keyboard(frontAnchor,*hit,scene->headPosition,dwellMode);
+    const auto delta=*hit-frontAnchor;
+    log("Hand alignment spanMm="+std::to_string(std::hypot(delta.x,delta.z)*1000.f)+
+        " heightDeltaMm="+std::to_string(delta.y*1000.f));
+    if(!keyboard) {
+        calibrationError=std::abs(delta.y)>alignkeys::maxHeightDifference?
+            "高低不齐，重试右边":"请看最右白键再试一次";
+        return;
+    }
+    preview=*keyboard;
+    calibration=Calibration::Preview;
+    feedback=0;
+    calibrationCursor.reset();
+    log(dwellMode?"Hand alignment preview dwell":"Hand alignment preview MIDI 100");
 }
 
 void Piarno::updateCalibration(const Rigid& right, bool triggerEdge) {
@@ -1385,6 +1475,18 @@ void Piarno::renderIntroHome() {
     }
     std::vector<scoreview::Caption> labels;
     scoreview::menuSurface(drawing,labels,view);
+    if(pointer.visible && !pointer.locked && std::abs(pointer.x)<390 && std::abs(pointer.y)<260) {
+        drawing.z=9;
+        drawing.oval(pointer.x,pointer.y,12,12,{12,38,68,246});
+        drawing.z=10;
+        drawing.oval(pointer.x,pointer.y,6,6,{242,251,255,255});
+        const int arcs=int(32*pointer.time/.75);
+        for(int j=0;j<arcs;++j) {
+            float t=j*.19634954f,u=t+.19634954f;
+            drawing.line(pointer.x+15*std::sin(t),pointer.y+15*std::cos(t),
+                         pointer.x+15*std::sin(u),pointer.y+15*std::cos(u),3.5f,{71,242,196,255});
+        }
+    }
     auto transform=translate(center)*rotate(rot);
     drawGlass(transform);
     for(const auto& l:labels) {
@@ -1434,9 +1536,10 @@ void Piarno::renderCalibration() {
                 !(checkedZones&2)?"再试中间白键，看黄光":
                 !(checkedZones&4)?"最后试右边白键，看黄光":"三处已弹，请核对蓝线";
             renderPanel("3 / 3    尺寸已锁定    核对蓝线",
-                {hint,"左摇杆移动    右摇杆转向升降",
-                 alignOnly?"对齐后按 A 保存":"对齐后按 A 开始"},
-                 "轻推一次移 1 毫米    X 重来    Y 黑键对齐    B 返回");
+                {hint,fingerAnchor?"抬起右手，先张开再捏合":"左摇杆移动    右摇杆转向升降",
+                 fingerAnchor?"拇指和食指捏住半秒":alignOnly?"对齐后按 A 保存":"对齐后按 A 开始"},
+                 fingerAnchor?"右食指捏合确认    右中指捏合重来    左食指捏合返回":
+                    "轻推一次移 1 毫米    X 重来    Y 黑键对齐    B 返回");
             return;
         }
         if (guided) {
@@ -1464,6 +1567,29 @@ void Piarno::renderCalibration() {
     const color yellow{255, 208, 50, 255};
     if (calibration == Calibration::FirstFront || calibration == Calibration::AlongFront) {
         const bool first = calibration == Calibration::FirstFront;
+        if(guided && calibrationMethod==CalibrationMethod::Corners && handGuide) {
+            if(!first) mark(frontAnchor,saved);
+            if(calibrationCursor) mark(*calibrationCursor,yellow);
+            std::string tip=first?"左手食指按一下最左白键":"右手食指按一下最右白键";
+            std::string help="按在前端正中，稍停再松开";
+            std::string state="看着指尖，其他手指放松";
+            if(dwellMode) {
+                tip=first?"左食指轻放最左白键":"右食指轻放最右白键";
+                help="伸出食指，其他手指弯曲";
+                state="前端正中停稳    "+std::to_string(int(tap.hold*100/.75))+"%";
+            } else if(!online) {
+                tip="未连接钢琴，可用停留对齐";
+                help="抬起右手，先张开再捏合";
+                state="拇指和食指捏住半秒";
+            } else if(tap.error==handinput::Tap::Error::Wrong) state="按错了，请只按边上的白键";
+            else if(tap.error==handinput::Tap::Error::Lost || !calibrationCursor)
+                state=first?"请露出左手食指再按":"请露出右手食指再按";
+            else if(tap.error==handinput::Tap::Error::Moving) state="按稳一点再试";
+            if(!calibrationError.empty() && tap.error==handinput::Tap::Error::None) state=calibrationError;
+            renderPanel(first?"1 / 3    真手对齐    左边":"2 / 3    真手对齐    右边",
+                {tip,help,state},"右中指捏合重来    左食指捏合返回    也可用手柄");
+            return;
+        }
         if (!first) {
             const auto keyboard = calibrationCursor ? previewAtFront(*calibrationCursor) : std::nullopt;
             if (keyboard) guide(*keyboard);
@@ -1560,7 +1686,7 @@ void Piarno::renderPanel(const std::string& title, std::initializer_list<std::st
     drawing.z=1;
     drawing.box(0,height*500-57,width*1000-56,1.2f,{174,216,250,134});
     if(introPage==IntroPage::Align && calibrationMethod==CalibrationMethod::Corners && calibration!=Calibration::Off)
-        scoreview::cornerDiagram(drawing,calibration==Calibration::FirstFront?1:calibration==Calibration::AlongFront?2:3);
+        scoreview::cornerDiagram(drawing,calibration==Calibration::FirstFront?1:calibration==Calibration::AlongFront?2:3,handGuide);
     drawGlass(translate(top-(height/2)*up+.005f*look)*basis);
     const auto start = top - (width / 2 - margin) * right;
     const color white{240, 248, 255, 255};

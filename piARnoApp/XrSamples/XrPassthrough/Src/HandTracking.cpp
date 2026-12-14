@@ -83,6 +83,22 @@ void HandTracking::update(XrSpace space, XrTime time) {
     }
 }
 
+std::optional<OVR::Vector3f> HandTracking::indexTip(bool left,bool pointing) const {
+    const auto& h=hands[left?0:1];
+    const auto& index=h.joints[XR_HAND_JOINT_INDEX_TIP_EXT];
+    if(!h.visible || !tracked(index)) return {};
+    const auto p=position(index);
+    if(!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) return {};
+    if(pointing) {
+        const auto& wrist=h.joints[XR_HAND_JOINT_WRIST_EXT];
+        const auto& middle=h.joints[XR_HAND_JOINT_MIDDLE_TIP_EXT];
+        if(!tracked(wrist) || !valid(middle)) return {};
+        auto w=position(wrist);
+        if((p-w).Length()<.12f || (p-w).Length()<(position(middle)-w).Length()+.035f) return {};
+    }
+    return p;
+}
+
 void HandTracking::pinchDistances(float minimumY,float (&out)[2][2]) const {
     for(int h=0;h<2;++h) {
         const auto& hand=hands[h];
