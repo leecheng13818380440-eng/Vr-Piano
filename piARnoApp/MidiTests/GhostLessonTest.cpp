@@ -270,6 +270,41 @@ void checkHistory(const std::string& directory, bool reload) {
 }
 
 int main(int argc, char** argv) {
+    {
+        Practice p;
+        auto& l=p.lesson;
+        l.practiceMode(true,true);
+        l.start(Exercise::Thumb);
+        assert(l.thumbCapture()==104.);
+        l.skipWatch();
+        assert(l.thumbCapture()==101.);
+        for(int onset:{104,111,118,126,133,140,146}) {
+            assert(l.approaching());
+            const auto before=l.thumbCapture();
+            p.frame(.1,{}, {},false);
+            assert(l.thumbCapture()==before);
+            p.frame(.25);
+            assert(*l.thumbCapture()>*before && *l.thumbCapture()<onset);
+            for(int i=0;i<25;i++)p.frame(.05);
+            assert(l.thumbCapture()==onset);
+            if(onset==126) {
+                assert(p.strike(63,1)->verdict==Verdict::WrongKey);
+                assert(l.thumbCapture()==126.);
+            }
+            auto hit=p.strike(l.target()->midi,l.target()->finger);
+            assert(hit && hit->verdict==Verdict::Match);
+        }
+        assert(!l.thumbCapture() && l.phase()==Phase::Complete);
+        l.start(Exercise::Thumb);
+        assert(l.restorePhrase(4) && l.thumbCapture()==123.);
+        l.seekPractice(3,Phase::Follow);
+        assert(l.thumbCapture()==126.);
+        l.beginFit();
+        assert(!l.thumbCapture());
+        l.start(Exercise::Scale);
+        assert(!l.thumbCapture());
+    }
+
     if (argc > 2) {
         checkHistory(argv[2], argc > 3);
         if (argc > 3) return 0;

@@ -1549,9 +1549,10 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
         log(std::string("Ghost phase=") + ghost::name(ghostLesson.phase()));
     target = ghostLesson.target();
     if(ghostLesson.rhythm.click) engine->sound.click();
-    if(target && ghostLesson.exercise()==ghost::Exercise::Thumb && ghostLesson.phase()==ghost::Phase::Watch &&
-       !studySource.frames.empty() && (ready || lessonPaused)) {
-        studySource.cursor=ghost::thumbFrame(ghostLesson.step(),ghostLesson.scoreElapsed()/ghostLesson.duration());
+    if(auto frame=ghostLesson.thumbCapture(); frame && !studySource.frames.empty() && (ready || lessonPaused)) {
+        studySource.cursor=*frame;
+        const bool following=ghostLesson.phase()==ghost::Phase::Follow;
+        if(phase!=ghostLesson.phase() && following) log("S105 thumb follow start");
         hands.recital=hands.study105=true;
         hands.simulated=hands.liveMoon=false;
         hands.teacherMask=2;
@@ -1560,8 +1561,9 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
         hands.trailLength=1;
         for(int j=0;j<26;++j) hands.performance[1][j]=hands.skinModel.Transform(studySource.joint(1,j));
         hands.trail[1][0]=hands.performance[1][1];
-        hands.pressedDigits[1]=1u<<(target->finger-1);
-        hands.fingerLight[1]=studySource.fingerLight(1);
+        hands.pressedDigits[1]=following && ghostLesson.approaching()?0u:1u<<(target->finger-1);
+        // Suppress neighbouring recorded notes while waiting for a single key.
+        hands.fingerLight[1]=studySource.fingerLight(1,following);
     }
     demo.side = (ready || lessonPaused) && target && !ghostLesson.reading() && !ghostLesson.timed() ? ghostLesson.demoSide() : 0;
     demo.finger = demo.side ? target->finger : 0;

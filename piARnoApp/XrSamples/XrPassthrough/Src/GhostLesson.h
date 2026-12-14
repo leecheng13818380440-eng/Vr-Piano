@@ -419,6 +419,19 @@ public:
     bool timed() const {return pulse() && phase_==Phase::Follow;}
     double scoreLead() const {if(timed()) return 3.;return continuous_ && !fit && phase_==Phase::Follow ? secondsPerNote : 0.;}
     bool approaching() const {return travel_>0.;}
+    // S105 is recorded for the seven-note thumb crossing only. Derive the
+    // cursor from lesson time so pauses, retries and seeks never drift.
+    std::optional<double> thumbCapture() const {
+        if(fit || exercise_!=Exercise::Thumb || !target())return {};
+        if(phase_==Phase::Watch)return thumbFrame(step_,elapsed_/duration());
+        const double onset=thumbFrame(step_,0);
+        if(!approaching())return onset;
+        // Use just the pickup before the first note of a phrase.
+        const bool pickup=step_==firstShown();
+        const double from=pickup?onset-3:thumbFrame(step_-1,0);
+        const double span=pickup?scoreLead():scoreDuration(step_-1);
+        return from+(onset-from)*std::clamp(1.-travel_/span,0.,1.);
+    }
     double scoreElapsed() const {if(timed()) return rhythm.t-elapsedBeat();return phase_==Phase::Watch?elapsed_:-travel_;}
     double elapsedBeat() const {
         double start=0;
