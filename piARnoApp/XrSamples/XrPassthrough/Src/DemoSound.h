@@ -1,5 +1,7 @@
 #pragma once
 #include "GrandPiano.h"
+#include <atomic>
+#include <cmath>
 #include <aaudio/AAudio.h>
 #include <android/asset_manager.h>
 #include <android/log.h>
@@ -9,8 +11,17 @@ class DemoSound {
     AAudioStream* stream=nullptr;
     bool loaded=false, active=false;
     int strikes=0;
+    std::atomic<bool> requested{false};
+    int remaining=0;
     static aaudio_data_callback_result_t fill(AAudioStream*,void* user,void* out,int32_t n) {
-        static_cast<DemoSound*>(user)->piano.render(static_cast<float*>(out),n);
+        auto& self=*static_cast<DemoSound*>(user);
+        auto samples=static_cast<float*>(out);
+        self.piano.render(samples,n);
+        if(self.requested.exchange(false)) self.remaining=1440;
+        for(int i=0;i<n && self.remaining>0;++i,--self.remaining) {
+            float a=self.remaining/1440.f;
+            samples[i]+=.045f*a*a*std::sin((1440-self.remaining)*.126f);
+        }
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
     void open() {
@@ -51,6 +62,7 @@ public:
         if(loaded) open();
         else __android_log_print(ANDROID_LOG_ERROR,"PianoSound","Missing grand samples");
     }
+    void click() { if(stream) requested=true; }
     void finger(int key,float pressure) {
         if(begin()) strikes+=piano.finger(key,pressure);
     }

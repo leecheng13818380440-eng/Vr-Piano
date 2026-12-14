@@ -265,7 +265,7 @@ void Piarno::update() {
         dt,distances);
     using G=practice::Gesture;
     if(gesture!=G::None) log("Pinch action="+std::to_string(int(gesture)));
-    if(!freeGesture) playEdge|=gesture==G::Accept;
+    if(!freeGesture && !homeGesture) playEdge|=gesture==G::Accept;
     if(pausedGesture && gesture==G::Next) yEdge=true;
     if(!homeGesture) pointer.clear();
     flipEdge|=gesture==G::Back;
@@ -353,20 +353,31 @@ void Piarno::update() {
         const auto prevPage=menu.page;
         const int prevRow=menu.row;
         const int move=gesture==G::Next?1:gesture==G::Previous?-1:menu.navigate(scene->rightStick.x,scene->rightStick.y,focused);
-        if(focused && !windowMoving && window.valid && handsFree && !move && !flipEdge && !playEdge && gesture==G::None &&
-           gestures.quiet<=0 && prevPage!=PianoMenu::Page::History) {
+        const bool confirm=gesture==G::Accept;
+        if(focused && !windowMoving && window.valid && handsFree && !move && !flipEdge && !playEdge &&
+           (gesture==G::None || confirm) && (gestures.quiet<=0 || confirm) && prevPage!=PianoMenu::Page::History) {
             const auto inverse=(translate(window.center)*rotate(window.rotation)).InvertedHomogeneousTransform();
-            auto point=engine->hands.indexTip(false,true);
-            if(point) point=inverse.Transform(*point);
+            auto tip=[&](bool left) -> handinput::Point {
+                auto p=engine->hands.indexTip(left,false);
+                if(!p) return {};
+                auto q=inverse.Transform(*p);
+                if(q.z>.105f && (left || !engine->hands.indexTip(false,true))) return {};
+                return q;
+            };
             const int count=menu.size(int(lessons.size())+3,0,extraSongs(),studies());
             const int visible=std::min(count,5);
-            const int hit=pointer.tick(point,prevPage==PianoMenu::Page::Home,
+            bool pinching=distances[1][0]>=0 && distances[1][0]<.044f;
+            const int hit=pointer.tick(tip(false),tip(true),prevPage==PianoMenu::Page::Home,
                 prevPage==PianoMenu::Page::Shows || prevPage==PianoMenu::Page::Songs,
-                std::clamp(menu.row-2,0,count-visible),visible,dt,inverse.Transform(head));
-            if(hit>=0 && hit<count) {
-                menu.row=hit;
-                playEdge=true;
-                log("Hand menu selected row="+std::to_string(hit));
+                std::clamp(menu.row-2,0,count-visible),visible,dt,inverse.Transform(head),
+                handinput::Pointer::size(window.distance),pinching,confirm);
+            if(hit>=0) {
+                if(hit==handinput::Pointer::Back) flipEdge=true;
+                else if(hit==handinput::Pointer::Play) playEdge=true;
+                else if(hit<count) {menu.row=hit;playEdge=true;}
+                gestures.quiet=.35;
+                engine->sound.click();
+                log(std::string(confirm?"Menu pinch ":"Menu touch ")+std::to_string(hit));
             }
         } else pointer.clear();
         auto action=menu.update(move,focused && playEdge,focused && flipEdge,
@@ -1490,22 +1501,30 @@ void Piarno::renderIntroHome() {
         drawing.z=8;
         drawing.card(0,-280,120,9,4,{94,243,227,248});
     }
-    if(pointer.visible && !pointer.locked && std::abs(pointer.x)<390 && std::abs(pointer.y)<260) {
-        drawing.z=9;
-        drawing.oval(pointer.x,pointer.y,12,12,{12,38,68,246});
-        drawing.z=10;
-        drawing.oval(pointer.x,pointer.y,6,6,{242,251,255,255});
-        const int arcs=int(32*pointer.time/.75);
-        for(int j=0;j<arcs;++j) {
-            float t=j*.19634954f,u=t+.19634954f;
-            drawing.line(pointer.x+15*std::sin(t),pointer.y+15*std::cos(t),
-                         pointer.x+15*std::sin(u),pointer.y+15*std::cos(u),3.5f,{71,242,196,255});
+    if(pointer.visible && std::abs(pointer.x)<395 && std::abs(pointer.y)<267) {
+        if(pointer.target>=0) {
+            const auto b=pointer.box;
+            const float down=pointer.pressure;
+            drawing.z=7;
+            drawing.card(b.x,b.y,b.w-8-down*12,b.h-6-down*7,16,
+                {91,232,255,uint8_t(38+down*58)});
+            drawing.z=8;
+            drawing.card(b.x,b.y-b.h*.5f+6+down*4,b.w*.38f,4,2,{122,247,242,245});
+            for(auto& label:labels)
+                if(std::abs(label.x-b.x)<b.w*.5f && std::abs(label.y-b.y)<b.h*.5f)
+                    label.y-=down*4;
         }
+        drawing.z=9;
+        const float radius=pointer.nearby?15-pointer.pressure*6:11;
+        drawing.oval(pointer.x,pointer.y,radius,radius,{12,38,68,246});
+        drawing.z=10;
+        drawing.oval(pointer.x,pointer.y,radius-4,radius-4,{177,251,255,255});
     }
-    auto transform=translate(center)*rotate(rot);
+    const float factor=handinput::Pointer::size(window.distance);
+    auto transform=translate(center)*rotate(rot)*scale({factor,factor,factor});
     drawGlass(transform);
     for(const auto& l:labels) {
-        const float size=l.size*.001f;
+        const float size=l.size*.001f*factor;
         const vec3 pos=transform.Transform({l.x*.001f,(l.y-(l.centered?0:.36f*l.size))*.001f,.007f});
         engine->renderText(l.text,pos,{size,size,size},rot,
                            {l.ink[0],l.ink[1],l.ink[2],l.ink[3]},l.centered);
@@ -1696,7 +1715,7 @@ void Piarno::renderPanel(const std::string& title, std::initializer_list<std::st
     constexpr float width = .65f, margin = .026f, row = .034f;
     const float height = .096f + row * lines.size();
     const float topOffset = introPage == IntroPage::Home ? height / 2 : .235f;
-    const auto top = anchored?window.center+(height*.5f+(introPage==IntroPage::Align?.14f:0.f))*up:
+    const auto top = anchored?window.center+basis.Transform(vec3{0,0,-std::max(0.f,.94f-window.distance)})+(height*.5f+(introPage==IntroPage::Align?.14f:0.f))*up:
         scene->headPosition + .72f * look + topOffset * up;
     drawing.clear();
     drawing.slate(width*1000,height*1000,25);

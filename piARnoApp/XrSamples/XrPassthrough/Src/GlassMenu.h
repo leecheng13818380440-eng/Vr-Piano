@@ -368,7 +368,7 @@ inline void librarySurface(Drawing& d,std::vector<Caption>& labels,const MenuVie
     }
     d.z=1;
     d.box(0,-211,708,1,{205,228,255,106});
-    text("指向停留    中指捏合翻页",-352,-238,15,soft,false);
+    text("轻点选择    中指捏合翻页",-352,-238,15,soft,false);
     if(item.record) text("Y  查看上次记录",0,-238,17,mint);
     text("B  返回",309,-238,17,white);
 }
@@ -395,7 +395,7 @@ inline void menuSurface(Drawing& d,std::vector<Caption>& labels,const MenuView& 
     text(menu.status,239,top-48,17,white,true);
     if(menu.home && menu.rows.size()==5) {
         dashboard(d,labels,menu);
-        text("右食指指向停留    双手捏合移动    按右摇杆居中",-303,-240,15,soft);
+        text("食指轻点    远处指向捏合    双手捏合移动",-303,-240,15,soft);
         text("A  确认",265,-240,17,white,true);
         return;
     }
@@ -433,7 +433,7 @@ inline void menuSurface(Drawing& d,std::vector<Caption>& labels,const MenuView& 
     }
     d.z=1;
     d.box(0,-top+59,606,1,{166,212,255,95});
-    text("右摇杆上下选择",-303,-top+31,17,soft);
+    text("轻点选择",-303,-top+31,17,soft);
     text(menu.home?"A  确认":"B  返回",269,-top+31,17,white,true);
     if(menu.count>int(menu.rows.size()))
         text(std::to_string(menu.selected+1)+" / "+std::to_string(menu.count),0,-top+31,16,soft,true);

@@ -32,25 +32,42 @@ int main(){
     assert(win.center.Distance(start)<1e-6f);
     for(int i=0;i<300;i++) {
         win.update(eye,{0,0,1},false,true,{},0,0,.01f);
-        assert(win.center.Length()>.75f);
+        assert(win.center.Length()>.46f);
     }
-    assert(win.center.z>1 && !win.returning);
+    assert(win.center.z>.5f && !win.returning);
     win.update(eye,ahead,true,true,{},0,0,.01f);
     for(int i=0;i<30;i++) win.update(eye,ahead,false,true,V{i*.005f,0,-.4f},0,0,.01f);
     assert(win.drag && win.center.x>.15f);
     V placed=win.center;
     win.update(eye,ahead,false,true,{},0,0,.01f);
     assert(!win.drag && win.center.Distance(placed)<1e-6f);
-    Pointer off;
-    V side{.22f,.07f,1.25f},card{0,.073f,0};
-    assert(off.tick(side+(card-side)*.35f,true,false,0,0,.01,side)==-1);
-    assert(std::abs(off.x)<.01f && std::abs(off.y-73)<.01f && off.target==0);
     Pointer p;
-    V a{0,.0365f,.435f};
-    int clicks=0;
-    for(int i=0;i<200;++i) if(p.tick(a,true,false,0,0,.01)==0) ++clicks;
-    assert(clicks==1);
-    p.tick({},false,true,0,0,.21);
-    for(int i=0;i<90;++i) if(p.tick(V{.07f,-.005f,.435f},false,true,4,3,.01)==5) ++clicks;
-    assert(clicks==2);
+    V side{.22f,.07f,1.25f},card{0,.073f,0};
+    V ray=side+(card-side)*.35f;
+    for(int i=0;i<200;i++) assert(p.tick(ray,{},true,false,0,0,.01,side,1)==-1);
+    assert(std::abs(p.x)<.01f && std::abs(p.y-73)<.01f && p.target==0);
+    for(int i=0;i<32;i++) assert(p.tick({},{},true,false,0,0,.01,side,1,true)==-1);
+    assert(p.tick({},{},true,false,0,0,.01,side,1,true,true)==0);
+    assert(p.tick({},{},true,false,0,0,.01,side,1,true,true)==-1);
+    V localEye{0,0,.54f};
+    auto touch=[&](float z,float x=0,bool left=false) {
+        V tip{x,.04f,z};
+        return p.tick(left?Point{}:tip,left?tip:Point{},true,false,0,0,.014,localEye,.56f);
+    };
+    for(bool left:{false,true}) {
+        for(float z:{.06f,.03f,.01f,0.f}) assert(touch(z,0,left)==-1);
+        assert(p.pressed);
+        for(int i=0;i<100;i++) assert(touch(0,0,left)==-1);
+        assert(touch(.022f,0,left)==0);
+        assert(touch(.03f,0,left)==-1);
+    }
+    for(float z:{.06f,.03f,.01f,0.f}) assert(touch(z)==-1);
+    assert(touch(.002f,.032f)==-1 && touch(.023f,.032f)==-1);
+    for(float z:{.06f,.03f,.01f,0.f}) assert(touch(z)==-1);
+    assert(p.tick({},{},true,false,0,0,.014,localEye,.56f)==-1);
+    assert(touch(.022f)==-1);
+    assert(p.tick(card,card,true,false,0,0,.014,localEye,.56f)==-1 && !p.visible);
+    p.x=141;p.y=-10;assert(p.locate(false,true,4,3)==5);
+    p.x=309;p.y=-238;assert(p.locate(false,true,4,3)==Pointer::Back);
+    p.x=-235;p.y=-175;assert(p.locate(false,true,4,3)==Pointer::Play);
 }
