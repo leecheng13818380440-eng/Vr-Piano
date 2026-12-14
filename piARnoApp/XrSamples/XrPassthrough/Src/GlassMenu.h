@@ -11,6 +11,11 @@ struct MenuRow {
     float progress=-1;
     int cover=0;
     bool record=false;
+    bool operator==(const MenuRow& v) const {
+        return title==v.title && subtitle==v.subtitle && action==v.action &&
+            icon==v.icon && enabled==v.enabled && progress==v.progress &&
+            cover==v.cover && record==v.record;
+    }
 };
 struct MenuView {
     std::string title,status;
@@ -19,6 +24,11 @@ struct MenuView {
     bool home=false,connected=false,library=false;
     std::string lessonTag;
     float shift=0;
+    bool operator==(const MenuView& v) const {
+        return first==v.first && count==v.count && selected==v.selected &&
+            shift==v.shift && home==v.home && library==v.library && connected==v.connected &&
+            title==v.title && status==v.status && lessonTag==v.lessonTag && rows==v.rows;
+    }
 };
 struct Caption {
     std::string text;
@@ -453,4 +463,17 @@ inline void menuSurface(Drawing& d,std::vector<Caption>& labels,const MenuView& 
     if(menu.count>int(menu.rows.size()))
         text(std::to_string(menu.selected+1)+" / "+std::to_string(menu.count),0,-top+31,16,soft,true);
 }
+
+// Pointer motion and the panel's world transform never invalidate the artwork.
+struct MenuCache {
+    bool valid=false;
+    MenuView last;
+    std::vector<Caption> labels;
+    bool update(const MenuView& view,Drawing& scratch) {
+        if(valid && view==last) return false;
+        last=view;valid=true;
+        menuSurface(scratch,labels,last);
+        return true;
+    }
+};
 }

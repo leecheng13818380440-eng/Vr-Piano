@@ -1,4 +1,5 @@
 #pragma once
+#include "TouchDepth.h"
 #include <algorithm>
 #include <cmath>
 #include <optional>
@@ -41,9 +42,9 @@ struct Dock {
         if(owner!=int(l) || hover!=Resume) release();
         owner=int(l);hover=Resume;
         float z=(l?left:right)->z;
-        if(z>.028f) armed=true;
-        if(armed && z<.005f) held=Resume;
-        if(held && z>.018f) {release();return true;}
+        if(z>practice::TouchDepth::approach) armed=true;
+        if(armed && z<practice::TouchDepth::press) held=Resume;
+        if(held && z>practice::TouchDepth::lift) {release();return true;}
         return false;
     }
     Action tick(Tip left,Tip right) {
@@ -64,10 +65,10 @@ struct Dock {
         if(hover!=hit) armed=false;
         hover=hit;
         if(!hit) return None;
-        if(p.z>.026f) armed=true;
-        if(!held && armed && p.z<=.005f) held=hit;
+        if(p.z>practice::TouchDepth::approach) armed=true;
+        if(!held && armed && p.z<=practice::TouchDepth::press) held=hit;
         if(!held) return None;
-        if(p.z>.017f) {release();return Action(hit);}
+        if(p.z>practice::TouchDepth::lift) {release();return Action(hit);}
         return held==Track?Track:None;
     }
 };

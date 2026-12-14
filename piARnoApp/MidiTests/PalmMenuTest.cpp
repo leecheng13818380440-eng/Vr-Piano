@@ -25,6 +25,8 @@ int main() {
     assert(!q.settings);
     assert(tap(3)==Q::None && q.pending==Q::Restart);
     tick(true,310);assert(!q.pending);
+    assert(tap(4)==Q::None);
+    tick(false,2);tick(true,2);
     assert(tap(4)==Q::None && tap(4)==Q::Align && !q.open);
     tick(true,80);assert(!q.open);
     tick(false,20);tick(true,42);assert(q.open);

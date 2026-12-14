@@ -15,6 +15,7 @@
 #include "PianoLeap.h"
 #include "MoonPractice.h"
 #include "PerformanceScore.h"
+#include "GlassMenu.h"
 #include "PianoMenu.h"
 #include "PracticeGesture.h"
 #include "Alignment.h"
@@ -84,7 +85,8 @@ public:
 
     //run once per frame to render
     void render();
-    bool showTrackedHands() const { return introPage!=IntroPage::Home && !palm.open; }
+    bool showTrackedHands() const { return introPage!=IntroPage::Home && !palm.open &&
+            !(dock.owner>=0 && (introPage==IntroPage::Lesson?lessonPaused:introPage==IntroPage::Leap && leap->paused)); }
 
 private:
     //internal helpers
@@ -193,6 +195,7 @@ private:
     bool touchDock();
     scoreview::Timeline recitalScore, lessonScore, fileScore;
     scoreview::Drawing drawing;
+    scoreview::MenuCache menuCache;
     void drawGlass(const mat4& model);
     void renderScore(const scoreview::Timeline& music, double now, const std::string& heading,
                      const std::string& footer, bool waterfall=true, color footerColor={135,242,220,255});

@@ -53,6 +53,29 @@ int main(int argc,char** argv) {
         {"04  右手 小脚印 下半段","右手听清长音再换指","对齐",1,true,-1,5},
         {"05  右手 小脚印 整曲","连起两句    中间不停","对齐",1,true,-1,5}},0,10,0,false,true};
     songs.library=true;
+    MenuCache cache;
+    Drawing scratch;
+    assert(cache.update(home,scratch) && !scratch.indices.empty());
+    scratch.clear();
+    for(int frame=0;frame<720;++frame) assert(!cache.update(home,scratch));
+    assert(scratch.indices.empty() && !cache.labels.empty());
+    auto changed=home;
+    changed.connected=!changed.connected;
+    assert(cache.update(changed,scratch));
+    changed.status="断开";
+    assert(cache.update(changed,scratch));
+    assert(cache.update(songs,scratch));
+    changed=songs;
+    changed.rows.front().progress=.33f;
+    assert(cache.update(changed,scratch));
+    changed.rows.back().enabled=false;
+    assert(cache.update(changed,scratch));
+    changed.selected=1;
+    assert(cache.update(changed,scratch));
+    changed.shift=11;
+    assert(cache.update(changed,scratch));
+    assert(!cache.update(changed,scratch));
+    assert(cache.update(songs,scratch));
     Drawing d;
     std::vector<Caption> labels;
     for(auto* view:{&home,&songs}) for(int row=0;row<5;++row) {

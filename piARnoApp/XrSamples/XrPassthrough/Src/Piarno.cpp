@@ -82,6 +82,7 @@ void Piarno::saveDuet() {
 }
 
 void Piarno::init(const char* dataPath) {
+    menuCache.valid=false;
     lessons=study::courses(ghostLesson.hasScore(),ghostLesson.hasStar(),ghostLesson.hasTigers());
     introExercise=lessons.front();
     log("Menu home: ghost demo, guided songs, more");
@@ -257,7 +258,10 @@ void Piarno::update() {
         scene->originChanges.empty() && picker.preview<0 && (basicGesture || replayGesture || playingGesture);
     const auto quick=updatePalm(canOpen,!frame.changes.empty() || frame.reset,dt);
     const bool palmBusy=palmWasOpen || palm.open || palm.raised>0 || palm.blocked;
-    if(palmWasOpen && !palm.open) gestures.quiet=.38;
+    if(palmWasOpen && !palm.open) {
+        gestures.quiet=.38;
+        dock.release();
+    }
     handinput::Point midpoint;
     const int previousGrip=grip.mode;
     if(homeGesture && focused && window.valid && handsFree && gestures.quiet<=0 &&
@@ -799,7 +803,7 @@ void Piarno::update() {
     if (introPage==IntroPage::Leap) {
         if(moonPractice.enabled && (!focused || aligning || !placed))
             moonPractice.resetInput();
-        if (placed && focused && !aligning) {
+        if (placed && focused && !aligning && !palm.open) {
             if(duetWatch && leap->gap() && !leap->paused) {
                 dock={};
                 duetWatch=false;
@@ -876,7 +880,7 @@ void Piarno::update() {
             }
         }
     } else if (ghostLesson.active()) {
-        const bool ready = keyboardAligned && scene->headValid && scene->practiceVisible && !aligning;
+        const bool ready = keyboardAligned && scene->headValid && scene->practiceVisible && !aligning && !palm.open;
         const double speed=ghostLesson.phase()==ghost::Phase::Watch ? (lessonRate==0?.25:lessonRate==1?.5:1.) : 1.;
         if(lessonPaused) feedback=0;
         updateGhost(nowSeconds, dt*speed, ready && !lessonPaused, frame.reset || placementChanged || lessonPaused, frame.changes);
@@ -904,7 +908,7 @@ void Piarno::update() {
     }
 
     auto& sound=engine->sound;
-    if (!focused || aligning) sound.mute();
+    if (!focused || aligning || palm.open) sound.mute();
     else if (introPage==IntroPage::Leap) {
         if (moonPractice.enabled || !placed || leap->paused || leap->gap()) sound.mute();
     } else if (ghostLesson.active()) {
@@ -1585,15 +1589,19 @@ void Piarno::renderIntroHome() {
         const bool available=!((shows && showIndex==1 && chopinClip.frames.empty()) || ((shows || (home && suggested<0)) && showIndex==0 && liveClip.frames.empty()));
         view.rows.push_back({name,detail,verb,icon,available,progress,cover,record});
     }
-    std::vector<scoreview::Caption> labels;
-    scoreview::menuSurface(drawing,labels,view);
+    auto& panel=*engine->getGeometry(Mesh::menuPanel);
+    if(menuCache.update(view,drawing)) {
+        panel.updateVertices(drawing.vertices);
+        panel.updateColors(drawing.colors);
+        panel.updateIndices(drawing.indices);
+    }
+    drawing.clear();
     const float handleY=handinput::Grip::bar(menu.page==PianoMenu::Page::More);
     drawing.z=8;
     drawing.card(0,handleY,192,32,16,{15,36,58,208});
     drawing.z=9;
     drawing.card(0,handleY,window.drag?144:116,9,4,window.drag?scoreview::Ink{94,243,227,255}:scoreview::Ink{220,235,255,242});
-    if(grip.mode==3) labels.push_back({std::to_string(int(std::round(grip.zoom*100)))+"%",
-        148,handleY,20,{196,249,255,255},true});
+
     if(pointer.visible && std::abs(pointer.x)<395 && std::abs(pointer.y)<267) {
         if(pointer.target>=0) {
             const auto b=pointer.box;
@@ -1603,9 +1611,7 @@ void Piarno::renderIntroHome() {
                 {91,232,255,uint8_t(38+down*58)});
             drawing.z=8;
             drawing.card(b.x,b.y-b.h*.5f+6+down*4,b.w*.38f,4,2,{122,247,242,245});
-            for(auto& label:labels)
-                if(std::abs(label.x-b.x)<b.w*.5f && std::abs(label.y-b.y)<b.h*.5f)
-                    label.y-=down*4;
+
         }
         drawing.z=9;
         const float radius=pointer.nearby?15-pointer.pressure*6:11;
@@ -1615,10 +1621,20 @@ void Piarno::renderIntroHome() {
     }
     const float factor=menuScale();
     auto transform=translate(center)*rotate(rot)*scale({factor,factor,factor});
+    glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+    panel.render(transform);
     drawGlass(transform);
-    for(const auto& l:labels) {
+    if(grip.mode==3) {
+        const float sz=.020f*factor;
+        engine->renderText(std::to_string(int(std::round(grip.zoom*100)))+"%",
+            transform.Transform({.148f,handleY*.001f,.007f}),{sz,sz,sz},rot,{196,249,255,255},true);
+    }
+    for(const auto& l:menuCache.labels) {
         const float size=l.size*.001f*factor;
-        const vec3 pos=transform.Transform({l.x*.001f,(l.y-(l.centered?0:.36f*l.size))*.001f,.007f});
+        const auto& b=pointer.box;
+        const float press=pointer.visible && pointer.target>=0 && std::abs(l.x-b.x)<b.w*.5f &&
+            std::abs(l.y-b.y)<b.h*.5f?pointer.pressure*4:0.f;
+        const vec3 pos=transform.Transform({l.x*.001f,(l.y-press-(l.centered?0:.36f*l.size))*.001f,.007f});
         engine->renderText(l.text,pos,{size,size,size},rot,
                            {l.ink[0],l.ink[1],l.ink[2],l.ink[3]},l.centered);
     }
@@ -2165,6 +2181,10 @@ practice::PalmMenu::Action Piarno::updatePalm(bool active,bool midi,double dt) {
     engine->sound.click();
     log("Palm action="+std::to_string(action));
     auto& layers=engine->hands.blend;
+    if(action==Q::Display && introPage==IntroPage::Leap && !moonPractice.enabled) {
+        palm.settings=false;
+        leap->rate=(leap->rate+1)%3;
+    }
     if(action==Q::Layer) layers.selected=(layers.selected+1)%4;
     if(action==Q::Minus || action==Q::Plus || action==Q::Reset) {
         auto& level=layers.channel(layers.selected);
@@ -2186,8 +2206,9 @@ void Piarno::renderPalm() {
     const bool finished=basic?ghostLesson.phase()==ghost::Phase::Complete:moonPractice.enabled?moonPractice.done():leap->gap();
     const auto& layers=engine->hands.blend;
     const char* play=finished?"再练一次":(basic?lessonPaused:leap->paused)?"继续":"暂停";
-    const char* staff=!basic && !moonPractice.enabled?"示范常显":showStaff?"收起谱面":"展开谱面";
-    const char* names[]={play,"显示设置","回首页","重新开始","重新对齐","收起",
+    const char* staff=showStaff?"收起谱面":"展开谱面";
+    const char* display=basic || moonPractice.enabled?"显示设置":leap->rate==0?"速 0.25x":leap->rate==1?"速 0.5x":"速 1x";
+    const char* names[]={play,display,"回首页","重新开始","重新对齐","收起",
         "切换图层","淡 5%","浓 5%",staff,"恢复默认","返回"};
     const auto model=translate(palm.center)*rotate(palm.rotation);
     drawing.clear();
@@ -2209,7 +2230,7 @@ void Piarno::renderPalm() {
         engine->renderText(text,model.Transform({x*.001f,y*.001f,.007f}),{size,size,size},palm.rotation,c,true);
     };
     std::string title=palm.settings?std::string(scoreview::layerName(layers.selected))+"    "+std::to_string(layers.current().percent)+"%":
-        palm.pending?"再点一次确认    放下左手取消":"快捷操作    放下左手收起";
+        palm.pending?"再点一次确认    放下左手取消":"快捷菜单    放下左手收起";
     caption(title,0,68,.016f,{133,244,231,255});
     for(int i=0;i<6;i++) caption(palm.pending==base+i?"确认":names[base+i-1],
         Q::x(i),Q::y(i),.016f,{248,252,255,255});
@@ -2303,9 +2324,10 @@ void Piarno::renderDock() {
         drawing.card(px,0,56,56,24,dock.hover?scoreview::Ink{36,137,157,235}:scoreview::Ink{13,35,60,178});
         drawing.z=2;
         for(float x:{px-6,px+6}) drawing.card(x,0,6,22,2,{227,249,255,240});
-        if(dock.looping()) drawing.card(px-91,0,112,38,18,{15,45,65,211});
+        const bool hint=dock.looping() || dock.hover;
+        if(hint) drawing.card(px-91,0,112,38,18,{15,45,65,211});
         drawGlass(board);
-        if(dock.looping()) label("循环  第 "+std::to_string(dock.rounds+1)+" 轮",px-91,0,.014f,mint);
+        if(hint) label(dock.looping()?"循环  第 "+std::to_string(dock.rounds+1)+" 轮":"左掌朝向自己",px-91,0,.014f,mint);
         return;
     }
     drawing.slate(486,132,25);
@@ -2327,6 +2349,10 @@ void Piarno::renderDock() {
             dock.hover==j?scoreview::Ink{49,135,167,255}:selected || j==D::Resume?
             scoreview::Ink{13,119,116,255}:scoreview::Ink{44,70,101,246});
     }
+    if(dock.owner>=0) {
+        drawing.z=12;
+        drawing.oval(dock.x,dock.y,6,6,{255,218,129,255});
+    }
     drawGlass(board);
     label(point(i)+" / "+point(n-1),-152,44,.015f,white);
     std::string tip=dock.looping()?"循环 "+point(dock.a)+" - "+point(dock.b):
@@ -2335,11 +2361,7 @@ void Piarno::renderDock() {
     label(dock.segment?"分段练习":basic && ghostLesson.phase()==ghost::Phase::Follow?"示范调速":"已暂停",178,44,.014f,white);
     const char* names[]={demo?"-0.5s":"上一个","起点","终点","清除",rate==0?"0.25x":rate==1?"0.5x":"1x",demo?"+0.5s":"下一个","继续"};
     for(int j=D::Previous;j<=D::Resume;++j) label(names[j-D::Previous],D::column(j),-34,.015f,white);
-    if(dock.owner>=0) {
-        drawing.clear();drawing.z=12;
-        drawing.oval(dock.x,dock.y,6,6,{255,218,129,255});
-        drawGlass(board);
-    }
+
 }
 
 void Piarno::renderLeap() {

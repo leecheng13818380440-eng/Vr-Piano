@@ -33,6 +33,7 @@ enum class Mesh : size_t {
     scorePanel,
     keyGuides,
     keyFaces,
+    menuPanel,
     NUM
 };
 

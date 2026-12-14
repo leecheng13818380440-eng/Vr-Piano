@@ -1,4 +1,5 @@
 #pragma once
+#include "TouchDepth.h"
 #include "Alignment.h"
 #include "WaitGate.h"
 #include <array>
@@ -183,7 +184,7 @@ struct Scroll {
                 bool consumed=moving;clear();return consumed;
             }
             float y=tip->y*1000/scale;
-            if(tip->z>.018f) {
+            if(tip->z>practice::TouchDepth::lift) {
                 owner=-1;
                 if(!moving) return std::abs(y-origin)*scale>=10;
             } else {
@@ -279,11 +280,11 @@ struct Pointer {
         if(!direct) return -1;
         if(pressed) {
             if(std::hypot(x-contactX,y-contactY)*scale>20) {armed=pressed=false;return -1;}
-            if(p.z>.018f) {clear();return hit;}
+            if(p.z>practice::TouchDepth::lift) {clear();return hit;}
         }
-        if(p.z>.029f) armed=true;
+        if(p.z>practice::TouchDepth::approach) armed=true;
         pressure=armed?std::clamp((.024f-p.z)/.024f,0.f,1.f):0.f;
-        if(armed && !pressed && p.z<=.004f && hover>=.035) {
+        if(armed && !pressed && p.z<=practice::TouchDepth::press && hover>=.035) {
             pressed=true;contactX=x;contactY=y;
         }
         return -1;

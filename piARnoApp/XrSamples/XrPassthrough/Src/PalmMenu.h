@@ -1,4 +1,5 @@
 #pragma once
+#include "TouchDepth.h"
 #include "OVR_Math.h"
 #include <optional>
 #include <cmath>
@@ -30,7 +31,7 @@ struct PalmMenu {
         quiet=midi?.56:std::max(0.,quiet-dt);
         if(!active || quiet>0 || dt<=0 || dt>.1) {hide(false);lost=0;return false;}
         if(!palm) {
-            lost+=dt;release();raised=0;
+            lost+=dt;release();raised=0;pending=None;timeout=0;
             if(lost>=.16) hide(false);
             return false;
         }
@@ -54,9 +55,9 @@ struct PalmMenu {
         else cursor.reset();
         hover=hit;
         if(hit==None) return None;
-        if(tip->z>.029f) armed=true;
-        if(armed && tip->z<.005f) pressed=hit;
-        if(!pressed || tip->z<.018f) return None;
+        if(tip->z>practice::TouchDepth::approach) armed=true;
+        if(armed && tip->z<practice::TouchDepth::press) pressed=hit;
+        if(!pressed || tip->z<=practice::TouchDepth::lift) return None;
         release();
         if((hit==Restart || hit==Align) && pending!=hit) {
             pending=hit;timeout=3;return None;
