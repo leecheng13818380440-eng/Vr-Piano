@@ -17,7 +17,7 @@ PADDING = 3
 
 def build(source, output):
     available = {chr(code) for code in range(32, 127)}
-    for filename in ("Piarno.cpp", "Piarno.h", "GlassMenu.h", "MoonPractice.h", "PracticeReview.h", "StudyPath.h"):
+    for filename in ("Piarno.cpp", "Piarno.h", "GlassMenu.h", "MoonPractice.h", "PracticeReview.h", "StudyPath.h", "Duet.h"):
         text = (ROOT / "Src" / filename).read_text(encoding="utf-8")
         available.update(char for char in text if not char.isascii() and not char.isspace())
 

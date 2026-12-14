@@ -70,6 +70,7 @@ public:
     void init(const char* dataPath);
     void openMoonProgress(const char* folder);
     bool loadLeap(const std::string& text) { return chopinClip.load(text); }
+    bool loadStudy(const void* data,size_t bytes) {return studySource.loadStudy(data,bytes);}
     bool loadMoon(const void* data,size_t bytes) { return liveClip.loadMoon(data,bytes); }
     bool loadStar(const std::string& bytes) { return ghostLesson.loadSong(bytes,ghost::Exercise::Star); }
     bool loadTigers(const std::string& bytes) { return ghostLesson.loadTigers(bytes); }
@@ -152,6 +153,14 @@ private:
     Slider songListScroll;
 
     int demoKey = -1;
+    PianoLeap studySource,studyClip,duetClip;
+    int studies() const { return studySource.frames.empty()?0:3; }
+    int duet=-1;
+    bool duetWatch=false;
+    std::string duetPath;
+    int duetBest[3]{-1,-1,-1};
+    int suggestedCourse() const;
+    void saveDuet();
     PianoLeap chopinClip, simulatedClip, liveClip, soloClip;
     PianoLeap* leap=&chopinClip;
     bool liveMoon() const { return leap==&liveClip || leap==&soloClip; }

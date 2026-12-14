@@ -26,6 +26,9 @@ jar cf "$d/app.jar" -C "$d/classes" .
 Copy-Item "$d/libs/arm64-v8a/*.so" "$stage/lib/arm64-v8a" -Force
 jar uf "$d/base.apk" -C $stage classes.dex -C $stage lib -C $x assets
 # Store the optional performance uncompressed so Android can map it directly.
+if (Test-Path "$d/assets/study105.bin") {
+  jar u0f "$d/base.apk" -C $d assets/study105.bin
+}
 if (Test-Path "$d/assets/moon81.bin") {
   jar u0f "$d/base.apk" -C $d assets/moon81.bin
 }

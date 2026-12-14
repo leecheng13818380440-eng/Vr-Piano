@@ -173,7 +173,7 @@ inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
     text(stats.score(),-307,240,23,mint);
     text("首次通过 "+std::to_string(stats.clean)+" / "+std::to_string(stats.groups)+
          " 组     错键 "+std::to_string(stats.wrong)+" 次     "+
-         (course.empty()?"和弦重试 "+std::to_string(stats.chords):"错指 "+std::to_string(wrongFingers))+" 次",
+         (course.empty() || part==0?"和弦重试 "+std::to_string(stats.chords):"错指 "+std::to_string(wrongFingers))+" 次",
          57,254,17,white);
     text(stats.wrong?"常错音    "+stats.frequent():"按首次通过的组数评分",57,226,16,soft);
     d.z=1;
@@ -189,7 +189,7 @@ inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
     d.z=1;
     d.glass(-129,90,460,56,26,{27,48,78,213},{13,31,58,192},soft,1);
     if(!course.empty()) {
-        text(part==1?"左手练习    已暂停":"右手练习    已暂停",-129,90,21,mint);
+        text(part==0?"双手练习    已暂停":part==1?"左手练习    已暂停":"右手练习    已暂停",-129,90,21,mint);
         text("右手食指捏合继续",236,90,17,soft);
     } else {
         for(int i=0;i<3;++i) {

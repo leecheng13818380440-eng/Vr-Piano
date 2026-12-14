@@ -81,6 +81,14 @@ Engine::Engine(Scene *scene, AAssetManager* assets, const char* dataPath) : scen
         log(length>header && hands.moonSkin.load(data+header,length-header,PianoLeap::moonFrames)
             && piarno.loadMoon(data,length) ? "Moon81 ready 16309 frames 1475 attacks" : "Moon81 unavailable");
     }
+    {
+        studyAsset.reset(AAssetManager_open(assets,"study105.bin",AASSET_MODE_BUFFER));
+        auto data=studyAsset?static_cast<const uint8_t*>(AAsset_getBuffer(studyAsset.get())):nullptr;
+        auto length=data?size_t(AAsset_getLength(studyAsset.get())):0;
+        constexpr auto header=PianoLeap::studyHeader;
+        log(length>header && hands.studySkin.load(data+header,length-header,PianoLeap::studyFrames)
+            && piarno.loadStudy(data,length) ? "Study105 ready 951 frames 185 attacks" : "Study105 unavailable");
+    }
     sound.init(assets);
     piarno.init(dataPath);
 }

@@ -74,6 +74,20 @@ class MoonPractice {
     practice::AttackTimes attacks;
     double elapsed=0,age=0;
     bool retry=false;
+    bool sustainLesson=false, priorClean=false;
+    int requiredBass(const PianoLeap& clip) const {
+        if(!sustainLesson || done() || next%2==0) return -1;
+        return clip.frames[stop()].keys[48]?48:55;
+    }
+    void replayPair(PianoLeap& clip,bool penalty) {
+        --next;
+        --review.groups;
+        if(priorClean) --review.clean;
+        review.missed=review.missed || !priorClean || penalty;
+        if(penalty) ++earlyLifts;
+        clip.cursor=stop();
+        resetInput();
+    }
     void discardChord() {
         hits.reset();
         retry=(target() & held).any();
@@ -94,7 +108,7 @@ public:
     }
     practice::Review review;
     bool enabled=false;
-    int wrong=-1;
+    int wrong=-1,earlyLifts=0;
     size_t completed() const {return next;}
     size_t count() const {return groups.size();}
     bool done() const {return next>=groups.size();}
@@ -107,10 +121,12 @@ public:
     void restart(PianoLeap& clip) {
         clip.restart();
         next=0;
+        earlyLifts=0;
         review={};
         resetInput();
     }
-    void start(PianoLeap& clip,size_t resume=0) {
+    void start(PianoLeap& clip,size_t resume=0,bool sustain=false) {
+        sustainLesson=sustain;
         groups.clear();
         practice::Keys previous;
         for(int i=0;i<int(clip.frames.size());++i) {
@@ -137,6 +153,11 @@ public:
         elapsed+=dt;
         if(reset || !online) resetInput();
         if(clip.paused) discardChord();
+        int bass=requiredBass(clip);
+        if(bass>=0 && !held[bass]) {
+            replayPair(clip,false);
+            return;
+        }
         if(hits.any()) age+=dt;
         for(auto& flash:flashes) flash.left=std::max(0.,flash.left-dt);
         if(wrong>=0 && light(wrong)!=Light::Wrong) wrong=-1;
@@ -153,6 +174,10 @@ public:
         for(const auto& e:changes) {
             if(e.note<0 || e.note>=128) continue;
             if(!e.down) {
+                if(e.note==bass && (!hits.any() || !waiting(clip.cursor))) {
+                    replayPair(clip,!clip.paused && !reset && online);
+                    return;
+                }
                 auto& f=flashes[e.note];
                 if(held[e.note] && f.light!=Light::None)
                     f.left=std::max(f.left,f.light==Light::Wrong?.30:.12);
@@ -183,6 +208,13 @@ public:
         }
         if(hits.any() && missing().any() && age>practice::chordWindow) {review.broken();discardChord();}
         if(armed && waiting(clip.cursor) && missing().none()) {
+            if(sustainLesson && next%2==0 && !held[target()[48]?48:55]) {
+                hits.reset();
+                ++earlyLifts;
+                review.missed=true;
+                return;
+            }
+            priorClean=!review.missed;
             review.finish();
             ++next;
             hits.reset();

@@ -4,6 +4,7 @@
 
 #include <sstream>
 #include "StudyPath.h"
+#include "Duet.h"
 #include <cstdio>
 #include <sys/stat.h>
 #include <fstream>
@@ -62,6 +63,24 @@ std::string noteName(int note) {
 }
 }
 
+int Piarno::suggestedCourse() const {
+    int candidate=study::next(lessons,history.rows());
+    if(candidate>=0) return candidate;
+    for(int i=0;i<3;++i) if(duetBest[i]<80) return int(lessons.size())+i;
+    return -1;
+}
+void Piarno::saveDuet() {
+    const auto& review=moonPractice.review;
+    int score=(100*review.clean+review.groups/2)/review.groups;
+    duetBest[duet]=std::max(duetBest[duet],score);
+    if(duetPath.empty()) return;
+    auto tmp=duetPath+".tmp";
+    std::ofstream file(tmp);
+    for(int best:duetBest) file<<best<<" ";
+    file.close();
+    if(!file || std::rename(tmp.c_str(),duetPath.c_str())) log("Duet results write failed");
+}
+
 void Piarno::init(const char* dataPath) {
     lessons=study::courses(ghostLesson.hasScore(),ghostLesson.hasStar(),ghostLesson.hasTigers());
     introExercise=lessons.front();
@@ -72,6 +91,10 @@ void Piarno::init(const char* dataPath) {
         ghostLesson.openProfiles(dataPath);
         log("Hand profiles left="+std::to_string(ghostLesson.hasProfile(true))+
             " right="+std::to_string(ghostLesson.hasProfile(false)));
+        duetPath=std::string(dataPath)+"/duet-best.v1";
+        std::ifstream results(duetPath);
+        int best;
+        for(int& score:duetBest) if(results>>best && best>=0 && best<=100) score=best;
         history.open(std::string(dataPath) + "/history.v1");
         log("History loaded rows=" + std::to_string(history.rows().size()));
         settingsPath = std::string(dataPath) + "/piano-display.v1";
@@ -283,7 +306,7 @@ void Piarno::update() {
         keyboardAligned = false;
         log("Keyboard centered: initial or recovered origin");
     }
-    const bool panelInput=introPage==IntroPage::Leap && moonPractice.enabled && leap->paused &&
+    const bool panelInput=duet<0 && introPage==IntroPage::Leap && moonPractice.enabled && leap->paused &&
         !moonPractice.done() && placed && focused && calibration==Calibration::Off && !calibrationEdge;
     picker.move(scene->rightStick.x,scene->rightStick.y,int(part),panelInput);
     const bool cancelPick=panelInput && flipEdge && picker.preview>=0;
@@ -306,11 +329,11 @@ void Piarno::update() {
         const int prevRow=menu.row;
         const int move=gesture==G::Next?1:gesture==G::Previous?-1:menu.navigate(scene->rightStick.x,scene->rightStick.y,focused);
         auto action=menu.update(move,focused && playEdge,focused && flipEdge,
-                                      int(lessons.size()),int(history.rows().size()),parts.recent(),extraSongs(),
-                                      study::next(lessons,history.rows()));
+                                      int(lessons.size())+3,int(history.rows().size()),parts.recent(),extraSongs(),
+                                      suggestedCourse(),studies());
         if(focused && !move && !flipEdge && !playEdge && yEdge && prevPage==PianoMenu::Page::Songs) {
             const int idx=menu.row;
-            if(idx>=0) {
+            if(idx>=0 && idx<int(lessons.size())) {
                 int recent=history.latest(lessons[idx]);
                 if(recent>=0) menu.records(recent);
             }
@@ -327,6 +350,15 @@ void Piarno::update() {
             log("Menu page="+std::to_string(int(menu.page))+" row="+std::to_string(menu.row));
         using Action=PianoMenu::Action;
         switch(action) {
+            case Action::Study: {
+                moonPractice.enabled=moonActive=false;
+                const int start=PianoLeap::cuts[menu.studyRow],end=PianoLeap::cuts[menu.studyRow+1];
+                studyClip.frames.assign(studySource.frames.begin()+start,studySource.frames.begin()+end);
+                leap=&studyClip;
+                wantLeap=true;
+                beginIntroLesson();
+                break;
+            }
             case Action::LiveMoon:
             case Action::Moon:
             case Action::Demo:
@@ -342,6 +374,16 @@ void Piarno::update() {
             case Action::Practice:
             case Action::MoonLesson:
             case Action::Fit:
+                if(action==Action::Practice && menu.song>=int(lessons.size())) {
+                    duet=menu.song-int(lessons.size());
+                    coordination::build(duetClip,duet);
+                    leap=&duetClip;
+                    wantLeap=true;
+                    moonActive=moonPractice.enabled=false;
+                    if(keyboardAligned) beginIntroLesson();
+                    else { introPage=IntroPage::Align; startCalibration(); }
+                    break;
+                }
                 moonPractice.enabled=action==Action::MoonLesson;
                 if(moonPractice.enabled) {
                     wantLeap=true;
@@ -492,17 +534,20 @@ void Piarno::update() {
         } else if (focused && playEdge && !flipEdge) {
             if (!placed) { introPage=IntroPage::Align; startCalibration(); }
             else {
-                if (moonPractice.enabled && moonPractice.done()) moonPractice.restart(*leap);
+                if (moonPractice.enabled && moonPractice.done()) {
+                    moonPractice.restart(*leap);
+                    if(duet>=0) leap->rate=2;
+                }
                 else if (leap->gap()) leap->cursor=0;
                 else leap->paused=!leap->paused;
-                log(std::string(moonPractice.enabled?"Moon practice":liveMoon()?"Moon81":moonActive?"Moonlight":"Chopin")+(leap->paused?" paused":" playing"));
+                log(std::string(duet>=0?"Duet":leap==&studyClip?"Study105":moonPractice.enabled?"Moon practice":liveMoon()?"Moon81":moonActive?"Moonlight":"Chopin")+(leap->paused?" paused":" playing"));
             }
         }
         const bool sideways=panelInput && std::abs(scene->rightStick.x)>std::abs(scene->rightStick.y);
         const int speedStep=menu.vertical(scene->rightStick.y,focused && !sideways);
         if (focused && (yEdge || speedStep)) {
             leap->rate=yEdge ? (leap->rate+1)%3 : std::clamp(int(leap->rate)-speedStep,0,2);
-            log((liveMoon()?"Moon81 speed=":moonActive?"Moonlight speed=":"Chopin speed=")+std::to_string(leap->speed()));
+            log((duet>=0?"Duet speed=":leap==&studyClip?"Study105 speed=":liveMoon()?"Moon81 speed=":moonActive?"Moonlight speed=":"Chopin speed=")+std::to_string(leap->speed()));
         }
     }
     const bool aligning = (bothTriggers && introPage == IntroPage::Free) ||
@@ -596,21 +641,31 @@ void Piarno::update() {
         log("Practice layers keys="+std::to_string(tracking.blend.percent)+
             " guide="+std::to_string(tracking.blend.guide.percent)+" bones="+std::to_string(tracking.blend.skeleton.percent));
     }
-    tracking.teacherMask=moonPractice.enabled?MoonParts::mask(part):3;
+    tracking.teacherMask=duet<0 && moonPractice.enabled?MoonParts::mask(part):3;
     tracking.lesson=ghostLesson.active() && (introPage==IntroPage::Lesson || introPage==IntroPage::Free);
-    tracking.practiceBones=tracking.lesson || (moonPractice.enabled && introPage==IntroPage::Leap);
+    tracking.practiceBones=tracking.lesson || ((moonPractice.enabled || duetWatch) && introPage==IntroPage::Leap);
     tracking.eye=scene->headPosition;
     if (introPage==IntroPage::Leap) {
         if(moonPractice.enabled && (!focused || aligning || !placed))
             moonPractice.resetInput();
         if (placed && focused && !aligning) {
+            if(duetWatch && leap->gap() && !leap->paused) {
+                duetWatch=false;
+                const int rate=leap->rate;
+                moonPractice.start(*leap,0,duet==2);
+                leap->rate=rate;
+                log("Duet follow groups="+std::to_string(moonPractice.count()));
+            }
             const double before=leap->cursor;
             if(moonPractice.enabled) {
                 size_t prior=moonPractice.completed();
                 moonPractice.update(*leap,dt,online,frame.reset,frame.changes);
-                if(prior!=moonPractice.completed()) saveMoonProgress();
+                if(prior!=moonPractice.completed()) {
+                    if(duet<0) saveMoonProgress();
+                    else if(moonPractice.done()) saveDuet();
+                }
                 if(prior!=moonPractice.completed() || !frame.changes.empty())
-                    log("Moon practice completed="+std::to_string(moonPractice.completed())+
+                    log(std::string(duet>=0?"Duet completed=":"Moon practice completed=")+std::to_string(moonPractice.completed())+
                         " remainingKeys="+std::to_string(moonPractice.missing().count())+
                         " wrong="+std::to_string(moonPractice.wrong));
             } else leap->advance(dt);
@@ -619,7 +674,7 @@ void Piarno::update() {
                 const int first=leap->cursor<before ? 0 : int(before);
                 for(int i=first;i<=leap->index();++i) engine->sound.chord(leap->frames[i].keys);
             }
-            if (leap->cursor<before) log(liveMoon()?"Moon81 replay":moonActive?"Moonlight replay":"Chopin wrist study replay");
+            if (leap->cursor<before) log(leap==&studyClip?"Study105 replay":liveMoon()?"Moon81 replay":moonActive?"Moonlight replay":"Chopin wrist study replay");
             tracking.recital=true;
             tracking.trailLength=0;
             if (!leap->gap()) {
@@ -630,9 +685,10 @@ void Piarno::update() {
                     return model.Transform(v);
                 };
                 tracking.eye=scene->headPosition;
-                tracking.simulated=moonActive;
+                tracking.simulated=moonActive || duet>=0;
+                tracking.study105=leap==&studyClip;
                 tracking.liveMoon=liveMoon();
-                tracking.skinTime=leap->cursor;
+                tracking.skinTime=leap->cursor+(tracking.study105?PianoLeap::cuts[menu.studyRow]:0);
                 const bool waitForKeys=moonPractice.enabled && moonPractice.waiting(leap->cursor);
                 const auto& sample=leap->frames[leap->index()];
                 for(int h=0;h<2;++h) {
@@ -821,6 +877,7 @@ void Piarno::showIntroHome() {
     helpOpen = false;
     isPaused = true;
     menu.home();
+    duet=-1; duetWatch=false;
     refit=wantLeap=alignOnly=moonPractice.enabled=false;
     log("Beginner home opened");
 }
@@ -839,6 +896,18 @@ void Piarno::beginIntroLesson() {
         engine->hands.demo.update(false,false,0,true);
         leap->restart();
         recitalScore.capture(*leap);
+        if(duet>=0) {
+            duetWatch=true;
+            moonPractice.enabled=false;
+            leap->rate=2;
+            log("Duet demo "+std::to_string(duet));
+            return;
+        }
+        if(leap==&studyClip) {
+            leap->rate=0;
+            log("Study105 section="+std::to_string(menu.studyRow));
+            return;
+        }
         if(moonPractice.enabled) {
             moonPractice.start(*leap,resumeMoon?parts.saved[part]:0);
             if(resumeMoon) moonPractice.review=parts.reviews[part];
@@ -985,6 +1054,7 @@ void Piarno::openMoonProgress(const char* folder) {
 }
 
 void Piarno::saveMoonProgress() {
+    if(duet>=0) return;
     parts.reviews[part]=moonPractice.review;
     parts.saved[part]=moonPractice.done()?0:moonPractice.completed();
     parts.stamp[part]=*std::max_element(parts.stamp.begin(),parts.stamp.end())+1;
@@ -1134,8 +1204,8 @@ void Piarno::renderIntroHome() {
     const bool home=menu.page==PianoMenu::Page::Home;
     const bool songsPage=menu.page==PianoMenu::Page::Songs;
     const bool shows=menu.page==PianoMenu::Page::Shows;
-    const int suggested=study::next(lessons,history.rows());
-    const int count=menu.size(int(lessons.size()),0,extraSongs());
+    const int suggested=suggestedCourse();
+    const int count=menu.size(int(lessons.size())+3,0,extraSongs(),studies());
     const int visible=std::min(count,5);
     const int first=std::clamp(menu.row-2,0,count-visible);
     const auto look=scene->headViewForward;
@@ -1153,13 +1223,23 @@ void Piarno::renderIntroHome() {
     for(int i=first;i<first+visible;++i) {
         float progress=-1;
         bool record=false;
-        int cover=shows && i==1?1:0;
+        const int showIndex=shows?i-studies():i;
+        int cover=shows && showIndex==1?1:0;
         int icon=home || shows?i:songsPage?1:4;
         std::string name, detail, verb="进入";
-        if(home && i==0 && suggested>=0) {
+        const int pairIndex=(home?suggested:i)-int(lessons.size());
+        if((songsPage || (home && i==0)) && pairIndex>=0) {
+            const int n=int(lessons.size())+pairIndex;
+            if(home) view.lessonTag="双手入门    第 "+std::to_string(n+1)+" / "+std::to_string(lessons.size()+3)+" 课";
+            cover=4;
+            name=(home?std::string():study::number(i)+"  ")+coordination::titles[pairIndex];
+            detail=coordination::goals[pairIndex];
+            if(duetBest[pairIndex]>=0) detail+="    最佳 "+std::to_string(duetBest[pairIndex])+" 分";
+            verb=keyboardAligned?"开始":"对齐";
+        } else if(home && i==0 && suggested>=0) {
             const auto ex=lessons[suggested];
             const int last=history.latest(ex);
-            view.lessonTag="基础课程    第 "+std::to_string(suggested+1)+" / "+std::to_string(lessons.size())+" 课";
+            view.lessonTag="基础课程    第 "+std::to_string(suggested+1)+" / "+std::to_string(lessons.size()+3)+" 课";
             name=lessonName(ex);
             detail=last>=0 && history.rows()[last].unclear*5>history.rows()[last].count ?
                 "露出五指再试    可重做手型校准" : study::goal(ex);
@@ -1172,28 +1252,33 @@ void Piarno::renderIntroHome() {
             detail=std::string(MoonParts::name(mode))+"跟弹    第 "+std::to_string(parts.saved[mode]+1)
                 +" / "+std::to_string(total)+" 组";
             verb=keyboardAligned?"继续":"对齐";
+        } else if(shows && showIndex<0) {
+            name=std::string("真人    ")+coordination::studies[i];
+            detail=coordination::look[i];
+            cover=4;
+            verb="观看";
         } else if(shows || (home && i==0)) {
-            if(i==0) {
+            if(showIndex==0) {
                 name=home?"月光":"月光   真人示范";
                 detail=liveClip.frames.empty()?"演示未载入":"德彪西    双手演奏    4 分 32 秒";
                 verb="观看";
-            } else if(i==1) {
+            } else if(showIndex==1) {
                 name="肖邦   真人示范";
                 detail=chopinClip.frames.empty()?"演示未载入":"左手跳跃与换位";
                 verb="观看";
-            } else if(i==2) {
+            } else if(showIndex==2) {
                 name="月光   模拟指法";
                 detail="德彪西   开头 25 秒";
                 verb="观看";
             }
             else {
                 verb=keyboardAligned?"开始":"对齐";
-                const auto mode=parts.partAt(i-3);
+                const auto mode=parts.partAt(showIndex-3);
                 name=std::string("月光   ")+MoonParts::name(mode)+"跟弹";
-                if(i>=6) name+="  重练";
+                if(showIndex>=6) name+="  重练";
                 icon=mode==MoonParts::Both?3:mode==MoonParts::Left?5:6;
                 const int total=MoonParts::total(mode);
-                if(i>=6) detail="重新挑战    从头开始";
+                if(showIndex>=6) detail="重新挑战    从头开始";
                 else {
                     if(keyboardAligned && parts.saved[mode]) verb="继续";
                     progress=float(parts.saved[mode])/total;
@@ -1231,7 +1316,7 @@ void Piarno::renderIntroHome() {
 
             }
         }
-        const bool available=!((shows && i==1 && chopinClip.frames.empty()) || ((shows || (home && suggested<0)) && i==0 && liveClip.frames.empty()));
+        const bool available=!((shows && showIndex==1 && chopinClip.frames.empty()) || ((shows || (home && suggested<0)) && showIndex==0 && liveClip.frames.empty()));
         view.rows.push_back({name,detail,verb,icon,available,progress,cover,record});
     }
     std::vector<scoreview::Caption> labels;
@@ -1260,7 +1345,7 @@ void Piarno::renderCalibration() {
     const color saved{65, 230, 255, 255};
     const bool blackKeys = calibrationMethod == CalibrationMethod::BlackKeys;
     const bool guided = introPage == IntroPage::Align;
-    const auto back = std::string(alignOnly ? "对齐琴键" : moonPractice.enabled ? MoonParts::name(part) : wantLeap ? "幽灵手演示" : lessonName(introExercise)) + "     B 返回首页";
+    const auto back = std::string(alignOnly ? "对齐琴键" : duet>=0 ? coordination::titles[duet] : moonPractice.enabled ? MoonParts::name(part) : wantLeap ? "幽灵手演示" : lessonName(introExercise)) + "     B 返回首页";
     const auto guide = [&](const alignkeys::Keyboard& keyboard) {
         const auto model = translate(keyboard.center) * rotate({0, keyboard.yaw, 0})
             * scale({keyboard.pitch / widthWhite, 1, keyboard.depth / heightWhite});
@@ -1595,7 +1680,12 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     const auto board=base*translate({0,controls?.369f:compact?.093f:.337f,-.444f})*rotate(tilt);
     if(controls) {
         std::vector<scoreview::Caption> labels;
-        if(basic) {
+        if(duet>=0) {
+            scoreview::layerSurface(drawing,labels,layers.selected,
+                {layers.percent,layers.guide.percent,layers.skeleton.percent,layers.notes.percent},
+                0,false,int(moonPractice.completed()),int(moonPractice.count()),
+                leap->rate,showStaff,moonPractice.review,coordination::titles[duet]);
+        } else if(basic) {
             auto review=lessonReview;
             if(ghostLesson.phase()==ghost::Phase::Follow) {
                 review.groups=int(ghostLesson.step());
@@ -1748,14 +1838,16 @@ void Piarno::renderLeap() {
     const std::string speed=leap->rate==0?"四分之一速":leap->rate==1?"半速":"原速";
     if(follow) {
         const std::string progress=std::to_string(moonPractice.completed())+" / "+std::to_string(moonPractice.count());
-        std::string heading=std::string("月光    ")+MoonParts::name(part)+"跟弹    "+progress+"    "+speed;
+        const std::string course=duet>=0?std::string(coordination::titles[duet]):std::string("月光    ")+MoonParts::name(part);
+        std::string heading=course+"跟弹    "+progress+"    "+speed;
         std::string hint="看手指    和弦请同时按下    A 暂停    B 返回";
+        if(duet>=0) hint=std::string(coordination::goals[duet])+"    A 暂停    B 返回";
         if(moonPractice.done()) {
             const auto& stats=moonPractice.review;
-            renderPanel(std::string("月光    ")+MoonParts::name(part)+"    "+stats.score(),{
+            renderPanel(course+"    "+stats.score(),{
                 "首次通过 "+std::to_string(stats.clean)+" / "+std::to_string(stats.groups)+" 组",
                 "错键 "+std::to_string(stats.wrong)+" 次    和弦重试 "+std::to_string(stats.chords)+" 次",
-                stats.wrong?"常错音    "+stats.frequent():"没有错键",
+                duet==2?"左手提前松开 "+std::to_string(moonPractice.earlyLifts)+" 次":stats.wrong?"常错音    "+stats.frequent():"没有错键",
                 "按首次通过的组数评分，不评指法与节奏"},
                 "A 再练一次    B 返回首页");
             return;
@@ -1764,6 +1856,10 @@ void Piarno::renderLeap() {
         else if(waiting) {
             hint=moonPractice.retryChord()?"松开后一起重弹":
                 group.count()>1?"同时按下":"请弹";
+            if(duet==0 && moonPractice.wrong<0) hint=group[48] || group[50] || group[52]?"左手先弹":"右手接上";
+            if(duet==2 && group.count()==1) hint="左手按住    右手弹";
+            if(duet==2 && group.count()==2 && moonPractice.earlyLifts && !moonPractice.retryChord())
+                hint="左手保持    双手一起弹";
             constexpr const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
             const auto chord=scoreview::triad(group);
             if(!chord.empty() && !moonPractice.retryChord()) hint=chord+"   "+hint;
@@ -1782,14 +1878,15 @@ void Piarno::renderLeap() {
                     moonPractice.wrong>=0?color{255,190,108,255}:color{135,242,220,255});
         return;
     }
-    const std::string title=liveMoon()?"月光    真人双手":moonActive?"月光    模拟指法":"肖邦    真人双手";
+    const std::string title=duetWatch?std::string(coordination::titles[duet])+"    先看示范":
+        leap==&studyClip?std::string("真人    ")+coordination::studies[menu.studyRow]:liveMoon()?"月光    真人双手":moonActive?"月光    模拟指法":"肖邦    真人双手";
     auto clock=[](int seconds) {
         return std::to_string(seconds/60)+(seconds%60<10?":0":":")+std::to_string(seconds%60);
     };
     const double now=std::min(recitalScore.length,leap->cursor/PianoLeap::fps);
     const std::string time=clock(int(now))+" / "+clock(int(recitalScore.length+.5));
-    const std::string play=leap->gap()?"A 重播":leap->paused?"A 继续":"A 暂停";
-    const std::string guide=leap==&chopinClip && leap->jump()?"看左腕移动，再看手指落键":"粉色左手    青色右手";
+    const std::string play=leap->gap() && !duetWatch?"A 重播":leap->paused?"A 继续":"A 暂停";
+    const std::string guide=duetWatch?"看完自动跟弹":leap==&studyClip?coordination::look[menu.studyRow]:leap==&chopinClip && leap->jump()?"看左腕移动，再看手指落键":"粉色左手    青色右手";
     renderScore(recitalScore,now,title+"      "+time+"      "+speed,
                 guide+"      "+play+"    右摇杆变速    B 返回");
 }

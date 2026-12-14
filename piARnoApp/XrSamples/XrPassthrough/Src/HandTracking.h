@@ -16,7 +16,8 @@ public:
     ghost::Tips lessonFingertips(bool left, const OVR::Matrix4f& pianoFromWorld) const;
     FingerDemo demo;
     bool recital=false, simulated=false, practiceBones=false, lesson=false;
-    RecitalSkin skin, moonSkin;
+    RecitalSkin skin, moonSkin, studySkin;
+    bool study105=false;
     bool liveMoon=false;
     PracticeLayers blend;
     int teacherMask=3;

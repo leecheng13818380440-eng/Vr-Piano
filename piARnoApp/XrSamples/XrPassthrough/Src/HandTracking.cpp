@@ -185,7 +185,7 @@ void HandTracking::renderSurface(Geometry& mesh) {
         if (!trailLength || (practiceBones && !blend.guide.percent)) return;
         for (int h=0;h<2;++h) {
             if (!(teacherMask & (1<<h))) continue;
-            if (!simulated && (liveMoon ? moonSkin : skin).draw(surface,h,skinTime,skinModel,eye,pressedDigits[h],fingerLight[h]))
+            if (!simulated && (study105 ? studySkin : liveMoon ? moonSkin : skin).draw(surface,h,skinTime,skinModel,eye,pressedDigits[h],fingerLight[h]))
                 surface.wristPath(trail[h],trailLength,h==0);
             else
                 surface.recital(performance[h],trail[h],trailLength,eye,h==0,pressedDigits[h]);

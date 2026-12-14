@@ -70,9 +70,17 @@ struct PianoLeap {
     }
     static constexpr size_t moonFrames=16309, moonHeader=4+400*moonFrames;
     bool loadMoon(const void* data,size_t bytes) {
-        if(!data || bytes<moonHeader || std::memcmp(data,"M81A",4)) return false;
+        return loadCapture(data,bytes,"M81A",moonFrames,1475);
+    }
+    static constexpr size_t studyFrames=951,studyHeader=4+400*studyFrames;
+    static constexpr int cuts[]={0,465,701,951};
+    bool loadStudy(const void* data,size_t bytes) {
+        return loadCapture(data,bytes,"S105",studyFrames,185);
+    }
+    bool loadCapture(const void* data,size_t bytes,const char* tag,size_t count,int expected) {
+        if(!data || bytes<4+400*count || std::memcmp(data,tag,4)) return false;
         auto p=static_cast<const unsigned char*>(data)+4;
-        std::vector<Frame> next(moonFrames);
+        std::vector<Frame> next(count);
         int attacks=0;
         std::bitset<128> previous;
         for(auto& frame:next) {
@@ -98,7 +106,7 @@ struct PianoLeap {
             }
             previous=frame.keys;
         }
-        if(attacks!=1475) return false;
+        if(attacks!=expected) return false;
         frames.swap(next);
         restart();
         return true;

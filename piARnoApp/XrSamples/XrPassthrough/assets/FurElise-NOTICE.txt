@@ -25,3 +25,11 @@ Same attribution and CC BY-NC 4.0 terms as above. Adapted all 16,309
 frames into piano-relative meshes, landmarks and key states. Fingering
 is estimated from motion, with uncertain assignments omitted. Playback
 uses a separate sampled instrument, not the original recording.
+
+Optional study105.bin | FürElise performance 105, Scales, Arpeggios and Chords
+https://huggingface.co/datasets/rcwang/for_elise
+Same authors, attribution and CC BY-NC 4.0 terms as above.
+Selected zero-based frames 0–464, 465–700 and 2245–2494. Adapted
+keyboard events and piano-relative hand surfaces with estimated
+fingering. Uncertain finger labels are hidden. Sound is synthesized.
+The introductory duet exercises are independent original exercises.
