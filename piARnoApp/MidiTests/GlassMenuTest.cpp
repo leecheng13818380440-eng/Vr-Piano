@@ -109,6 +109,17 @@ int main(int argc,char** argv) {
         layerSurface(d,labels,0,{40,65,15,85},i,true,i==1?0:97,i==1?564:483,i==1?0:2,true);
         snapshot(out,d,labels);
     }
+    for(int side:{1,2}) {
+        layerSurface(d,labels,1,{40,65,15,85},side,false,4,14,2,true,sample,"小脚印 上半段",3);
+        bool hand=false, mistakes=false;
+        for(const auto& l:labels) {
+            assert(l.text.find("月光")==std::string::npos && l.text.find("和弦")==std::string::npos);
+            hand |= l.text.find(side==1?"左手练习":"右手练习")!=std::string::npos;
+            mistakes |= l.text.find("错指 3 次")!=std::string::npos;
+        }
+        assert(hand && mistakes);
+        snapshot(out,d,labels);
+    }
     home.rows[0]={"月光","德彪西    双手演奏    4 分 32 秒","观看",0,true,-1};
     home.connected=false;
     home.status="钢琴未连接";

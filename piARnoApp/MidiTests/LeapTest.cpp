@@ -1,11 +1,25 @@
 #include "../XrSamples/XrPassthrough/Src/PianoLeap.h"
 #include "../XrSamples/XrPassthrough/Src/RecitalSkin.h"
+#include "../XrSamples/XrPassthrough/Src/FingerDemo.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
 
 int main(int argc, char** argv) {
     assert(argc==2 || argc==3);
+    for(int side:{1,2}) for(int finger=1;finger<=5;++finger) for(float press:{0.f,.5f,1.f}) {
+        FingerDemo demo;
+        demo.side=side;
+        demo.finger=finger;
+        demo.press=press;
+        FingerDemo::V pose[26]{};
+        demo.pose(pose,.0235f);
+        HandSurface guide;
+        guide.recital(pose,nullptr,0,{0,.43f,.46f},side==2,1u<<(finger-1));
+        assert(guide.vertices.size()>1500 && guide.colors.size()*3==guide.vertices.size()*4 && !guide.indices.empty());
+        for(float x:guide.vertices) assert(std::isfinite(x) && std::abs(x)<1);
+        for(auto k:guide.indices) assert(k<guide.vertices.size()/3);
+    }
     std::string raw;
     RecitalSkin skin;
     std::vector<float> previous;

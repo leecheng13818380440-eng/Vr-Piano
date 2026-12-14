@@ -159,7 +159,7 @@ inline const char* layerName(int i) {
 }
 inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
                          std::array<int,4> values,int part,bool preview,int completed,int total,
-                         int rate,bool staff,const practice::Review& stats={}) {
+                         int rate,bool staff,const practice::Review& stats={},const std::string& course={},int wrongFingers=0) {
     labels.clear();
     d.clear();
     constexpr Ink white{245,250,255,255},soft{198,218,241,255},navy{16,34,62,255};
@@ -171,13 +171,15 @@ inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
     d.glass(0,240,766,66,29,{41,73,110,224},{16,30,58,230},soft,1.5f);
     text(stats.score(),-307,240,23,mint);
     text("首次通过 "+std::to_string(stats.clean)+" / "+std::to_string(stats.groups)+
-         " 组     错键 "+std::to_string(stats.wrong)+" 次     和弦重试 "+std::to_string(stats.chords)+" 次",
+         " 组     错键 "+std::to_string(stats.wrong)+" 次     "+
+         (course.empty()?"和弦重试 "+std::to_string(stats.chords):"错指 "+std::to_string(wrongFingers))+" 次",
          57,254,17,white);
     text(stats.wrong?"常错音    "+stats.frequent():"按首次通过的组数评分",57,226,16,soft);
     d.z=1;
     symbol(d,0,-337,152,{187,191,255,255});
-    text("月光",-306,153,29,white,false);
-    text(preview?"切换预览":"已暂停",-176,152,17,preview?gold:mint);
+    if(!course.empty()) text(course,-306,153,18,white,false);
+    else text("月光",-306,153,29,white,false);
+    if(course.empty()) text(preview?"切换预览":"已暂停",-176,152,17,preview?gold:mint);
     float progress=std::clamp(float(completed)/std::max(1,total),0.f,1.f);
     d.card(87,153,216,6,3,navy);
     d.z=2;
@@ -185,17 +187,22 @@ inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
     text(std::to_string(completed)+" / "+std::to_string(total)+" 组",282,153,18,white);
     d.z=1;
     d.glass(-129,90,460,56,26,{27,48,78,213},{13,31,58,192},soft,1);
-    for(int i=0;i<3;++i) {
-        int mode=i==0?1:i==1?0:2;
-        float x=-279+150*i;
-        if(mode==part) {
-            d.z=2;
-            d.glass(x,90,148,46,23,white,preview?gold:Ink{164,217,252,255},white,1.6f);
+    if(!course.empty()) {
+        text(part==1?"左手练习    已暂停":"右手练习    已暂停",-129,90,21,mint);
+        text("右手食指捏合继续",236,90,17,soft);
+    } else {
+        for(int i=0;i<3;++i) {
+            int mode=i==0?1:i==1?0:2;
+            float x=-279+150*i;
+            if(mode==part) {
+                d.z=2;
+                d.glass(x,90,148,46,23,white,preview?gold:Ink{164,217,252,255},white,1.6f);
+            }
+            text(i==0?"左手":i==1?"双手":"右手",x,90,21,mode==part?navy:white);
         }
-        text(i==0?"左手":i==1?"双手":"右手",x,90,21,mode==part?navy:white);
+        text("右摇杆左右选手别",236,100,17,soft);
+        text(preview?"按 A 从第 "+std::to_string(completed+1)+" 组开始":"各自保存进度",236,76,16,preview?gold:mint);
     }
-    text("右摇杆左右选手别",236,100,17,soft);
-    text(preview?"按 A 从第 "+std::to_string(completed+1)+" 组开始":"各自保存进度",236,76,16,preview?gold:mint);
     for(int i=0;i<4;++i) {
         bool on=i==selected;
         float y=18-i*43.f;
@@ -216,7 +223,7 @@ inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
     }
     d.z=1;
     d.glass(239,-39,238,164,23,{37,60,100,168},{23,36,75,149},soft,1);
-    text("Y   演奏速度",145,16,17,white,false);
+    text(course.empty()?"Y   演奏速度":"Y   示范速度",145,16,17,white,false);
     d.z=2;
     d.card(166+rate*73,-23,68,34,17,mint);
     for(int i=0;i<3;i++) text(i==0?"25%":i==1?"50%":"原速",166+73*i,-23,16,i==rate?navy:soft);

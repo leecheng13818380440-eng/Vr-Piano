@@ -179,6 +179,8 @@ private:
     ghost::History history;
     bool refit=false, justFitted=false;
     practice::Gestures gestures;
+    bool lessonPaused=false;
+    int lessonRate=2;
     practice::Review lessonReview, lastMidiReview;
     PianoMenu menu;
     HandPicker picker;

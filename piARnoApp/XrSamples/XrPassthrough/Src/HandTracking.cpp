@@ -124,9 +124,9 @@ ghost::Tips HandTracking::lessonFingertips(bool left, const OVR::Matrix4f& piano
 }
 
 void HandTracking::render(Geometry& cube, Geometry& mesh) {
-    if (!recital && demo.skeleton) renderBones(cube);
+    if (!recital && !lesson && demo.skeleton) renderBones(cube);
     renderSurface(mesh);
-    if (recital && practiceBones) {
+    if (practiceBones) {
         // Keep the student's joints legible even inside the recorded hand.
         // Do not affect depth for the controllers or the next frame.
         glDepthMask(GL_FALSE);
@@ -190,17 +190,20 @@ void HandTracking::renderSurface(Geometry& mesh) {
             else
                 surface.recital(performance[h],trail[h],trailLength,eye,h==0,pressedDigits[h]);
         }
-    } else if (!demo.skeleton) {
+    } else if (!lesson && !demo.skeleton) {
         collectLiveHands();
     }
     if (!recital && demo.side) {
         demo.pose(p, spacing);
         for (auto& v : p) v = demoTransform.Transform(v);
         for (auto& ok : tracked) ok = true;
-        surface.add(p, tracked, demo.side==2, demo.finger, true);
+        if (lesson) {
+            if (blend.guide.percent)
+                surface.recital(p,nullptr,0,eye,demo.side==2,demo.finger ? 1u<<(demo.finger-1) : 0u);
+        } else surface.add(p, tracked, demo.side==2, demo.finger, true);
     }
     if (surface.indices.empty()) return;
-    if(practiceBones && recital) {
+    if(practiceBones) {
         for(size_t i=3;i<surface.colors.size();i+=4)
             {
                 // Continuous opacity as the highlight moves across the fingertip.
@@ -229,7 +232,7 @@ void HandTracking::renderSurface(Geometry& mesh) {
 void HandTracking::renderBones(Geometry& cube) const {
     static const std::vector<color_t> colors[] = {{39,221,255,255}, {255,173,46,255}};
     static std::vector<color_t> faint[] = {{39,221,255,68}, {255,173,46,68}};
-    const bool soft=recital && practiceBones;
+    const bool soft=practiceBones;
     for (int i = 0; i < 2; ++i) {
         if (!hands[i].visible) continue;
         if(soft) faint[i][3]=color_t(blend.skeleton.bones());

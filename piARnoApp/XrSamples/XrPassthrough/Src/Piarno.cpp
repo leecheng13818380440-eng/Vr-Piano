@@ -222,6 +222,7 @@ void Piarno::update() {
     const bool focused = scene->practiceVisible && scene->headValid;
     const bool homeGesture=introPage==IntroPage::Home;
     const bool replayGesture=introPage==IntroPage::Lesson && ghostLesson.phase()==ghost::Phase::Complete;
+    const bool basicGesture=introPage==IntroPage::Lesson && keyboardAligned && !ghostLesson.fitting() && !replayGesture;
     const bool playingGesture=introPage==IntroPage::Leap && placed;
     float distances[2][2];
     engine->hands.pinchDistances(std::max(scene->headPosition.y-.29f,
@@ -229,8 +230,8 @@ void Piarno::update() {
     const bool handsFree=!playEdge && !flipEdge && !a && !b && !x && !y && !rightTrigger &&
         !menuEdge && std::abs(scene->rightStick.y)<.28f && std::abs(scene->rightStick.x)<.28f;
     const auto gesture=gestures.tick(focused && handsFree && calibration==Calibration::Off &&
-        (homeGesture || replayGesture || playingGesture),!frame.changes.empty() || frame.reset,
-        homeGesture || replayGesture || (playingGesture && (leap->paused || (moonPractice.enabled && moonPractice.done()))),
+        (homeGesture || replayGesture || basicGesture || playingGesture),!frame.changes.empty() || frame.reset,
+        homeGesture || replayGesture || (basicGesture && lessonPaused) || (playingGesture && (leap->paused || (moonPractice.enabled && moonPractice.done()))),
         dt,distances);
     using G=practice::Gesture;
     if(gesture!=G::None) log("Pinch action="+std::to_string(int(gesture)));
@@ -524,6 +525,10 @@ void Piarno::update() {
     const bool lessonInput = !aligning && scene->practiceVisible;
     const bool ghostToggle = introPage == IntroPage::Free && playEdge && lessonInput &&
                              engine->isButtonPressed(IO::rightSqueeze);
+    if (basicGesture && lessonInput && focused && yEdge && !playEdge && !flipEdge) {
+        if (lessonPaused) lessonRate=(lessonRate+1)%3;
+        else if (ghostLesson.phase()==ghost::Phase::Watch) ghostLesson.skipWatch();
+    }
     if (introPage == IntroPage::Lesson && playEdge && lessonInput && focused) {
         if (!keyboardAligned) {
             introPage = IntroPage::Align;
@@ -531,9 +536,10 @@ void Piarno::update() {
         } else if (ghostLesson.fitting()) {
             beginGhost(introExercise);
             log("Hand fit skipped");
-        } else if (ghostLesson.melodySong() && ghostLesson.phase()==ghost::Phase::Watch) {
-            ghostLesson.skipWatch();
-            log(std::string(lessonName(introExercise))+" skip to follow");
+        } else if (basicGesture) {
+            lessonPaused=!lessonPaused;
+            feedback=0;
+            log(lessonPaused?"Lesson pause":"Lesson resume");
         } else if (ghostLesson.phase() == ghost::Phase::Complete) {
             beginIntroLesson();
         }
@@ -586,7 +592,7 @@ void Piarno::update() {
 
     auto& tracking=engine->hands;
     tracking.recital=false;
-    const bool adjusting=moonPractice.enabled && introPage==IntroPage::Leap &&
+    const bool adjusting=((moonPractice.enabled && introPage==IntroPage::Leap) || basicGesture) &&
                          placed && focused && !aligning;
     if(tracking.blend.adjust(scene->leftStick.x,scene->leftStick.y,menuEdge,adjusting,dt)) {
         saveDisplaySettings();
@@ -594,7 +600,9 @@ void Piarno::update() {
             " guide="+std::to_string(tracking.blend.guide.percent)+" bones="+std::to_string(tracking.blend.skeleton.percent));
     }
     tracking.teacherMask=moonPractice.enabled?MoonParts::mask(part):3;
-    tracking.practiceBones=moonPractice.enabled && introPage==IntroPage::Leap;
+    tracking.lesson=ghostLesson.active() && (introPage==IntroPage::Lesson || introPage==IntroPage::Free);
+    tracking.practiceBones=tracking.lesson || (moonPractice.enabled && introPage==IntroPage::Leap);
+    tracking.eye=scene->headPosition;
     if (introPage==IntroPage::Leap) {
         if(moonPractice.enabled && (!focused || aligning || !placed))
             moonPractice.resetInput();
@@ -653,7 +661,9 @@ void Piarno::update() {
         }
     } else if (ghostLesson.active()) {
         const bool ready = keyboardAligned && scene->headValid && scene->practiceVisible && !aligning;
-        updateGhost(nowSeconds, dt, ready, frame.reset || placementChanged, frame.changes);
+        const double speed=ghostLesson.phase()==ghost::Phase::Watch ? (lessonRate==0?.25:lessonRate==1?.5:1.) : 1.;
+        if(lessonPaused) feedback=0;
+        updateGhost(nowSeconds, dt*speed, ready && !lessonPaused, frame.reset || placementChanged || lessonPaused, frame.changes);
     } else {
         auto& hands = engine->hands;
         auto& demo = hands.demo;
@@ -683,7 +693,7 @@ void Piarno::update() {
         if (moonPractice.enabled || !placed || leap->paused || leap->gap()) sound.mute();
     } else if (ghostLesson.active()) {
         const auto* target=ghostLesson.target();
-        if (keyboardAligned && target && ghostLesson.phase()==ghost::Phase::Watch)
+        if (!lessonPaused && keyboardAligned && target && ghostLesson.phase()==ghost::Phase::Watch)
             sound.finger(target->midi,ghostLesson.press());
         else sound.mute();
     } else if (introPage==IntroPage::Free && demoKey>=0)
@@ -858,6 +868,7 @@ void Piarno::beginGhost(ghost::Exercise exercise) {
     engine->hands.demo.update(false, false, 0, true);
     justFitted=false;
     ghostLesson.practiceMode(strictPractice);
+    lessonPaused=false;
     lessonReview={};
     ghostLesson.start(exercise);
     log("Ghost lesson started, aligned=" + std::to_string(keyboardAligned)
@@ -865,6 +876,7 @@ void Piarno::beginGhost(ghost::Exercise exercise) {
 }
 
 void Piarno::endGhost() {
+    lessonPaused=false;
     if (!ghostLesson.active()) return;
     ghostLesson.stop();
     calibration = Calibration::Off;
@@ -1089,7 +1101,7 @@ void Piarno::updateGhost(double now, double dt, bool ready, bool reset,
     if (ghostLesson.phase() != phase)
         log(std::string("Ghost phase=") + ghost::name(ghostLesson.phase()));
     target = ghostLesson.target();
-    demo.side = ready && target ? ghostLesson.demoSide() : 0;
+    demo.side = (ready || lessonPaused) && target ? ghostLesson.demoSide() : 0;
     demo.finger = demo.side ? target->finger : 0;
     demo.press = demo.side ? ghostLesson.press() : 0.f;
     placeDemoHand(worldFromPiano);
@@ -1379,16 +1391,35 @@ void Piarno::renderGhost() {
     color feedbackColor{220, 205, 255, 255};
     color cueColor{230, 243, 255, 255};
     mat4 worldFromPiano = translate(pianoScene.pos) * rotate(pianoScene.rot) * scale(pianoScene.scl);
-    renderKeyboardOverlay(worldFromPiano, setup, true);
+    if(setup) renderKeyboardOverlay(worldFromPiano, true, true);
+    else {
+        auto& faces=*engine->getGeometry(Mesh::keyFaces);
+        const auto& blend=engine->hands.blend;
+        const int opacity=keyFillAlpha[keyVisibility];
+        faces.updateColors({209,223,236,color_t(blend.mix(std::min(90,opacity),opacity))});
+        faces.render(worldFromPiano);
+        for(int k=0;k<numKeys;++k) if(isBlack(k))
+            lightKey(worldFromPiano,k,{8,16,31,color_t(blend.mix(112,235))});
+    }
     if (setup) {
         status = "请先对齐真实琴键";
         cue = guided ? "按右手柄 A 对齐" : "长按左 X 开始黑键对齐";
     } else if (target) {
 
-        const bool midiFlash = phase == ghost::Phase::Follow && online &&
-                               lastKey == target->midi && feedback > 1.02;
-        cueColor = fingerColor(target->finger);
-        lightKey(worldFromPiano,target->midi-offset,fingerColor(target->finger,midiFlash?255:224));
+        const auto& judged=ghostLesson.result();
+        cueColor=ghostLesson.leftHand()?color{249,39,126,204}:color{8,145,255,204};
+        bool targetFeedback=false;
+        if (phase==ghost::Phase::Follow && online && feedback>0 && lastKey==judged.played &&
+            !ghostLesson.checkingFinger() && lastKey>=offset && lastKey<offset+numKeys) {
+            targetFeedback=lastKey==target->midi && judged.verdict!=ghost::Verdict::None;
+            if(judged.verdict==ghost::Verdict::WrongKey)
+                lightKey(worldFromPiano,lastKey-offset,{255,45,68,237});
+            else if(judged.verdict==ghost::Verdict::Match)
+                lightKey(worldFromPiano,lastKey-offset,{38,238,155,225});
+            else if(judged.verdict==ghost::Verdict::WrongFinger || judged.verdict==ghost::Verdict::FingerUnclear)
+                lightKey(worldFromPiano,lastKey-offset,{255,178,42,227});
+        }
+        if(!targetFeedback) lightKey(worldFromPiano,target->midi-offset,cueColor);
         cue = hand + fingerName(target->finger)
             + "   " + std::to_string(ghostLesson.step() + 1) + "/" + noteCount;
         const auto note = target->midi == 60 ? std::string("中央 C") :
@@ -1471,7 +1502,7 @@ void Piarno::renderGhost() {
                             ghostLesson.scoreNote(i).midi,ghostLesson.leftHand()?0:1,ghostLesson.scoreNote(i).finger);
         }
         const std::string mode=phase==ghost::Phase::Watch?"示范":ghostLesson.strict()?"严格跟弹":"跟弹";
-        const std::string help=phase==ghost::Phase::Watch && ghostLesson.melodySong()?"    A 跳过示范":"";
+        const std::string help=guided?(phase==ghost::Phase::Watch?"    Y 跳过示范    A 暂停":"    A 暂停"):"";
         renderScore(lessonScore,now,mode+"    "+cue,status+help+"    B 返回",true,feedbackColor);
         return;
     }
@@ -1493,7 +1524,7 @@ void Piarno::renderGhost() {
         : "A 重播    左 Y 换练习    B 返回首页    按右摇杆看说明";
     if (guided) {
         controls = "B 返回首页";
-        if (!setup && phase == ghost::Phase::Watch) controls = ghostLesson.melodySong() ? "看完自动跟弹   A 跳过示范   B 返回首页" : "看完自动跟弹    B 返回首页";
+        if (!setup && phase == ghost::Phase::Watch) controls = ghostLesson.melodySong() ? "看完自动跟弹   Y 跳过示范   B 返回首页" : "看完自动跟弹    B 返回首页";
         if (!setup && phase == ghost::Phase::Follow) controls = std::string(exercise) + "    跟弹    B 返回首页";
         if (!setup && phase == ghost::Phase::Complete) controls = "A 再练一次    B 返回首页";
     }
@@ -1549,17 +1580,30 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     const auto& layers=engine->hands.blend;
     const auto& blend=layers.current();
     const bool showBlend=moonPractice.enabled && introPage==IntroPage::Leap;
-    const bool controls=showBlend && leap->paused && !moonPractice.done();
+    const bool basic=introPage==IntroPage::Lesson;
+    const bool controls=(basic && lessonPaused) || (showBlend && leap->paused && !moonPractice.done());
     const auto board=base*translate({0,controls?.369f:compact?.093f:.337f,-.444f})*rotate(tilt);
     if(controls) {
         std::vector<scoreview::Caption> labels;
-        const auto shown=picker.preview<0?part:MoonParts::Part(picker.preview);
-        const int total=MoonParts::total(shown);
-        const int completed=picker.preview<0?int(moonPractice.completed()):int(parts.saved[shown]);
-        scoreview::layerSurface(drawing,labels,layers.selected,
-            {layers.percent,layers.guide.percent,layers.skeleton.percent,layers.notes.percent},
-            int(shown),picker.preview>=0,completed,total,leap->rate,showStaff,
-            picker.preview<0?moonPractice.review:parts.reviews[shown]);
+        if(basic) {
+            auto review=lessonReview;
+            if(ghostLesson.phase()==ghost::Phase::Follow) {
+                review.groups=int(ghostLesson.step());
+                review.clean=ghostLesson.summary().firstCorrect;
+            }
+            scoreview::layerSurface(drawing,labels,layers.selected,
+                {layers.percent,layers.guide.percent,layers.skeleton.percent,layers.notes.percent},
+                ghostLesson.leftHand()?1:2,false,int(ghostLesson.step()),int(ghostLesson.noteCount()),
+                lessonRate,showStaff,review,lessonName(ghostLesson.exercise()),ghostLesson.summary().wrongFingers);
+        } else {
+            const auto shown=picker.preview<0?part:MoonParts::Part(picker.preview);
+            const int total=MoonParts::total(shown);
+            const int completed=picker.preview<0?int(moonPractice.completed()):int(parts.saved[shown]);
+            scoreview::layerSurface(drawing,labels,layers.selected,
+                {layers.percent,layers.guide.percent,layers.skeleton.percent,layers.notes.percent},
+                int(shown),picker.preview>=0,completed,total,leap->rate,showStaff,
+                picker.preview<0?moonPractice.review:parts.reviews[shown]);
+        }
         drawGlass(board);
         for(const auto& l:labels) {
             const float size=l.size*.001f;
@@ -1598,7 +1642,7 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     std::bitset<128> hits;
     const bool follow=practice && (showBlend || ghostLesson.phase()==ghost::Phase::Follow);
     scoreview::Cues cues;
-    if(showBlend) cues.intensity=layers.notes.percent*.01f;
+    if(showBlend || basic) cues.intensity=layers.notes.percent*.01f;
     if(showBlend) {
         if(moonPractice.waiting(leap->cursor)) cues.targets=moonPractice.missing();
         for(int k=28;k<=100;k++) {
@@ -1607,8 +1651,15 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
             cues.partial[k]=state==MoonPractice::Light::Partial;
             cues.wrong[k]=state==MoonPractice::Light::Wrong;
         }
-    } else if(follow && feedback>0 && lastKey>=28 && lastKey<=100 &&
-              ghostLesson.result().verdict==ghost::Verdict::Match) hits.set(lastKey);
+    } else if(follow && ghostLesson.target()) {
+        cues.targets.set(ghostLesson.target()->midi);
+        const auto& result=ghostLesson.result();
+        if(feedback>0 && lastKey>=28 && lastKey<=100 && result.played==lastKey && !ghostLesson.checkingFinger()) {
+            hits[lastKey]=result.verdict==ghost::Verdict::Match;
+            cues.wrong[lastKey]=result.verdict==ghost::Verdict::WrongKey;
+            cues.partial[lastKey]=result.verdict==ghost::Verdict::WrongFinger || result.verdict==ghost::Verdict::FingerUnclear;
+        }
+    }
     struct Caption {float x,y,size;int value;bool finger;};
     static thread_local std::vector<Caption> captions;
     captions.clear();

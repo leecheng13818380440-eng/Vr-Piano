@@ -15,7 +15,7 @@ public:
     handfit::Pose lessonPose(bool left, const OVR::Matrix4f& pianoFromWorld) const;
     ghost::Tips lessonFingertips(bool left, const OVR::Matrix4f& pianoFromWorld) const;
     FingerDemo demo;
-    bool recital=false, simulated=false, practiceBones=false;
+    bool recital=false, simulated=false, practiceBones=false, lesson=false;
     RecitalSkin skin, moonSkin;
     bool liveMoon=false;
     PracticeLayers blend;
