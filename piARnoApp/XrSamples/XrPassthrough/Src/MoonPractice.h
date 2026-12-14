@@ -118,6 +118,13 @@ public:
     practice::Keys missing() const {return target() & ~hits;}
     bool retryChord() const {return retry;}
     void resetInput() {held.reset();hits.reset();flashes={};wrong=-1;retry=false;}
+    void seekPractice(PianoLeap& clip,size_t index) {
+        if(index>=groups.size()) return;
+        next=sustainLesson?index-index%2:index;
+        clip.cursor=stop();
+        review={};earlyLifts=0;priorClean=false;age=0;attacks={};
+        resetInput();
+    }
     void restart(PianoLeap& clip) {
         clip.restart();
         next=0;

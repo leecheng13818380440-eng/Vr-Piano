@@ -1,0 +1,74 @@
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include "OVR_Math.h"
+
+namespace practice {
+struct Dock {
+    using Tip=std::optional<OVR::Vector3f>;
+    enum Action {None,Track,Previous,Start,End,Clear,Speed,Next,Resume};
+    int a=-1,b=-1,hover=None,held=None,owner=-1;
+    bool segment=false,armed=false;
+    float x=0,y=0;
+    int rounds=0;
+    bool looping() const {return a>=0 && b>=a;}
+    void release() {hover=held=None;armed=false;owner=-1;}
+    void clearLoop() {a=b=-1;rounds=0;}
+    int mark(Action action,int index) {
+        if(action==Start) {a=index;b=-1;rounds=0;}
+        if(action==End && a>=0 && index>=a) {b=index;rounds=0;return a;}
+        if(action==Clear) clearLoop();
+        return -1;
+    }
+    int seekIndex(int index,int count) {
+        index=std::clamp(index,0,count-1);
+        if(looping() && (index<a || index>b)) clearLoop();
+        segment=true;
+        return index;
+    }
+    static float column(int i) {return (i-5)*67.f;}
+    static float pos(int index,int count) {return -214+428.f*index/std::max(1,count-1);}
+    int selection(int count) const {
+        return int(std::round(std::clamp((x+214.f)/428.f,0.f,1.f)*(count-1)));
+    }
+    static constexpr float pauseX=.247f;
+    bool pauseTouch(Tip left,Tip right) {
+        auto over=[](Tip t) {return t && std::hypot(t->x-pauseX,t->y)<.029f &&
+            t->z>-.055f && t->z<.085f;};
+        bool l=over(left),r=over(right);
+        if(l==r) {release();return false;}
+        if(owner!=int(l) || hover!=Resume) release();
+        owner=int(l);hover=Resume;
+        float z=(l?left:right)->z;
+        if(z>.028f) armed=true;
+        if(armed && z<.005f) held=Resume;
+        if(held && z>.018f) {release();return true;}
+        return false;
+    }
+    Action tick(Tip left,Tip right) {
+        auto inside=[](Tip t){return t && std::abs(t->x)<.249f && std::abs(t->y)<.078f &&
+            t->z>-.072f && t->z<.10f;};
+        bool l=inside(left),r=inside(right);
+        if(l==r) {release();return None;}
+        if(owner!=int(l)) release();
+        owner=int(l);
+        auto p=l?*left:*right;
+        x=p.x*1000;y=p.y*1000;
+        int hit=None;
+        if(std::abs(x)<230 && std::abs(y-13)<20) hit=Track;
+        if(std::abs(y+34)<22) for(int i=Previous;i<=Resume;i++)
+            if(std::abs(x-column(i))<31) hit=i;
+        if(held==Track && std::abs(y-13)<40) hit=Track;
+        if(held && held!=hit) {release();return None;}
+        if(hover!=hit) armed=false;
+        hover=hit;
+        if(!hit) return None;
+        if(p.z>.026f) armed=true;
+        if(!held && armed && p.z<=.005f) held=hit;
+        if(!held) return None;
+        if(p.z>.017f) {release();return Action(hit);}
+        return held==Track?Track:None;
+    }
+};
+}

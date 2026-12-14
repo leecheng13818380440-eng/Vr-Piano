@@ -19,6 +19,7 @@
 #include "PracticeGesture.h"
 #include "Alignment.h"
 #include "HandInput.h"
+#include "PracticeDock.h"
 
 const std::vector<std::string> songs = {
 #ifdef PIARNO_INPUT_TEST
@@ -179,6 +180,13 @@ private:
     void saveMoonProgress();
     int extraSongs() const {return liveClip.frames.empty()?0:parts.rows();}
     void renderLeap();
+    practice::Dock dock;
+    int dockCount() const;
+    int dockIndex() const;
+    void seekDock(int index);
+    void renderDock();
+    mat4 dockPose() const;
+    bool touchDock();
     scoreview::Timeline recitalScore, lessonScore, fileScore;
     scoreview::Drawing drawing;
     void drawGlass(const mat4& model);

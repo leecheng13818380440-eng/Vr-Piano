@@ -262,6 +262,12 @@ public:
         clearInput();
     }
 
+    void seekPractice(size_t index,Phase mode) {
+        if(fit || index>=noteCount() || (mode!=Phase::Watch && mode!=Phase::Follow)) return;
+        clearInput();
+        trace_.clear();summary_={};last_={};missedStep_=retried_=false;
+        phase_=mode;step_=index;elapsed_=0;
+    }
     Phase phase() const { return phase_; }
     bool active() const { return phase_ != Phase::Off; }
     Exercise exercise() const { return exercise_; }
