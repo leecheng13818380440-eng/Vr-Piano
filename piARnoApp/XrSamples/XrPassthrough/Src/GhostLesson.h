@@ -22,7 +22,71 @@ struct Note {
 };
 
 enum class Exercise { ThreeFingers = 0, FiveFingers = 1, Full = 2, First = 3, Second = 4,
-                      LeftFull = 5, LeftFirst = 6, LeftSecond = 7, Tigers = 8, Star = 9 };
+                      LeftFull = 5, LeftFirst = 6, LeftSecond = 7, Tigers = 8, Star = 9,
+    Pulse, ReadSteps, ReadSkips, Thumb, Scale, Broken, Count };
+inline constexpr int totalCourses=int(Exercise::Count);
+inline bool workshop(Exercise e) {return e>=Exercise::Pulse && e<Exercise::Count;}
+inline const std::vector<Note>& material(Exercise e) {
+    static const std::vector<Note> notes[]={
+        {{60,1},{62,2},{64,3,2},{64,3},{62,2},{60,1,2}},
+        {{60,1},{62,2},{64,3},{65,4},{64,3},{62,2},{60,1,2}},
+        {{60,1},{64,3},{62,2},{65,4},{64,3},{67,5},{64,3},{60,1}},
+        {{60,1},{62,2},{64,3},{65,1},{67,2},{69,3},{71,4}},
+        {{60,1},{62,2},{64,3},{65,1},{67,2},{69,3},{71,4},{72,5},
+         {71,4},{69,3},{67,2},{65,1},{64,3},{62,2},{60,1,2}},
+        {{60,1},{64,3},{67,5},{64,3},{62,2},{65,4},{67,5},{65,4},{60,1},{64,3},{67,5},{64,3},{60,1,2}}
+    };
+    return notes[int(e)-int(Exercise::Pulse)];
+}
+// Right-hand onsets in S105, mapped continuously onto slow teaching beats.
+inline double thumbFrame(size_t i,double fraction) {
+    constexpr int frames[]={104,111,118,126,133,140,146,153};
+    i=std::min<size_t>(6,i);
+    return frames[i]+std::clamp(fraction,0.,1.)*(frames[i+1]-frames[i]);
+}
+struct Rhythm {
+    static constexpr double beat=.75;
+    double t=-3;
+    int clicks=-5,onTime=0,early=0,late=0,miss=0,extra=0,held=0;
+    bool click=false;
+    std::array<bool,6> hit{},down{},longEnough{};
+    void advance(double dt,double now,const std::vector<practice::Change>& changes) {
+        const auto& notes=material(Exercise::Pulse);
+        t+=dt;
+        int index=int(std::floor(t/beat));
+        click=index!=clicks && index<8;
+        clicks=index;
+        for(const auto& change:changes) {
+            double when=t-std::clamp(now-change.receivedAt,0.,dt),start=0;
+            bool consumed=false;
+            for(size_t i=0;i<notes.size();++i) {
+                const auto& n=notes[i];
+                if(n.midi==change.note) {
+                    if(!change.down && down[i]) {
+                        down[i]=false;
+                        if(n.beats==2 && when>=start+1.65*beat) longEnough[i]=true;
+                    }
+                    if(change.down && !hit[i] && std::abs(when-start)<=.32) {
+                        hit[i]=down[i]=consumed=true;
+                        if(when<start-.15) ++early;
+                        else if(when>start+.15) ++late;
+                        else ++onTime;
+                    }
+                }
+                start+=n.beats*beat;
+            }
+            if(change.down && !consumed && when>=-.32) ++extra;
+        }
+        double start=0;
+        held=miss=0;
+        for(size_t i=0;i<notes.size();++i) {
+            if(!hit[i] && t>start+.32) ++miss;
+            if(notes[i].beats==2 && down[i] && t>=start+1.65*beat) longEnough[i]=true;
+            if(longEnough[i]) ++held;
+            start+=notes[i].beats*beat;
+        }
+    }
+};
 
 struct Score {
     std::vector<Note> notes;
@@ -200,12 +264,21 @@ public:
         phase_=Phase::Follow;
         step_=0;
         elapsed_=0;
+        rhythm={};
         travel_=scoreLead();
         clearInput();
     }
     struct Placement { float shift=0, lift=0, reach=0; };
     Placement placement() const {
-        if (!melodySong() || !target()) return {};
+        if (!target()) return {};
+        if(!fit && (exercise_==Exercise::Thumb || exercise_==Exercise::Scale)) {
+            auto shift=[](size_t i){return i>=3 && i<12 ? 3.f:0.f;};
+            float t=std::clamp(float(elapsed_/.23),0.f,1.f);
+            t=t*t*(3-2*t);
+            const float a=shift(step_?step_-1:0),b=shift(step_);
+            return {a+(b-a)*t,a==b?0.f:.045f*t*(1-t),0};
+        }
+        if (!melodySong()) return {};
         const auto& tune=song().motion;
         const auto& n=tune.notes[step_];
         const auto& prev=tune.notes[step_ ? step_-1 :
@@ -225,7 +298,7 @@ public:
             if (!hasStar()) return;
         } else if (exercise==Exercise::Tigers) {
             if (!hasTigers()) return;
-        } else if (!hasScore() && exercise!=Exercise::ThreeFingers && exercise!=Exercise::FiveFingers) return;
+        } else if (!workshop(exercise) && !hasScore() && exercise!=Exercise::ThreeFingers && exercise!=Exercise::FiveFingers) return;
         exercise_ = exercise;
         phase_ = Phase::Watch;
     }
@@ -258,6 +331,7 @@ public:
         drillBegin_=drillEnd_=0;
         phase_ = Phase::Off;
         travel_=0;
+        rhythm={};
         elapsed_ = 0;
         step_ = 0;
         last_ = {};
@@ -285,6 +359,13 @@ public:
         if(trouble_.empty()) return {};
         return size_t(std::max_element(trouble_.begin(),trouble_.end())-trouble_.begin());
     }
+    bool restorePhrase(int spot) {
+        if(spot<0 || size_t(spot)>=noteCount() || !continuous_ || fit || pulse() || phase_!=Phase::Watch) return false;
+        trouble_.assign(noteCount(),0);
+        trouble_[spot]=1;
+        phase_=Phase::Complete;
+        return reviewPhrase();
+    }
     bool reviewPhrase() {
         if(phase_!=Phase::Complete || !continuous_ || fit) return false;
         const auto spot=troubleSpot();
@@ -301,6 +382,7 @@ public:
     Exercise exercise() const { return exercise_; }
     size_t noteCount() const { return fit ? 5 : noteCount(exercise_); }
     size_t noteCount(Exercise mode) const {
+        if(workshop(mode)) return material(mode).size();
         switch (mode) {
             case Exercise::LeftFirst:
             case Exercise::First: return score_.split;
@@ -318,6 +400,7 @@ public:
         static const Note leftFit[]={{48,5},{50,4},{52,3},{53,2},{55,1}};
         static const Note rightFit[]={{60,1},{62,2},{64,3},{65,4},{67,5}};
         if (fit) return leftHand() ? leftFit[index] : rightFit[index];
+        if(workshop(exercise_)) return material(exercise_)[index];
         if (melodySong()) return song().notes[index];
         if (exercise_ == Exercise::ThreeFingers) return threeFingerPhrase[index];
         if (exercise_ == Exercise::FiveFingers) return fiveFingerPhrase[index];
@@ -325,13 +408,23 @@ public:
         return (leftHand() ? leftNotes_ : score_.notes)[index + (second ? score_.split : 0)];
     }
     double scoreDuration(size_t i) const {
+        if(pulse()) return Rhythm::beat*scoreNote(i).beats;
         return (melodySong() ? .40 : secondsPerNote) * scoreNote(i).beats;
     }
     // The target is the next onset. Approach it from below in score time,
     // then hold exactly at zero until a fresh strike passes judgement.
-    double scoreLead() const {return continuous_ && !fit && phase_==Phase::Follow ? secondsPerNote : 0.;}
+    Rhythm rhythm;
+    bool pulse() const {return !fit && exercise_==Exercise::Pulse;}
+    bool reading() const {return !fit && phase_==Phase::Follow && (exercise_==Exercise::ReadSteps || exercise_==Exercise::ReadSkips);}
+    bool timed() const {return pulse() && phase_==Phase::Follow;}
+    double scoreLead() const {if(timed()) return 3.;return continuous_ && !fit && phase_==Phase::Follow ? secondsPerNote : 0.;}
     bool approaching() const {return travel_>0.;}
-    double scoreElapsed() const {return phase_==Phase::Watch?elapsed_:-travel_;}
+    double scoreElapsed() const {if(timed()) return rhythm.t-elapsedBeat();return phase_==Phase::Watch?elapsed_:-travel_;}
+    double elapsedBeat() const {
+        double start=0;
+        for(size_t i=0;i<step_;++i) start+=scoreDuration(i);
+        return start;
+    }
     size_t step() const { return step_; }
     const Result& result() const { return last_; }
     const Summary& summary() const { return summary_; }
@@ -366,7 +459,22 @@ public:
     // Returns a freshly scored attempt for logging. The visible result persists until the next one.
     std::optional<Result> update(const Input& input) {
         trace_.clear();
+        rhythm.click=false;
         if (!active() || phase_ == Phase::Complete) return {};
+        if(timed()) {
+            if(!input.ready || !input.midiOnline || input.reset) {
+                rhythm={};step_=0;travel_=3.;return {};
+            }
+            rhythm.advance(input.delta,input.time,input.changes);
+            travel_=std::max(0.,-rhythm.t);
+            while(step_<noteCount() && rhythm.t>=elapsedBeat()+duration()) ++step_;
+            if(step_==noteCount()) {
+                summary_.firstCorrect=summary_.direct=std::max(0,rhythm.onTime-rhythm.extra-(2-rhythm.held));
+                summary_.wrongKeys=rhythm.extra;
+                phase_=Phase::Complete;
+            }
+            return {};
+        }
         if (!input.ready || input.reset) {
             clearInput();
             if (!input.ready) return {};

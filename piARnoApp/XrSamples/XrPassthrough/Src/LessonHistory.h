@@ -46,7 +46,7 @@ public:
                 if (extra!="normal" || in >> extra) continue;
                 r.normal=true;
             }
-            if (id < 0 || id > static_cast<int>(Exercise::Star) || r.timestamp <= 0 || r.count < 1 || r.count > 256 ||
+            if (id < 0 || id > totalCourses-1 || r.timestamp <= 0 || r.count < 1 || r.count > 256 ||
                 r.direct < 0 || r.direct > r.first || r.first > r.count || r.keys < 0 ||
                 r.fingers < 0 || r.unclear < 0 || r.review < 0 || r.review > 5) continue;
             r.exercise = static_cast<Exercise>(id);

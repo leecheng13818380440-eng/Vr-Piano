@@ -33,3 +33,5 @@ Selected zero-based frames 0–464, 465–700 and 2245–2494. Adapted
 keyboard events and piano-relative hand surfaces with estimated
 fingering. Uncertain finger labels are hidden. Sound is synthesized.
 The introductory duet exercises are independent original exercises.
+The right-hand thumb passage reuses S105 frames 104 to 153 with time
+interpolation at seven annotated attacks and a synthesized practice track.

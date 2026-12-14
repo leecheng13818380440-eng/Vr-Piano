@@ -143,6 +143,7 @@ void Engine::update() {
 void Engine::render() {
     piarno.render();
     if(piarno.showTrackedHands()) hands.render(*getGeometry(Mesh::cube), *getGeometry(Mesh::handSurface));
+    else hands.menuHands(*getGeometry(Mesh::handSurface));
 
     //render controllers
     for(auto &c : controllers)

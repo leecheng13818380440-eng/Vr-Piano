@@ -161,7 +161,7 @@ void HandTracking::render(Geometry& cube, Geometry& mesh) {
         // Do not affect depth for the controllers or the next frame.
         glDepthMask(GL_FALSE);
         glDepthFunc(GL_ALWAYS);
-        revealLiveHands(mesh);
+        revealLiveHands(mesh,blend.throughHand());
         glBlendEquationSeparate(GL_FUNC_ADD,GL_MAX);
         if(blend.skeleton.percent>0) renderBones(cube);
         glBlendEquation(GL_FUNC_ADD);
@@ -191,11 +191,21 @@ void HandTracking::collectLiveHands() {
 // The passthrough layer is already fully opaque. Limit the projection alpha
 // inside tracked palms and fingers without painting over the camera image.
 // MIN avoids accumulating opacity where finger segments overlap.
-void HandTracking::revealLiveHands(Geometry& mesh) {
+void HandTracking::menuHands(Geometry& mesh) {
+    // Only reduce alpha inside tracked hands. Preserve the pointer and button text.
+    if(!hands[0].visible && !hands[1].visible) return;
+    glDepthMask(GL_FALSE);
+    glDepthFunc(GL_ALWAYS);
+    revealLiveHands(mesh,124);
+    glDepthFunc(GL_LEQUAL);
+    glDepthMask(GL_TRUE);
+}
+
+void HandTracking::revealLiveHands(Geometry& mesh,int opacity) {
     surface.clear();
     collectLiveHands();
     if(surface.indices.empty()) return;
-    const auto cap=uint8_t(blend.throughHand());
+    const auto cap=uint8_t(opacity);
     for(size_t i=3;i<surface.colors.size();i+=4) surface.colors[i]=cap;
     mesh.updateVertices(surface.vertices);
     mesh.updateColors(surface.colors);

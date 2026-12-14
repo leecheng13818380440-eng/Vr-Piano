@@ -30,6 +30,7 @@ public:
     OVR::Matrix4f demoTransform;
     float spacing = .0236f;
     void render(Geometry& cube, Geometry& mesh);
+    void menuHands(Geometry& mesh);
     bool leftPalmUp(OVR::Vector3f eye,float floor) const;
     bool visible(bool left) const {return hands[left?0:1].visible;}
     std::optional<OVR::Vector3f> indexTip(bool left,bool pointing) const;
@@ -41,7 +42,7 @@ private:
     int lastOverlay=-1;
     void renderSurface(Geometry& mesh);
     void collectLiveHands();
-    void revealLiveHands(Geometry& mesh);
+    void revealLiveHands(Geometry& mesh,int opacity);
     void renderBones(Geometry& cube) const;
     struct Hand {
         XrHandTrackerEXT tracker = XR_NULL_HANDLE;

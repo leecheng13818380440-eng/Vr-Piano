@@ -12,6 +12,7 @@
 #include "WaitGate.h"
 #include "GhostLesson.h"
 #include "LessonHistory.h"
+#include "StudyPath.h"
 #include "PianoLeap.h"
 #include "MoonPractice.h"
 #include "PerformanceScore.h"
@@ -210,6 +211,9 @@ private:
     practice::Gestures gestures;
     bool lessonPaused=false;
     int lessonRate=2;
+    study::Notebook notebook;
+    int pendingSpot=-1;
+    int librarySize() const {return int(lessons.size())+3+study::extra+(notebook.pending(lessons,ghostLesson)>=0?1:0);}
     practice::Review lessonReview, lastMidiReview;
     PianoMenu menu;
     HandPicker picker;
