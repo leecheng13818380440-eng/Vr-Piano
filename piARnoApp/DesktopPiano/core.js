@@ -1,0 +1,59 @@
+'use strict';
+const fps=60000/1001, last=16308;
+const notes=Array.from({length:73},(_,i)=>28+i);
+const black=n=>[1,3,6,8,10].includes(n%12);
+const whites=notes.filter(n=>!black(n));
+const names='C C♯ D D♯ E F F♯ G G♯ A A♯ B'.split(' ');
+const pitch=n=>names[n%12]+(Math.floor(n/12)-1);
+function center(n){
+ const i=whites.indexOf(n);
+ return i>=0?i+.5:whites.indexOf(n-1)+1+([0,-.06,0,.06,0,0,-.08,0,0,0,.08,0][n%12]);
+}
+function groupNotes(bytes){
+ const groups=[];
+ for(let i=0;i<=last;i++){
+  const k=4+400*i+312-21;
+  for(const n of notes)if(bytes[k+n]&&(!i||!bytes[k+n-400])){
+   let g=groups.at(-1);
+   if(!g||i-g.start>2||g.keys.includes(n)||g.keys.some(j=>!bytes[k+j])){
+    g={start:i,stop:i,keys:[]};groups.push(g);
+   }
+   g.keys.push(n);g.stop=i;
+  }
+ }
+ for(const g of groups)g.keys.sort((a,b)=>a-b);
+ return groups;
+}
+// Unit square to camera plane, corners in back-left, back-right, front-right, front-left order.
+function projector([a,b,c,d]){
+ const e=b[0]-c[0], f=d[0]-c[0], g=a[0]-b[0]+c[0]-d[0];
+ const h=b[1]-c[1], i=d[1]-c[1], j=a[1]-b[1]+c[1]-d[1];
+ const den=e*i-f*h;
+ if(Math.abs(den)<1e-6)throw Error('请选择完整琴键区域');
+ const u=(g*i-j*f)/den,v=(e*j-h*g)/den;
+ return (x,y)=>{
+  const w=1+u*x+v*y;
+  return [0,1].map(k=>(a[k]+((1+u)*b[k]-a[k])*x+((1+v)*d[k]-a[k])*y)/w);
+ };
+}
+function valid(pts){
+ if(pts.length!==4)return false;
+ const cross=pts.map(([x,y],k)=>{
+  const b=pts[(k+1)%4],c=pts[(k+2)%4];
+  return (b[0]-x)*(c[1]-y)-(b[1]-y)*(c[0]-x);
+ });
+ return cross.every(v=>v>.009)||cross.every(v=>v<-.009);
+}
+class Judge {
+ constructor(){this.held=new Map()}
+ input(n,on,time,required){
+  if(!on){this.held.delete(n);return ''}
+  if(this.held.has(n))return '';
+  this.held.set(n,time);
+  if(!required)return '';
+  if(!required.includes(n))return 'wrong';
+  if(required.some(k=>!this.held.has(k)))return 'partial';
+  if([...this.held.keys()].some(k=>!required.includes(k)))return 'extra';
+  return required.every(k=>time-this.held.get(k)<=120)?'ok':'late';
+ }
+}
