@@ -20,6 +20,7 @@
 #include "PianoMenu.h"
 #include "PracticeGesture.h"
 #include "Alignment.h"
+#include "AlignmentTouch.h"
 #include "HandInput.h"
 #include "PracticeDock.h"
 #include "PalmMenu.h"
@@ -227,6 +228,11 @@ private:
     vec3 frontAnchor{}, frontRight{};
     alignkeys::CornerFilter cornerFilter;
     alignkeys::Trim cornerTrim;
+    handinput::Window trimWindow;
+    trimui::Touch trimTouch;
+    alignkeys::Keyboard trimStart{};
+    bool trimExpanded=false,trimReady=false;
+    void renderTrimPanel(const std::string& title,std::initializer_list<std::string> lines);
     handinput::Window window;
     handinput::Pointer pointer;
     handinput::Grip grip;

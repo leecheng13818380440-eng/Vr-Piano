@@ -2,8 +2,8 @@
 <manifest
     xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.oculus.xrpassthrough"
-    android:versionCode="76"
-    android:versionName="1.52.0-Chinese"
+    android:versionCode="77"
+    android:versionName="1.53.0-Chinese"
     android:installLocation="auto"
     >
   <!-- Tell the system this app requires OpenGL ES 3.1. -->
@@ -31,7 +31,7 @@
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <application
       android:allowBackup="false"
-      android:label="VR 钢琴跟练"
+      android:label="VR 閽㈢惔璺熺粌"
       >
     <meta-data android:name="com.oculus.handtracking.version" android:value="V2.0" />
     <meta-data android:name="com.oculus.supportedDevices" android:value="all" />

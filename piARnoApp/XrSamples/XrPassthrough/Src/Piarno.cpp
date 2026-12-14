@@ -310,7 +310,7 @@ void Piarno::update() {
         else if(!previousGrip) engine->sound.click();
     }
     if(!homeGesture) scroll.clear();
-    const auto gesture=gestures.tick(focused && handsFree && !palmBusy && !midpoint && (alignGesture || (calibration==Calibration::Off &&
+    const auto gesture=gestures.tick(focused && handsFree && !palmBusy && !midpoint && ((alignGesture && calibrationMethod!=CalibrationMethod::Corners) || (calibration==Calibration::Off &&
         (homeGesture || replayGesture || basicGesture || playingGesture || freeGesture || fitGesture))),!frame.changes.empty() || frame.reset,
         homeGesture || replayGesture || alignGesture || fitGesture || freeGesture || pausedGesture ||
         (playingGesture && moonPractice.enabled && moonPractice.done()),
@@ -400,6 +400,54 @@ void Piarno::update() {
         window.valid=false;
         window.drag=false;
     }
+    if(alignGesture && calibrationMethod==CalibrationMethod::Corners && focused && !placementChanged && !calibrationEdge) {
+        using namespace trimui;
+        bool ready=calibration==Calibration::Preview;
+        if(!ready && !online && !dwellMode && !fingerAnchor && calibration==Calibration::FirstFront &&
+           (engine->hands.visible(true) || engine->hands.visible(false))) {
+            dwellMode=true;handGuide=true;tap={};
+        }
+        if(ready && !trimReady) {
+            trimReady=true;
+            trimTouch={};
+            if(savedSize) alignkeys::adjust(preview,0,0,widthWhite*pianoScene.scl.x-preview.pitch,
+                                              heightWhite*pianoScene.scl.z-preview.depth);
+            trimStart=preview;
+        }
+        trimWindow.distance=.44f;
+        trimWindow.elevation=-.105f;
+        bool moving=trimWindow.update(head,scene->headViewForward,false,false,{},0,0,float(dt));
+        Id hit=None;
+        if(trimWindow.valid && !moving && !playEdge && !flipEdge && !shortX && !yEdge) {
+            const auto inv=(translate(trimWindow.center)*rotate(trimWindow.rotation)).InvertedHomogeneousTransform();
+            bool found=false;
+            for(int i=0;i<2;i++) {
+                int side=trimTouch.owner==0?i:1-i;
+                auto tip=engine->hands.indexTip(side==0,false);
+                if(!tip)continue;
+                auto q=inv.Transform(*tip);
+                if(std::abs(q.x)>.235f || std::abs(q.y)>(trimExpanded?.15f:.105f) || q.z<-.055f || q.z>.16f) continue;
+                found=true;
+                hit=trimTouch.tick(side,q.x*1000,q.y*1000,q.z-.002f,Layout(ready,trimExpanded));
+                break;
+            }
+            if(!found)trimTouch={};
+        } else trimTouch={};
+        if(hit!=None) {
+            engine->sound.click();
+            log("Alignment tap id="+std::to_string(int(hit)));
+            if(hit==Back)flipEdge=true;
+            else if(hit==Retry)shortX=true;
+            else if(hit==Confirm)playEdge=true;
+            else if(hit==Expand)trimExpanded=true;
+            else {
+                if(hit==Reset){preview=trimStart;cornerTrim={};}
+                else apply(hit,preview,cornerTrim);
+                checkedZones=0;feedback=0;
+                log("Alignment trim pitchMm="+std::to_string(preview.pitch*1000)+" depthMm="+std::to_string(preview.depth*1000));
+            }
+        }
+    } else trimTouch={};
     const bool panelInput=duet<0 && introPage==IntroPage::Leap && moonPractice.enabled && leap->paused &&
         !moonPractice.done() && placed && focused && calibration==Calibration::Off && !calibrationEdge;
     picker.move(scene->rightStick.x,scene->rightStick.y,int(part),panelInput);
@@ -566,12 +614,6 @@ void Piarno::update() {
             log("Keyboard calibration cancelled");
         } else if (alignGesture && gesture==G::Next) {
             startCalibration(CalibrationMethod::Corners);
-        } else if (alignGesture && calibration!=Calibration::Preview &&
-                   calibrationMethod==CalibrationMethod::Corners && gesture==G::Accept) {
-            startCalibration(CalibrationMethod::Corners);
-            dwellMode=true;
-            handGuide=true;
-            log("Hand alignment dwell armed");
         } else if (focused && introPage==IntroPage::Align && !calibrationEdge && yEdge) {
             startCalibration(calibrationMethod==CalibrationMethod::Corners ?
                 CalibrationMethod::BlackKeys : CalibrationMethod::Corners);
@@ -1175,6 +1217,7 @@ void Piarno::startCalibration(CalibrationMethod method) {
     tap={};
     cornerStable=false;
     cornerTrim={};
+    trimWindow={};trimTouch={};trimExpanded=trimReady=false;
     checkedZones=0;
     calibration = method == CalibrationMethod::MeasureSize ? Calibration::Left : Calibration::FirstFront;
     calibrationCursor.reset();
@@ -1794,15 +1837,7 @@ void Piarno::renderCalibration() {
                     scale({preview.pitch/widthWhite,1,preview.depth/heightWhite});
                 lightKey(model,lastKey-offset,{255,204,67,220});
             }
-            const char* hint=!online?"看蓝线是否贴住白键前沿":
-                checkedZones?"黄光应和按下的键重合":"可试弹中间白键，看黄光";
-            const bool trimmed=cornerTrim.x || cornerTrim.z || cornerTrim.h || cornerTrim.angle;
-            renderPanel(trimmed?"微调中    看蓝线是否贴住白键前沿":
-                        alignOnly?"两端已定位    可直接保存":"两端已定位    可直接开始",
-                {fingerAnchor?"抬起右手，拇指和食指捏合":alignOnly?"按 A 保存":"按 A 开始",
-                 hint,"左摇杆平移    右摇杆转向升降"},
-                 fingerAnchor?"捏住半秒确认    右中指捏合重来    左食指捏合返回":
-                    "轻推一次移 1 毫米    X 重来    Y 黑键对齐    B 返回");
+            renderTrimPanel("",{});
             return;
         }
         if (guided) {
@@ -1842,15 +1877,15 @@ void Piarno::renderCalibration() {
                 state="前端正中停稳    "+std::to_string(int(tap.hold*100/.75))+"%";
             } else if(!online) {
                 tip="未连接钢琴，可用停留对齐";
-                help="抬起右手，先张开再捏合";
-                state="拇指和食指捏住半秒";
+                help="请点重来，重新标记两端";
+                state="也可用手柄定位";
             } else if(tap.error==handinput::Tap::Error::Wrong) state="按错了，请只按边上的白键";
             else if(tap.error==handinput::Tap::Error::Lost || !calibrationCursor)
                 state=first?"请露出左手食指再按":"请露出右手食指再按";
             else if(tap.error==handinput::Tap::Error::Moving) state="按稳一点再试";
             if(!calibrationError.empty() && tap.error==handinput::Tap::Error::None) state=calibrationError;
             renderPanel(first?"1 / 2    真手对齐    左边":"2 / 2    真手对齐    右边",
-                {tip,help,state},"右中指捏合重来    左食指捏合返回    也可用手柄");
+                {tip,help,state},"食指点重来或返回");
             return;
         }
         if (!first) {
@@ -1930,12 +1965,73 @@ void Piarno::renderHelp() {
         "按下右摇杆或 B 关闭说明");
 }
 
+void Piarno::renderTrimPanel(const std::string& title,std::initializer_list<std::string> lines) {
+    if(!trimWindow.valid)return;
+    using namespace trimui;
+    bool ready=calibration==Calibration::Preview;
+    Layout layout(ready,trimExpanded);
+    auto board=translate(trimWindow.center)*rotate(trimWindow.rotation);
+    drawing.clear();
+    drawing.slate(438,trimExpanded?276:178,17);
+    auto label=[&](const std::string& s,float x,float y,float sz,color c) {
+        engine->renderText(s,board.Transform({x*.001f,y*.001f,.006f}),
+            {sz*.001f,sz*.001f,sz*.001f},trimWindow.rotation,c,true);
+    };
+    const color white{238,248,255,255},mint{111,250,222,255};
+    const char* names[]={"","返回","重来","微调",alignOnly?"确认保存":"确认开始","复位",
+        "左","右","远","近","降","升","窄","宽","短","长","左转","右转"};
+    drawing.z=2;
+    for(int i=0;i<layout.count;i++) {
+        const auto& b=layout.cells[i];
+        bool hot=trimTouch.owner>=0 && trimTouch.hover==b.id;
+        drawing.card(b.x,b.y,b.w,b.h,10,hot?scoreview::Ink{119,242,254,255}:
+            b.id==Confirm?scoreview::Ink{87,236,203,255}:scoreview::Ink{38,74,105,255});
+    }
+    if(trimTouch.owner>=0) {
+        drawing.z=9;
+        drawing.oval(trimTouch.x,trimTouch.y,6,6,{255,211,74,255});
+    }
+    drawGlass(board);
+    for(int i=0;i<layout.count;i++) {
+        const auto& b=layout.cells[i];
+        label(names[b.id],b.x,b.y,16,b.id==Confirm || (trimTouch.owner>=0 && trimTouch.hover==b.id)?
+            color{4,30,44,255}:white);
+    }
+    if(!ready) {
+        label(title,0,66,17,mint);
+        float y=38;
+        for(auto& s:lines){label(s,0,y,14,white);y-=22;}
+        label("食指点按按钮",119,-49,14,mint);
+    } else if(!trimExpanded) {
+        label("两端已定位",0,58,21,mint);
+        label("伸出食指，直接点确认",0,21,18,white);
+        label("可试弹检查黄光，偏了点微调",0,-6,14,white);
+    } else {
+        label("食指轻点微调    试弹看黄光",0,112,16,mint);
+        auto mm=[](int n){return std::to_string(n)+" mm";};
+        std::ostringstream angle;
+        angle<<std::fixed<<std::setprecision(1)<<cornerTrim.angle*.1f<<" 度";
+        const std::string values[]={mm(cornerTrim.x),mm(cornerTrim.z),mm(cornerTrim.h),
+            mm(int(std::round(preview.pitch*alignkeys::whiteCount*1000))),mm(int(std::round(preview.depth*1000))),angle.str()};
+        const char* axes[]={"左右","前后","高度","总宽","键深","转向"};
+        for(int i=0;i<6;i++){
+            float x=i<3?-108:108,y=63-54*(i%3);
+            label(axes[i],x,y+9,12,white);
+            label(values[i],x,y-9,13,mint);
+        }
+    }
+}
+
 void Piarno::renderPanel(const std::string& title, std::initializer_list<std::string> lines,
                          const std::string& footer) {
     if (!scene->headValid) return;
     const auto& look = scene->headViewForward;
     float yaw = pianoScene.rot.y;
     alignkeys::view(scene->headForward.x, scene->headForward.z, yaw);
+    if(introPage==IntroPage::Align && calibrationMethod==CalibrationMethod::Corners && calibration!=Calibration::Off) {
+        renderTrimPanel(title,lines);
+        return;
+    }
     const bool anchored=window.valid && (introPage==IntroPage::Home || introPage==IntroPage::Align);
     const vec3 rot=anchored?window.rotation:vec3{std::asin(std::clamp(look.y, -1.f, 1.f)), yaw, 0};
     const auto basis = rotate(rot);
@@ -1950,15 +2046,6 @@ void Piarno::renderPanel(const std::string& title, std::initializer_list<std::st
     drawing.slate(width*1000,height*1000,25);
     drawing.z=1;
     drawing.box(0,height*500-57,width*1000-56,1.2f,{174,216,250,134});
-    if(introPage==IntroPage::Align && calibrationMethod==CalibrationMethod::Corners && calibration!=Calibration::Off) {
-        int lit=-1;
-        if(calibration==Calibration::Preview && online && feedback>0 && lastKey>=offset &&
-           lastKey<offset+numKeys && !isBlack(lastKey-offset)) {
-            lit=0;
-            for(int i=0;i<lastKey-offset;++i) if(!isBlack(i)) ++lit;
-        }
-        scoreview::cornerDiagram(drawing,calibration==Calibration::FirstFront?1:calibration==Calibration::AlongFront?2:3,handGuide,lit);
-    }
     drawGlass(translate(top-(height/2)*up+.005f*look)*basis);
     const auto start = top - (width / 2 - margin) * right;
     const color white{240, 248, 255, 255};
