@@ -16,6 +16,7 @@ public:
     handfit::Pose lessonPose(bool left, const OVR::Matrix4f& pianoFromWorld) const;
     ghost::Tips lessonFingertips(bool left, const OVR::Matrix4f& pianoFromWorld) const;
     HandContact contact;
+    bool calibrating=false;
     FingerDemo demo;
     bool recital=false, simulated=false, practiceBones=false, lesson=false;
     RecitalSkin skin, moonSkin, studySkin;
@@ -44,8 +45,8 @@ private:
     std::vector<uint8_t> maskColors;
     int lastOverlay=-1;
     void renderSurface(Geometry& mesh);
-    void drawGloves(Geometry& mesh,int cap,float intensity);
-    void renderBones(Geometry& cube) const;
+    void drawGloves(Geometry& mesh,int cap,float intensity,int sides=3);
+    void renderBones(Geometry& cube,int sides=3) const;
     struct Hand {
         XrHandTrackerEXT tracker = XR_NULL_HANDLE;
         XrHandJointLocationEXT joints[XR_HAND_JOINT_COUNT_EXT]{};

@@ -8,6 +8,10 @@ int main() {
     std::vector<float> mesh{0,0,-1, -.1f,0,0, -.2f,.01f,0};
     assert(c.correction(mesh,0).LengthSq()==0);
     c.set(M::RotationY(1.57079633f),.219f,.089f,.004f);
+    assert(c.atPanel({.01f,0,0}));
+    assert(!c.atPanel({.01f,-.25f,0}));
+    assert(!c.atPanel({.15f,0,0}));
+    assert(!HandContact{}.atPanel({0,0,0}));
     auto move=c.correction(mesh,3);
     assert(std::abs(move.x-.2065f)<.00001f);
     HandContact::shift(mesh,3,move);

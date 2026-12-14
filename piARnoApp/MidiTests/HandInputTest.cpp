@@ -9,6 +9,20 @@ int main(){
     assert(!keyboard(l,{.4f,0,0},head,false));
     assert(!keyboard(l,{.4956f,.04f,0},head,false));
     assert(keyboard(l,r,head,true)->center.y==-.008f);
+    assert(std::abs(k->center.y)<1e-6f);
+    auto lower=r; lower.y=-.0145f;
+    auto corrected=keyboard(l,lower,head,false);
+    assert(corrected && std::abs(corrected->center.y+.0135f)<1e-6f);
+    assert(corrected->pitch==k->pitch && corrected->center.z==k->center.z);
+    auto higher=l; higher.y=.0145f;
+    assert(std::abs(keyboard(higher,r,head,false)->center.y-.001f)<1e-6f);
+    auto small=r;small.y=.001f;
+    assert(std::abs(keyboard(l,small,head,false)->center.y-.0005f)<1e-6f);
+    Tap late;
+    std::optional<V> low;
+    for(int i=0;i<10 && !low;i++)
+        low=late.tick(i<6?higher:l,28,false,.01,i?std::vector<practice::Change>{}:std::vector<practice::Change>{{28,true}});
+    assert(low && std::abs(low->y)<1e-6f);
     Tap t;
     assert(!t.tick(l,28,false,.01,{{29,true}}) && t.error==Tap::Error::Wrong);
     assert(!t.tick(l,28,false,.01,{{28,true},{29,true}}));
@@ -17,9 +31,9 @@ int main(){
     int hits=0;
     for(int i=0;i<30;++i) if(t.tick(l,28,false,.01,{})) ++hits;
     assert(hits==1);
-    t.tick(l,28,false,.021,{{28,true}});
-    t.tick(r,28,false,.021,{});
-    assert(!t.tick(l,28,false,.021,{}) && t.error==Tap::Error::Moving);
+    t.tick(l,28,false,.031,{{28,true}});
+    t.tick(r,28,false,.031,{});
+    assert(!t.tick(l,28,false,.031,{}) && t.error==Tap::Error::Moving);
     for(int i=0;i<100;++i) if(t.tick(r,100,true,.01,{})) ++hits;
     assert(hits==2);
     Window win;

@@ -14,7 +14,7 @@ struct Tap {
     enum class Error {None,Wrong,Lost,Moving};
     Error error=Error::None;
     double age=-1,hold=0;
-    std::array<V,10> samples{};
+    std::array<V,14> samples{};
     int count=0;
     Point resting;
     alignkeys::CornerFilter filter;
@@ -42,7 +42,7 @@ struct Tap {
         if(!tip) {interrupt();error=Error::Lost;return {};}
         samples[count++]=*tip;
         age+=dt;
-        if((age<.060 || count<3) && count<int(samples.size())) return {};
+        if((age<.090 || count<3) && count<int(samples.size())) return {};
         // The lowest three samples are closest to the depressed key.
         std::sort(samples.begin(),samples.begin()+count,[](V a,V b){return a.y<b.y;});
         V p=(samples[0]+samples[1]+samples[2])/3.f;
@@ -68,6 +68,9 @@ inline std::optional<alignkeys::Keyboard> keyboard(V left,V right,V head,bool dw
     V front=(left+right)*.5f+V{-along.z,0,along.x}*.012f;
     // Approximate fingertip centre above the surface when not depressing the key.
     if(dwell) front.y-=.008f;
+    // A partly depressed key can leave one tip above the other. Keep the
+    // midpoint for close pairs, limit the downward correction for outliers.
+    else front.y-=std::clamp((std::abs(v.y)-.002f)*.5f,0.f,.007f);
     return Keyboard{front-V{-along.z,0,along.x}*(nominalDepth*.5f),yaw,
                     nominalPitch,nominalDepth,frontMidpoint};
 }

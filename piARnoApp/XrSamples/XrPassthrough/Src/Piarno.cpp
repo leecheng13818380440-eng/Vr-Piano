@@ -1306,6 +1306,8 @@ void Piarno::updateHandAlignment(double dt,bool reset,const std::vector<practice
         return;
     }
     preview=*keyboard;
+    log("Hand alignment height leftMm="+std::to_string(frontAnchor.y*1000)+
+        " rightMm="+std::to_string(hit->y*1000)+" planeMm="+std::to_string(preview.center.y*1000));
     calibration=Calibration::Preview;
     feedback=0;
     calibrationCursor.reset();
@@ -2756,6 +2758,7 @@ void Piarno::renderLeap() {
 
 void Piarno::render() {
     engine->hands.contact={};
+    engine->hands.calibrating=calibration!=Calibration::Off;
     if (introPage == IntroPage::Home) {
         renderIntroHome();
         return;

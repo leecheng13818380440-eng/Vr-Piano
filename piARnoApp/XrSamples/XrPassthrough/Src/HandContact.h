@@ -16,6 +16,12 @@ struct HandContact {
         normal=pose.Transform(V{0,0,1})-center;
         width=halfWidth;height=halfHeight;front=face;
     }
+    bool atPanel(V tip) const {
+        if(width<=0)return false;
+        const V d=tip-center;
+        return std::abs(d.Dot(right))<=width+.012f && std::abs(d.Dot(up))<=height+.012f &&
+               d.Dot(normal)>=-.18f && d.Dot(normal)<=.085f;
+    }
     V correction(const std::vector<float>& xyz,size_t first) const {
         if(width<=0)return {};
         float move=0;

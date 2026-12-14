@@ -28,7 +28,7 @@ vec3 position(const XrHandJointLocationEXT& j) {
 }
 
 void HandTracking::init(XrInstance instance, XrSession session, bool extension, bool supported) {
-    HAND_LOG("extension=%d supported=%d liveView=%s", extension, supported, demo.skeleton ? "glove" : "bones");
+    HAND_LOG("extension=%d supported=%d liveView=%s", extension, supported, demo.skeleton ? "bones" : "glove");
     if (!extension || !supported) return;
     PFN_xrCreateHandTrackerEXT create = nullptr;
     if (XR_FAILED(xrGetInstanceProcAddr(instance, "xrCreateHandTrackerEXT", (PFN_xrVoidFunction*)&create)) ||
@@ -155,11 +155,19 @@ ghost::Tips HandTracking::lessonFingertips(bool left, const OVR::Matrix4f& piano
 
 void HandTracking::render(Geometry& cube, Geometry& mesh) {
     renderSurface(mesh);
-    if(practiceBones) {
-        drawGloves(mesh,blend.throughHand(),blend.skeleton.mix(.56f,1.38f));
-    } else if(!recital && !lesson) {
-        if(demo.skeleton) drawGloves(mesh,120,.88f);
-        else renderBones(cube);
+    if(!calibrating && !practiceBones && (recital || lesson)) return;
+    // A panel must not push the other hand away from the real piano.
+    int panelHands=0;
+    for(int side=0;side<2;++side) {
+        auto tip=indexTip(side==0,false);
+        if(tip && contact.atPanel(*tip)) panelHands|=1<<side;
+    }
+    if(!calibrating && !practiceBones && !demo.skeleton) { drawGloves(mesh,120,.88f); return; }
+    if(panelHands) drawGloves(mesh,124,1.f,panelHands);
+    if(panelHands!=3) {
+        glDepthRangef(0.f,.4f);
+        renderBones(cube,3 & ~panelHands);
+        glDepthRangef(0.f,1.f);
     }
 }
 
@@ -167,7 +175,7 @@ void HandTracking::menuHands(Geometry& mesh) {
     drawGloves(mesh,124,1.f);
 }
 
-void HandTracking::drawGloves(Geometry& mesh,int cap,float intensity) {
+void HandTracking::drawGloves(Geometry& mesh,int cap,float intensity,int sides) {
     const int mask=int(hands[0].visible) | (int(hands[1].visible)<<1);
     if(mask!=lastOverlay) {
         HAND_LOG("Glove visible mask=%d",mask);
@@ -178,7 +186,7 @@ void HandTracking::drawGloves(Geometry& mesh,int cap,float intensity) {
     auto build=[&](bool outline) {
         surface.clear();
         for(auto& hand:hands) {
-            if(!hand.visible) continue;
+            if(!hand.visible || !(sides & (1<<(&hand-hands)))) continue;
             vec3 p[XR_HAND_JOINT_COUNT_EXT]{};
             bool ok[XR_HAND_JOINT_COUNT_EXT]{};
             for(int j=0;j<XR_HAND_JOINT_COUNT_EXT;++j) {
@@ -281,12 +289,12 @@ void HandTracking::renderSurface(Geometry& mesh) {
     glDepthFunc(GL_LEQUAL);
 }
 
-void HandTracking::renderBones(Geometry& cube) const {
+void HandTracking::renderBones(Geometry& cube,int sides) const {
     static const std::vector<color_t> colors[] = {{39,221,255,255}, {255,173,46,255}};
     static std::vector<color_t> faint[] = {{39,221,255,68}, {255,173,46,68}};
-    const bool soft=practiceBones;
+    const bool soft=practiceBones && !calibrating;
     for (int i = 0; i < 2; ++i) {
-        if (!hands[i].visible) continue;
+        if (!(sides & (1<<i)) || !hands[i].visible) continue;
         if(soft) faint[i][3]=color_t(blend.skeleton.bones());
         cube.updateColors(soft?faint[i]:colors[i]);
         const auto* joints = hands[i].joints;
