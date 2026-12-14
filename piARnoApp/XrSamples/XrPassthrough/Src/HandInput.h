@@ -274,7 +274,7 @@ struct Pointer {
             if(accept) {int result=target;clear();return result;}
             return -1;
         }
-        if(pinching || accept || (!l && !r && !right)) {clear();return -1;}
+        if((!l && !r && (pinching || accept || !right))) {clear();return -1;}
         grace=0;
         V p=l?*left:*right;
         const bool direct=l || r;
@@ -297,9 +297,9 @@ struct Pointer {
             if(std::hypot(x-contactX,y-contactY)*scale>20) {armed=pressed=false;return -1;}
             if(p.z>practice::TouchDepth::lift) {clear();return hit;}
         }
-        if(p.z>practice::TouchDepth::approach) armed=true;
+        if(p.z>.022f) armed=true;
         pressure=armed?std::clamp((.024f-p.z)/.024f,0.f,1.f):0.f;
-        if(armed && !pressed && p.z<=practice::TouchDepth::press && hover>=.035) {
+        if(armed && !pressed && p.z<=.013f && hover>=.020) {
             pressed=true;contactX=x;contactY=y;
         }
         return -1;

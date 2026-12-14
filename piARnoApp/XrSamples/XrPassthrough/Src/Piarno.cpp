@@ -420,18 +420,27 @@ void Piarno::update() {
         Id hit=None;
         if(trimWindow.valid && !moving && !playEdge && !flipEdge && !shortX && !yEdge) {
             const auto inv=(translate(trimWindow.center)*rotate(trimWindow.rotation)).InvertedHomogeneousTransform();
-            bool found=false;
-            for(int i=0;i<2;i++) {
-                int side=trimTouch.owner==0?i:1-i;
+            const Layout layout(ready,trimExpanded);
+            int clicked=-1;
+            for(int side=0;side<2;side++) {
                 auto tip=engine->hands.indexTip(side==0,false);
-                if(!tip)continue;
+                if(!tip){trimTouch.miss(side,float(dt));continue;}
                 auto q=inv.Transform(*tip);
-                if(std::abs(q.x)>.235f || std::abs(q.y)>(trimExpanded?.15f:.105f) || q.z<-.18f || q.z>.16f) continue;
-                found=true;
-                hit=trimTouch.tick(side,q.x*1000,q.y*1000,q.z-.002f,Layout(ready,trimExpanded));
-                break;
+                auto& finger=trimTouch.fingers[side];
+                if(std::abs(q.x)>.235f || std::abs(q.y)>(trimExpanded?.15f:.105f) || q.z<-.18f || q.z>.16f) {
+                    finger={};continue;
+                }
+                const auto prior=finger.hover;
+                const bool wasArmed=finger.armed;
+                auto action=finger.tick(side,q.x*1000,q.y*1000,q.z-.002f,layout);
+                if(action!=None && (clicked<0 || side==trimTouch.owner)) {
+                    hit=action;clicked=side;
+                }
+                if(action!=None || prior!=finger.hover || wasArmed!=finger.armed)
+                    log("Alignment pointer hand="+std::to_string(side)+" target="+std::to_string(finger.hover)+
+                        " gapMm="+std::to_string(int(std::round(finger.depth*1000)))+" armed="+std::to_string(finger.armed));
             }
-            if(!found)trimTouch={};
+            trimTouch.show(clicked>=0?clicked:trimTouch.select());
         } else trimTouch={};
         if(hit!=None) {
             engine->sound.click();
@@ -1985,7 +1994,7 @@ void Piarno::renderTrimPanel(const std::string& title,std::initializer_list<std:
     drawing.z=2;
     for(int i=0;i<layout.count;i++) {
         const auto& b=layout.cells[i];
-        bool hot=trimTouch.owner>=0 && trimTouch.hover==b.id;
+        bool hot=trimTouch.owner>=0 && trimTouch.hover==b.id && (trimTouch.armed || trimTouch.pressed==b.id);
         bool down=hot && trimTouch.pressed==b.id;
         drawing.z=down?1:hot?4:2;
         drawing.card(b.x,b.y,b.w-(down?5:0),b.h-(down?4:0),10,
@@ -2001,7 +2010,7 @@ void Piarno::renderTrimPanel(const std::string& title,std::initializer_list<std:
     drawGlass(board);
     for(int i=0;i<layout.count;i++) {
         const auto& b=layout.cells[i];
-        label(names[b.id],b.x,b.y,16,b.id==Confirm || (trimTouch.owner>=0 && trimTouch.hover==b.id)?
+        label(names[b.id],b.x,b.y,16,b.id==Confirm || (trimTouch.owner>=0 && trimTouch.hover==b.id && (trimTouch.armed || trimTouch.pressed==b.id))?
             color{4,30,44,255}:white);
     }
     if(!ready) {

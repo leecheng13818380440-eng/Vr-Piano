@@ -20,6 +20,31 @@ int main(){
             assert(push(0,1)==b.id);
         }
     }
+    {
+        Layout layout(true,false);
+        PanelTouch panel;
+        auto& l=panel.fingers[0];
+        auto& r=panel.fingers[1];
+        assert(l.tick(0,0,0,.03f,layout)==None);
+        assert(r.tick(1,0,-49,.04f,layout)==None);
+        assert(panel.select()==1);
+        panel.show(1);
+        panel.miss(1,.04f);
+        assert(panel.select()==0);
+        assert(r.tick(1,40,-49,.014f,layout)==Expand);
+        assert(r.tick(1,128,-49,.012f,layout)==None);
+        assert(r.tick(1,128,-49,.025f,layout)==None);
+        assert(r.tick(1,128,-49,.013f,layout)==Confirm);
+        assert(r.tick(1,0,0,.03f,layout)==None);
+        assert(r.tick(1,0,0,.01f,layout)==None);
+        assert(r.tick(1,0,-49,.01f,layout)==Expand);
+        assert(r.tick(1,0,0,.04f,layout)==None);
+        assert(r.tick(1,0,0,-.02f,layout)==None);
+        assert(r.tick(1,128,-49,-.02f,layout)==None);
+        assert(r.tick(1,128,-49,.04f,layout)==None);
+        panel.miss(1,.1f);
+        assert(r.tick(1,128,-49,.01f,layout)==None);
+    }
     alignkeys::Keyboard k{{0,0,0},.7f,.0236f,.136f,alignkeys::frontMidpoint};
     const auto a=alignkeys::anchorPosition(k);
     alignkeys::Trim t;

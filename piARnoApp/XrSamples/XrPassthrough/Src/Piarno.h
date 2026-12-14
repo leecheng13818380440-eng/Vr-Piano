@@ -229,7 +229,7 @@ private:
     alignkeys::CornerFilter cornerFilter;
     alignkeys::Trim cornerTrim;
     handinput::Window trimWindow;
-    trimui::Touch trimTouch;
+    trimui::PanelTouch trimTouch;
     alignkeys::Keyboard trimStart{};
     bool trimExpanded=false,trimReady=false;
     void renderTrimPanel(const std::string& title,std::initializer_list<std::string> lines);
