@@ -28,20 +28,19 @@ int main(int argc,char** argv) {
     std::ofstream out;
     if(argc>1) out.open(argv[1]);
     MenuView home{"钢琴教室","钢琴已连接",{
-        {"月光","双手跟弹    第 258 / 874 组","继续",0,true,257.f/874},
-        {"练习曲库","","选曲",1},
-        {"演奏示范","","选择",2},
+        {"右手 三指热身","找中央 C    拇指起步","对齐",0},
+        {"基础课程","","选课",1},
+        {"名曲研习","","选择",2},
         {"自由弹奏","","进入",3},
         {"设置记录","","进入",4}},0,5,0,true,true};
-    MenuView songs{"练习曲库","钢琴已连接",{
-        {"月光   双手跟弹","继续第 258 组    共 874 组","开始",3,true,257.f/874},
-        {"月光   左手跟弹","从第一组开始    共 564 组","开始",5,true,0},
-        {"月光   右手跟弹","继续第 59 组    共 483 组","开始",6,true,58.f/483},
-        {"月光   双手跟弹","从头开始","开始",3},
-        {"月光   右手跟弹","从头开始","开始",6}},0,15,0,false,true};
+    home.lessonTag="基础课程    第 1 / 10 课";
+    MenuView songs{"基础课程","钢琴已连接",{
+        {"01  右手 三指热身","找中央 C    拇指起步","推荐    对齐",1,true,-1,4},
+        {"02  右手 五指跟练","五指依次弹到小指再返回","对齐",1,true,-1,4},
+        {"03  右手 小脚印 上半段","右手跳过一个白键","对齐",1,true,-1,5},
+        {"04  右手 小脚印 下半段","右手听清长音再换指","对齐",1,true,-1,5},
+        {"05  右手 小脚印 整曲","连起两句    中间不停","对齐",1,true,-1,5}},0,10,0,false,true};
     songs.library=true;
-    songs.rows[3]={"右手 小星星","上次首次正确 32 / 42","开始",1,true,-1,2,true};
-    songs.rows[4]={"右手 两只老虎","暂无练习记录","开始",1,true,-1,3};
     Drawing d;
     std::vector<Caption> labels;
     for(auto* view:{&home,&songs}) for(int row=0;row<5;++row) {
@@ -121,6 +120,7 @@ int main(int argc,char** argv) {
         snapshot(out,d,labels);
     }
     home.rows[0]={"月光","德彪西    双手演奏    4 分 32 秒","观看",0,true,-1};
+    home.lessonTag.clear();
     home.connected=false;
     home.status="钢琴未连接";
     menuSurface(d,labels,home);

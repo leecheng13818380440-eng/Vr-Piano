@@ -17,6 +17,7 @@ struct MenuView {
     std::vector<MenuRow> rows;
     int first=0,count=0,selected=0;
     bool home=false,connected=false,library=false;
+    std::string lessonTag;
 };
 struct Caption {
     std::string text;
@@ -118,8 +119,8 @@ inline void dashboard(Drawing& d,std::vector<Caption>& labels,const MenuView& me
     d.glass(0,73,640,222,32,{52,53,122,224},{13,33,80,235},
             selected?white:Ink{149,175,246,145},selected?3.2f:1.3f);
     nocturne(d);
-    text(resume?"继续练习":"真人示范",-282,143,17,mint);
-    text(hero.title,-283,99,40,white);
+    text(!menu.lessonTag.empty()?menu.lessonTag:resume?"继续练习":"真人示范",-282,143,17,mint);
+    text(hero.title,-283,99,menu.lessonTag.empty()?40:27,white);
     text(hero.subtitle,-282,56,18,ice);
     d.z=3;
     if(resume) {
@@ -149,7 +150,7 @@ inline void dashboard(Drawing& d,std::vector<Caption>& labels,const MenuView& me
         d.z=3;
         symbol(d,item.icon,x,y+31,colors[i]);
         text(item.title,x,y-14,21,on?navy:white,true);
-        const char* desc[]={"","左右手跟练","真人与模拟","MIDI 导入","校准与成绩"};
+        const char* desc[]={"","按课学习","示范与跟弹","MIDI 导入","校准与成绩"};
         text(on?"A   "+item.action:std::string(desc[i]),x,y-46,16,on?navy:ice,true);
     }
 }
@@ -308,7 +309,7 @@ inline void librarySurface(Drawing& d,std::vector<Caption>& labels,const MenuVie
     d.oval(223,219,5,5,menu.connected?mint:gold);
     text(menu.status,294,219,17,white);
     album(d,-235,56,item.cover);
-    text(item.title,-235,-97,22,white);
+    text(item.title,-235,-97,18,white);
     if(item.progress>=0) {
         d.z=3;
         d.card(-235,-133,234,6,3,navy);

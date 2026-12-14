@@ -43,13 +43,24 @@ int main() {
     move(1);assert(select()==A::Fit);
     back();assert(m.page==P::Home && m.row==4);
     m.home();assert(select()==A::LiveMoon);
-    for(int p=0;p<3;++p) assert(m.update(0,true,false,10,0,p)==A::Practice && m.song==p);
+    for(int p=0;p<3;++p) assert(m.update(0,true,false,10,0,p,3)==A::MoonLesson && m.moonRow==p);
     assert(m.update(0,true,false,10,0,3)==A::LiveMoon);
     m.home();move(1);select();
     move(3);auto savedRow=m.row;
     m.records(7);
     assert(m.page==P::History && m.row==7);
     back();assert(m.page==P::Songs && m.row==savedRow);
+    m.home();
+    assert(m.update(0,true,false,10,0,1,6,4)==A::Practice && m.song==4);
+    move(1);m.update(0,true,false,10,0,1,6,7);
+    assert(m.page==P::Songs && m.row==7);
+    assert(select()==A::Practice && m.song==7);
+    back();move(1);select();
+    for(int i=0;i<6;++i) {
+        m.update(i?1:3,false,false,10,0,1,6);
+        assert(m.update(0,true,false,10,0,1,6)==A::MoonLesson && m.moonRow==i);
+    }
+    back();assert(m.row==2 && m.song==7);
     HandPicker p;
     p.move(1,0,0,true);
     assert(p.preview==-1);

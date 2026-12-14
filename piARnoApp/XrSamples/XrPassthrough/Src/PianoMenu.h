@@ -24,9 +24,9 @@ struct HandPicker {
 
 struct PianoMenu {
     enum class Page { Home, Songs, More, History, Shows };
-    enum class Action { None, LiveMoon, Moon, Demo, Practice, Align, Toggle, Fit, Free };
+    enum class Action { None, LiveMoon, Moon, Demo, Practice, MoonLesson, Align, Toggle, Fit, Free };
     Page page=Page::Home;
-    int row=0, song=0, fromLibrary=-1;
+    int row=0, song=0, moonRow=0, fromLibrary=-1;
     void records(int index) {
         fromLibrary=page==Page::Songs?row:-1;
         page=Page::History;
@@ -46,18 +46,18 @@ struct PianoMenu {
         armed=false;
         return axis>0 ? -1 : 1;
     }
-    int size(int songs,int records) const {
+    int size(int songs,int records,int advanced=0) const {
         switch(page) {
             case Page::Home: return 5;
-            case Page::Shows: return 3;
+            case Page::Shows: return 3+advanced;
             case Page::More: return moreRows;
             case Page::Songs: return songs;
             case Page::History: return std::max(1,records);
         }
         return 0;
     }
-    Action update(int step,bool accept,bool back,int songs,int records,int resume=-1) {
-        const int count=size(songs,records);
+    Action update(int step,bool accept,bool back,int songs,int records,int resume=-1,int advanced=0,int suggested=-1) {
+        const int count=size(songs,records,advanced);
         if(back) {
             if(page==Page::History) {
                 page=fromLibrary<0?Page::More:Page::Songs;
@@ -71,14 +71,22 @@ struct PianoMenu {
         if(!accept || step) return Action::None;
         if(page==Page::Home) {
             if(!row) {
-                if(resume<0 || resume>=3 || resume>=songs) return Action::LiveMoon;
-                song=resume;
-                return Action::Practice;
+                if(suggested>=0 && suggested<songs) {
+                    song=suggested;
+                    return Action::Practice;
+                }
+                if(resume<0 || resume>=3 || resume>=advanced) return Action::LiveMoon;
+                moonRow=resume;
+                return Action::MoonLesson;
             }
             if(row==3) return Action::Free;
             page=row==1 ? Page::Songs : row==2 ? Page::Shows : Page::More;
-            row=page==Page::Songs ? std::min(song,songs-1) : 0;
+            row=page==Page::Songs ? std::clamp(suggested>=0?suggested:song,0,songs-1) : 0;
         } else if(page==Page::Shows) {
+            if(row>=3) {
+                moonRow=row-3;
+                return Action::MoonLesson;
+            }
             return !row?Action::LiveMoon:row==1?Action::Demo:Action::Moon;
         } else if(page==Page::Songs) {
             song=row;
