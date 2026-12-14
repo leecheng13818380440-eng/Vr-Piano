@@ -252,12 +252,33 @@ void Piarno::update() {
     const bool handsFree=!playEdge && !flipEdge && !a && !b && !x && !y && !rightTrigger &&
         !menuEdge && std::abs(scene->rightStick.y)<.28f && std::abs(scene->rightStick.x)<.28f;
     handinput::Point midpoint;
-    if(homeGesture && focused && handsFree && gestures.quiet<=0 && !frame.reset && frame.changes.empty()) {
-        float limit=window.drag?.044f:.028f;
-        auto l=engine->hands.indexTip(true,false),r=engine->hands.indexTip(false,false);
-        if(l && r && distances[0][0]>=0 && distances[1][0]>=0 &&
-           distances[0][0]<limit && distances[1][0]<limit) midpoint=(*l+*r)*.5f;
+    const int previousGrip=grip.mode;
+    if(homeGesture && focused && window.valid && handsFree && gestures.quiet<=0 &&
+       menu.page!=PianoMenu::Page::History && !frame.reset && frame.changes.empty()) {
+        float pinch[2][2];
+        engine->hands.pinchDistances(scene->headPosition.y-.80f,pinch);
+        auto held=[&](int h) -> handinput::Point {
+            float limit=(grip.mode & (1<<h))?.044f:.028f;
+            if(pinch[h][0]<0 || pinch[h][0]>=limit) return {};
+            return engine->hands.indexTip(h==0,false);
+        };
+        auto l=held(0),r=held(1);
+        const auto inverse=(translate(window.center)*rotate(window.rotation)).InvertedHomogeneousTransform();
+        auto over=[&](handinput::Point p) {
+            return p && handinput::Grip::over(inverse.Transform(*p),menuScale(),menu.page==PianoMenu::Page::More);
+        };
+        // Both hands must be raised for a new two-hand gesture.
+        if(!grip.mode && l && r && (distances[0][0]<0 || distances[1][0]<0)) {
+            if(!over(l)) l.reset();
+            if(!over(r)) r.reset();
+        }
+        midpoint=grip.tick(l,r,over(l),over(r),float(dt));
+    } else grip.release();
+    if(previousGrip!=grip.mode) {
+        window.drag=false;
+        if(!grip.mode) gestures.quiet=.25;
     }
+    if(!homeGesture) scroll.clear();
     const auto gesture=gestures.tick(focused && handsFree && !midpoint && (alignGesture || (calibration==Calibration::Off &&
         (homeGesture || replayGesture || basicGesture || playingGesture || freeGesture || fitGesture))),!frame.changes.empty() || frame.reset,
         homeGesture || replayGesture || alignGesture || fitGesture || freeGesture || pausedGesture ||
@@ -322,9 +343,9 @@ void Piarno::update() {
     }
     bool windowMoving=false;
     if(focused && (homeGesture || alignGesture)) {
-        if(homeGesture && menuEdge) window={};
+        if(homeGesture && menuEdge) {window={};grip={};scroll.clear();}
         windowMoving=window.update(head,scene->headViewForward,placementChanged,homeGesture,
-            midpoint,scene->leftStick.x,scene->leftStick.y,float(dt));
+            midpoint,scene->leftStick.x,scene->leftStick.y,float(dt),grip.mode!=3);
         if(windowMoving || (homeGesture && menuEdge)) pointer.clear();
     } else {
         window.valid=false;
@@ -367,10 +388,22 @@ void Piarno::update() {
             const int count=menu.size(int(lessons.size())+3,0,extraSongs(),studies());
             const int visible=std::min(count,5);
             bool pinching=distances[1][0]>=0 && distances[1][0]<.044f;
-            const int hit=pointer.tick(tip(false),tip(true),prevPage==PianoMenu::Page::Home,
-                prevPage==PianoMenu::Page::Shows || prevPage==PianoMenu::Page::Songs,
-                std::clamp(menu.row-2,0,count-visible),visible,dt,inverse.Transform(head),
-                handinput::Pointer::size(window.distance),pinching,confirm);
+            auto right=tip(false),left=tip(true);
+            const bool library=prevPage==PianoMenu::Page::Shows || prevPage==PianoMenu::Page::Songs;
+            const int end=count-visible;
+            const float factor=menuScale();
+            if(!library || confirm || pinching) scroll.clear();
+            const bool consumed=library && scroll.tick(scroll.owner==1?left:right,factor,end,menu.row,float(dt));
+            int hit=-1;
+            if(consumed) pointer.clear();
+            else {
+                int first=std::clamp(menu.row-2,0,end);
+                hit=pointer.tick(right,left,prevPage==PianoMenu::Page::Home,library,
+                    first,visible,dt,inverse.Transform(head),factor,pinching,confirm);
+                if(library && end>0 && pointer.pressed && pointer.target>=0 && pointer.target<count) {
+                    if(scroll.owner<0) scroll.begin(pointer.owner,pointer.contactY,first);
+                } else scroll.clear();
+            }
             if(hit>=0) {
                 if(hit==handinput::Pointer::Back) flipEdge=true;
                 else if(hit==handinput::Pointer::Play) playEdge=true;
@@ -379,7 +412,7 @@ void Piarno::update() {
                 engine->sound.click();
                 log(std::string(confirm?"Menu pinch ":"Menu touch ")+std::to_string(hit));
             }
-        } else pointer.clear();
+        } else {pointer.clear();scroll.clear();}
         auto action=menu.update(move,focused && playEdge,focused && flipEdge,
                                       int(lessons.size())+3,int(history.rows().size()),parts.recent(),extraSongs(),
                                       suggestedCourse(),studies());
@@ -1386,13 +1419,14 @@ void Piarno::renderIntroHome() {
     const int suggested=suggestedCourse();
     const int count=menu.size(int(lessons.size())+3,0,extraSongs(),studies());
     const int visible=std::min(count,5);
-    const int first=std::clamp(menu.row-2,0,count-visible);
+    const int first=scroll.first(menu.row,count-visible);
     const auto rot=window.rotation;
     const auto center=window.center;
     scoreview::MenuView view;
     view.title=home?"钢琴教室":songsPage?"基础课程":shows?"名曲研习":"设置与记录";
     view.home=home;
     view.library=songsPage || shows;
+    view.shift=scroll.shift();
     view.connected=online;
     view.status=online?"钢琴已连接":"钢琴未连接";
     view.first=first;view.selected=menu.row;view.count=count;
@@ -1497,10 +1531,13 @@ void Piarno::renderIntroHome() {
     }
     std::vector<scoreview::Caption> labels;
     scoreview::menuSurface(drawing,labels,view);
-    if(window.drag) {
-        drawing.z=8;
-        drawing.card(0,-280,120,9,4,{94,243,227,248});
-    }
+    const float handleY=handinput::Grip::bar(menu.page==PianoMenu::Page::More);
+    drawing.z=8;
+    drawing.card(0,handleY,192,32,16,{15,36,58,208});
+    drawing.z=9;
+    drawing.card(0,handleY,window.drag?144:116,9,4,window.drag?scoreview::Ink{94,243,227,255}:scoreview::Ink{220,235,255,242});
+    if(grip.mode==3) labels.push_back({std::to_string(int(std::round(grip.zoom*100)))+"%",
+        148,handleY,20,{196,249,255,255},true});
     if(pointer.visible && std::abs(pointer.x)<395 && std::abs(pointer.y)<267) {
         if(pointer.target>=0) {
             const auto b=pointer.box;
@@ -1520,7 +1557,7 @@ void Piarno::renderIntroHome() {
         drawing.z=10;
         drawing.oval(pointer.x,pointer.y,radius-4,radius-4,{177,251,255,255});
     }
-    const float factor=handinput::Pointer::size(window.distance);
+    const float factor=menuScale();
     auto transform=translate(center)*rotate(rot)*scale({factor,factor,factor});
     drawGlass(transform);
     for(const auto& l:labels) {

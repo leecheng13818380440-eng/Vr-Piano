@@ -210,6 +210,9 @@ private:
     alignkeys::Trim cornerTrim;
     handinput::Window window;
     handinput::Pointer pointer;
+    handinput::Grip grip;
+    handinput::Scroll scroll;
+    float menuScale() const {return handinput::Pointer::size(window.distance)*grip.zoom;}
     handinput::Tap tap;
     bool fingerAnchor=false, dwellMode=false, handGuide=false;
     void updateHandAlignment(double dt,bool reset,const std::vector<practice::Change>& changes);

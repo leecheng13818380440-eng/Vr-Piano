@@ -18,6 +18,7 @@ struct MenuView {
     int first=0,count=0,selected=0;
     bool home=false,connected=false,library=false;
     std::string lessonTag;
+    float shift=0;
 };
 struct Caption {
     std::string text;
@@ -356,7 +357,10 @@ inline void librarySurface(Drawing& d,std::vector<Caption>& labels,const MenuVie
     for(size_t i=0;i<menu.rows.size();i++) {
         auto& row=menu.rows[i];
         const bool on=menu.first+int(i)==menu.selected;
-        const float y=(menu.rows.size()-1)*39.f-10.f-78.f*i;
+        const float y=(menu.rows.size()-1)*39.f-10.f-78.f*i+menu.shift;
+        const float fade=std::clamp((194.f-std::abs(y+10))/38.f,0.f,1.f);
+        if(fade<=0) continue;
+        const size_t start=d.colors.size(),labelStart=labels.size();
         d.z=1;
         d.glass(141,y,448,70,20,on?white:Ink{107,139,178,93},
             on?Ink{182,225,255,255}:Ink{25,46,82,130},on?white:Ink{188,213,247,99},1.5f);
@@ -365,10 +369,21 @@ inline void librarySurface(Drawing& d,std::vector<Caption>& labels,const MenuVie
         if(row.progress>=0)
             text(std::to_string(int(row.progress*100))+"%",312,y,18,on?navy:mint);
         else if(row.record) text("记录",315,y,15,on?navy:mint);
+        if(fade<1) {
+            for(size_t j=start+3;j<d.colors.size();j+=4) d.colors[j]=uint8_t(d.colors[j]*fade);
+            for(size_t j=labelStart;j<labels.size();++j) labels[j].ink[3]=uint8_t(labels[j].ink[3]*fade);
+        }
     }
     d.z=1;
+    if(menu.count>int(menu.rows.size())) {
+        const float h=376.f*menu.rows.size()/menu.count;
+        const float t=std::clamp((menu.first+menu.shift/78)/(menu.count-menu.rows.size()),0.f,1.f);
+        d.card(378,-10,5,376,2,{180,210,248,65});
+        d.z=2;
+        d.card(378,178-h*.5f-t*(376-h),5,h,2,mint);
+    }
     d.box(0,-211,708,1,{205,228,255,106});
-    text("轻点选择    中指捏合翻页",-352,-238,15,soft,false);
+    text("上下滑动    轻点选择",-352,-238,15,soft,false);
     if(item.record) text("Y  查看上次记录",0,-238,17,mint);
     text("B  返回",309,-238,17,white);
 }
@@ -395,7 +410,7 @@ inline void menuSurface(Drawing& d,std::vector<Caption>& labels,const MenuView& 
     text(menu.status,239,top-48,17,white,true);
     if(menu.home && menu.rows.size()==5) {
         dashboard(d,labels,menu);
-        text("食指轻点    远处指向捏合    双手捏合移动",-303,-240,15,soft);
+        text("轻点选择    捏住底条移动    双手捏合缩放",-303,-240,15,soft);
         text("A  确认",265,-240,17,white,true);
         return;
     }

@@ -81,7 +81,7 @@ struct Window {
         V d=center-eye;
         rotation={std::atan2(d.y,std::hypot(d.x,d.z)),std::atan2(-d.x,-d.z),0};
     }
-    bool update(V eye,V look,bool reset,bool home,Point midpoint,float sx,float sy,float dt) {
+    bool update(V eye,V look,bool reset,bool home,Point midpoint,float sx,float sy,float dt,bool single=false) {
         const float horizontal=std::hypot(look.x,look.z);
         if(horizontal<.15f) {drag=false;return false;}
         V forward{look.x/horizontal,0,look.z/horizontal};
@@ -96,7 +96,7 @@ struct Window {
         if(home && (midpoint || stick)) {
             if(midpoint) {
                 if(!drag) grab=*midpoint;
-                else if(grab.Distance(*midpoint)<.10f) goal+=(*midpoint-grab)*1.6f;
+                else if(grab.Distance(*midpoint)<.10f) goal+=(*midpoint-grab)*(single?1.f:1.6f);
                 grab=*midpoint;
             } else goal+=(right*sx+V{0,sy,0})*(.43f*dt);
             drag=bool(midpoint);
@@ -130,6 +130,87 @@ struct Window {
         }
         goal=center;
         return false;
+    }
+};
+
+// Only a pinch at the grip starts a one-handed move. A second pinch
+// changes modes without reusing a delta from another hand.
+struct Grip {
+    int mode=0;
+    float zoom=1,span=0,base=1;
+    static float bar(bool settings) {return settings?-263.f:-296.f;}
+    static bool over(V p,float factor,bool settings) {
+        return std::abs(p.x)<.124f*factor && std::abs(p.y-.001f*factor*bar(settings))<.032f*factor
+            && p.z>-.055f && p.z<.085f;
+    }
+    void release() {mode=0;}
+    Point tick(Point l,Point r,bool onLeft,bool onRight,float dt) {
+        if(l && r) {
+            float width=l->Distance(*r);
+            if(mode!=3) {span=width;base=zoom;}
+            mode=3;
+            if(span>.09f) {
+                float ratio=std::abs(width-span)<.009f?1.f:width/span;
+                zoom+=(std::clamp(base*ratio,.75f,1.45f)-zoom)*(1-std::exp(-18*dt));
+            } else if(width>.09f) span=width;
+            return (*l+*r)*.5f;
+        }
+        if(mode==3) {release();return {};}
+        if(l && (mode==1 || (!mode && onLeft))) {mode=1;return l;}
+        if(r && (mode==2 || (!mode && onRight))) {mode=2;return r;}
+        release();return {};
+    }
+};
+
+struct Scroll {
+    int owner=-1;
+    float origin=0,last=0,position=0,velocity=0;
+    bool moving=false;
+    void clear() {*this={};}
+    int first(int row,int end) const {
+        return moving?std::clamp(int(std::round(position)),0,end):std::clamp(row-2,0,end);
+    }
+    float shift() const {return moving?(position-std::round(position))*78:0;}
+    void begin(int hand,float y,int start) {
+        owner=hand;origin=last=y;position=float(start);velocity=0;
+    }
+    // Capture the pressed row before hit-testing the next one. Positive Y
+    // drags the sheet up, revealing later entries. All speeds are rows/s.
+    bool tick(Point tip,float scale,int end,int& row,float dt) {
+        if(dt<=0 || dt>.08f || end<=0) {clear();return false;}
+        if(owner>=0) {
+            if(!tip || tip->z<-.08f || std::abs(tip->x)>.44f*scale) {
+                bool consumed=moving;clear();return consumed;
+            }
+            float y=tip->y*1000/scale;
+            if(tip->z>.018f) {
+                owner=-1;
+                if(!moving) return std::abs(y-origin)*scale>=10;
+            } else {
+                if(!moving && std::abs(y-origin)*scale<10) return false;
+                moving=true;
+                float delta=(y-last)/78;
+                last=y;
+                velocity+=(std::clamp(delta/dt,-14.f,14.f)-velocity)*(1-std::exp(-25*dt));
+                position+=delta;
+            }
+        }
+        if(!moving) return false;
+        if(owner<0) {
+            if(std::abs(velocity)>.65f) {
+                position+=velocity*dt;
+                velocity*=std::exp(-7*dt);
+            } else {
+                position+=(std::round(position)-position)*(1-std::exp(-28*dt));
+                if(std::abs(position-std::round(position))<.015f) moving=false;
+            }
+        }
+        if(position<=0 || position>=end) velocity=0;
+        position=std::clamp(position,0.f,float(end));
+        const int top=int(std::round(position));
+        // Keep the edge selection when the user pulls against a limit.
+        if(std::clamp(row-2,0,end)!=top) row=top+2;
+        return true;
     }
 };
 
