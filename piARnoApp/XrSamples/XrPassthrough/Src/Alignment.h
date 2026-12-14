@@ -111,6 +111,33 @@ inline bool fit(float dx,float dz,float toHeadX,float toHeadZ,float& yaw){
     return true;
 }
 
+// P-121: E1 to E7 spans 42 centre intervals, or 43 full white keys
+// between the two outside corners. Use the front midpoint for trimming.
+constexpr int whiteCount=endKeyGaps+1;
+constexpr Anchor frontMidpoint{0,0,.5f};
+enum class CornerIssue {None,Short,Long,Height,View};
+inline CornerIssue checkCorners(const OVR::Vector3f& first,const OVR::Vector3f& second,
+                                const OVR::Vector3f& head,float& yaw) {
+    const auto d=second-first;
+    const float span=std::hypot(d.x,d.z);
+    constexpr float width=nominalPitch*whiteCount;
+    if(!std::isfinite(span) || span<width-.035f) return CornerIssue::Short;
+    if(span>width+.035f) return CornerIssue::Long;
+    if(!(std::abs(d.y)<=maxHeightDifference)) return CornerIssue::Height;
+    if(!fit(d.x,d.z,head.x-first.x,head.z-first.z,yaw)) return CornerIssue::View;
+    return CornerIssue::None;
+}
+inline std::optional<Keyboard> placeCorners(const OVR::Vector3f& first,const OVR::Vector3f& second,
+                                            const OVR::Vector3f& head,float depth) {
+    float yaw;
+    if(checkCorners(first,second,head,yaw)!=CornerIssue::None ||
+       !(depth>=minDepth && depth<=maxDepth)) return {};
+    const auto d=second-first;
+    const OVR::Vector3f towardPlayer{std::sin(yaw),0,std::cos(yaw)};
+    return Keyboard{(first+second)*.5f-towardPlayer*(depth*.5f),yaw,
+                    std::hypot(d.x,d.z)/whiteCount,depth,frontMidpoint};
+}
+
 // The second point lies on the same row of key fronts and supplies yaw.
 inline std::optional<Keyboard> placeFromFront(const OVR::Vector3f& anchor,
                                               const OVR::Vector3f& edge,

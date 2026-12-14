@@ -119,6 +119,21 @@ int main(int argc,char** argv) {
         assert(hand && mistakes);
         snapshot(out,d,labels);
     }
+    for(int step=1;step<=3;++step) {
+        d.clear();
+        d.slate(650,198,25);
+        d.z=1;
+        d.box(0,42,594,1.2f,{174,216,250,134});
+        cornerDiagram(d,step);
+        for(auto index:d.indices) assert(index<d.vertices.size()/3);
+        const Ink white{240,248,255,255};
+        snapshot(out,d,{
+            {step==1?"1 / 3    找最左边的白键":step==2?"2 / 3    找最右边的白键":"3 / 3    看蓝线是否贴合琴键",-299,58,27,{112,234,255,255},false},
+            {step==1?"黄十字放在白键左前角":step==2?"黄十字放在白键右前角":"弹任意键，看黄光位置",-299,19,20,white,false},
+            {step==3?"左摇杆移动    右摇杆调宽和深":"贴着白键，选靠自己的一角",-299,-15,20,white,false},
+            {step==3?"对齐后按 A 开始":"扣一下右手柄食指扳机",-299,-49,20,white,false},
+            {"P-121    X 重来    Y 黑键对齐    B 返回",-299,-82,16,{185,217,243,255},false}});
+    }
     home.rows[0]={"月光","德彪西    双手演奏    4 分 32 秒","观看",0,true,-1};
     home.lessonTag.clear();
     home.connected=false;

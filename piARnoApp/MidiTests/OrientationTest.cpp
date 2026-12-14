@@ -16,6 +16,22 @@ int main(){
     const OVR::Vector3f along{c,0,-s}, player{s,0,c};
     const auto front=centre+player*(depth/2);
     const auto back=centre-player*(depth/2);
+    const auto cornerL=front-along*(21.5f*pitch), cornerR=front+along*(21.5f*pitch);
+    const auto cornerHead=front+player*.44f;
+    for(bool reverse:{false,true}) {
+        auto corners=alignkeys::placeCorners(reverse?cornerR:cornerL,reverse?cornerL:cornerR,cornerHead,depth);
+        assert(corners && corners->center.Distance(centre)<.0001f);
+        assert(std::cos(corners->yaw-a)>.9999f && std::abs(corners->pitch-pitch)<.00001f);
+        assert(alignkeys::anchorPosition(*corners).Distance(front)<.0001f);
+        alignkeys::adjust(*corners,0,0,.0002f,.01f);
+        assert(alignkeys::anchorPosition(*corners).Distance(front)<.0001f);
+    }
+    using Issue=alignkeys::CornerIssue;
+    assert(alignkeys::checkCorners(cornerL,front,cornerHead,yaw)==Issue::Short);
+    assert(alignkeys::checkCorners(cornerL,cornerR+along*.1f,cornerHead,yaw)==Issue::Long);
+    assert(alignkeys::checkCorners(cornerL,cornerR+OVR::Vector3f{0,.03f,0},cornerHead,yaw)==Issue::Height);
+    assert(alignkeys::checkCorners(cornerL,cornerR,front,yaw)==Issue::View);
+    assert(!alignkeys::placeCorners(cornerL,cornerR,cornerHead,0));
     const auto left=front-along*(21*pitch), right=front+along*(21*pitch);
     const auto measured=alignkeys::measure(left,right,back);
     assert(measured && std::cos(measured->yaw-a)>.9999);
@@ -77,5 +93,5 @@ int main(){
   assert(!alignkeys::fit(0,0,0,.3,yaw));
   assert(!alignkeys::fit(.3,0,0,.01,yaw));
   assert(!alignkeys::view(0,0,yaw));
-  std::cout<<"Alignment OK: 361 headings, white and raised black key anchors, pinned size trim and three-point measurement\n";
+  std::cout<<"Alignment OK: 361 headings, both corner orders, invalid corners, white and raised black key anchors, pinned size trim and three-point measurement\n";
 }

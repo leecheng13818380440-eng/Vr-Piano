@@ -26,6 +26,37 @@ struct Caption {
     bool centered;
 };
 
+// Miniature seen from the bench. A cross marks the actual outside corner.
+inline void cornerDiagram(Drawing& d,int step) {
+    constexpr Ink yellow{255,207,54,255},cyan{87,232,255,255},ink{13,26,48,255};
+    constexpr float x=79,y=-13,pitch=5;
+    d.z=2;
+    d.card(x+107.5f,y+5,232,88,14,{11,28,51,246});
+    d.z=3;
+    for(int i=0;i<43;i++) {
+        d.box(x+(i+.5f)*pitch,y+24,4.4f,48,
+            (step==1 && i==0) || (step==2 && i==42)?yellow:
+            (step>=2 && i==0) || (step==3 && i==42)?cyan:Ink{228,238,252,255});
+    }
+    d.z=4;
+    for(int i=1;i<43;++i) if(i%7!=1 && i%7!=5)
+        d.box(x+i*pitch,y+33,3.2f,30,ink);
+    if(step>=2) d.oval(x,y,5,5,cyan);
+    if(step==3) {
+        d.oval(x+215,y,5,5,cyan);
+        d.box(x+107.5f,y,215,2,cyan);
+        return;
+    }
+    const float at=step==1?x:x+215;
+    d.oval(at,y,10,10,ink);
+    d.z=5;
+    d.box(at,y,15,3,yellow);
+    d.box(at,y,3,15,yellow);
+    d.line(at,y-30,at,y-14,3,yellow);
+    d.line(at-6,y-20,at,y-14,3,yellow);
+    d.line(at+6,y-20,at,y-14,3,yellow);
+}
+
 inline void symbol(Drawing& d,int icon,float x,float y,Ink c) {
     const auto line=[&](float l,float b,float r,float t) {d.line(x+l,y+b,x+r,y+t,2.7f,c);};
     if(icon==0) {

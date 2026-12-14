@@ -104,8 +104,11 @@ private:
     void updateGhost(double now, double dt, bool ready, bool reset,
                      const std::vector<practice::Change>& changes);
     void renderGhost();
-    enum class CalibrationMethod { BlackKeys, WhiteKeys, MeasureSize };
-    void startCalibration(CalibrationMethod method = CalibrationMethod::BlackKeys);
+    enum class CalibrationMethod { Corners, BlackKeys, WhiteKeys, MeasureSize };
+    void startCalibration(CalibrationMethod method);
+    void startCalibration() {
+        startCalibration(introPage==IntroPage::Align ? CalibrationMethod::Corners : CalibrationMethod::BlackKeys);
+    }
     void updateCalibration(const Rigid& right, bool triggerEdge);
     alignkeys::Anchor anchorFor(CalibrationMethod method) const;
     std::optional<alignkeys::Keyboard> previewAtFront(const vec3& edge) const;
