@@ -279,6 +279,7 @@ void Piarno::update() {
     }
     handinput::Point midpoint;
     const int previousGrip=grip.mode;
+    grip.nearby=false;
     if(homeGesture && focused && window.valid && handsFree && gestures.quiet<=0 &&
        menu.page!=PianoMenu::Page::History && !frame.reset && frame.changes.empty()) {
         float pinch[2][2];
@@ -291,18 +292,22 @@ void Piarno::update() {
         auto l=held(0),r=held(1);
         const auto inverse=(translate(window.center)*rotate(window.rotation)).InvertedHomogeneousTransform();
         auto over=[&](handinput::Point p) {
-            return p && handinput::Grip::over(inverse.Transform(*p),menuScale(),menu.page==PianoMenu::Page::More);
+            return p && handinput::Grip::over(inverse.Transform(*p),menuScale(),menu.page==PianoMenu::Page::More,
+                menu.page==PianoMenu::Page::Songs || menu.page==PianoMenu::Page::Shows);
         };
         // Both hands must be raised for a new two-hand gesture.
         if(!grip.mode && l && r && (distances[0][0]<0 || distances[1][0]<0)) {
             if(!over(l)) l.reset();
             if(!over(r)) r.reset();
         }
+        grip.nearby=over(engine->hands.indexTip(true,false)) || over(engine->hands.indexTip(false,false));
         midpoint=grip.tick(l,r,over(l),over(r),float(dt));
+        if(midpoint) scroll.clear();
     } else grip.release();
     if(previousGrip!=grip.mode) {
         window.drag=false;
         if(!grip.mode) gestures.quiet=.25;
+        else if(!previousGrip) engine->sound.click();
     }
     if(!homeGesture) scroll.clear();
     const auto gesture=gestures.tick(focused && handsFree && !palmBusy && !midpoint && (alignGesture || (calibration==Calibration::Off &&
@@ -1681,7 +1686,32 @@ void Piarno::renderIntroHome() {
         panel.updateIndices(drawing.indices);
     }
     drawing.clear();
-    const float handleY=handinput::Grip::bar(menu.page==PianoMenu::Page::More);
+    const bool settings=menu.page==PianoMenu::Page::More;
+    const float handleY=handinput::Grip::bar(settings);
+    const auto frame=handinput::Grip::frame(settings,view.library);
+    // Draw only the rim. A transparent centre quad would write depth over labels.
+    auto rim=[&](float outset,float width,scoreview::Ink ink) {
+        const float rx=frame.x-frame.r,ry=frame.y-frame.r,r=frame.r+outset;
+        for(float sx:{-1.f,1.f}) {
+            drawing.line(sx*(rx+r),-ry,sx*(rx+r),ry,width,ink);
+            drawing.line(-rx,sx*(ry+r),rx,sx*(ry+r),width,ink);
+            for(float sy:{-1.f,1.f}) {
+                float x=rx+r,y=ry;
+                for(int j=1;j<=12;++j) {
+                    float t=j*.130899694f;
+                    float u=rx+r*std::cos(t),v=ry+r*std::sin(t);
+                    drawing.line(sx*x,sy*y,sx*u,sy*v,width,ink);
+                    x=u;y=v;
+                }
+            }
+        }
+    };
+    drawing.z=5;
+    rim(7,14,grip.mode?scoreview::Ink{73,233,219,156}:grip.nearby?
+        scoreview::Ink{137,213,255,132}:scoreview::Ink{179,202,229,72});
+    drawing.z=6;
+    rim(11,grip.mode?5:3,grip.mode?scoreview::Ink{167,255,246,255}:grip.nearby?
+        scoreview::Ink{234,252,255,247}:scoreview::Ink{221,239,255,155});
     drawing.z=8;
     drawing.card(0,handleY,192,32,16,{15,36,58,208});
     drawing.z=9;

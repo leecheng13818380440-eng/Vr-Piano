@@ -140,9 +140,24 @@ struct Grip {
     int mode=0;
     float zoom=1,span=0,base=1;
     static float bar(bool settings) {return settings?-263.f:-296.f;}
-    static bool over(V p,float factor,bool settings) {
-        return std::abs(p.x)<.124f*factor && std::abs(p.y-.001f*factor*bar(settings))<.032f*factor
-            && p.z>-.055f && p.z<.085f;
+    struct Frame {
+        float x,y,r;
+        float distance(float u,float v) const {
+            float a=std::abs(u)-x+r,b=std::abs(v)-y+r;
+            return std::hypot(std::max(a,0.f),std::max(b,0.f))+std::min(std::max(a,b),0.f)-r;
+        }
+    };
+    static Frame frame(bool settings,bool library) {
+        return library?Frame{395,267,37}:Frame{347,settings?236.f:274.f,34};
+    }
+    bool nearby=false;
+    static bool over(V p,float factor,bool settings,bool library=false) {
+        if(!(factor>0) || !(p.z>-.055f && p.z<.085f)) return false;
+        const float mm=.001f*factor;
+        const float d=frame(settings,library).distance(p.x/mm,p.y/mm);
+        // Bias the target outwards so a pinch over the last row remains a tap.
+        if(d>=-17.f && d<=13.f+.027f/mm) return true;
+        return std::abs(p.x)<.124f*factor && std::abs(p.y-mm*bar(settings))<.032f*factor;
     }
     void release() {mode=0;}
     Point tick(Point l,Point r,bool onLeft,bool onRight,float dt) {

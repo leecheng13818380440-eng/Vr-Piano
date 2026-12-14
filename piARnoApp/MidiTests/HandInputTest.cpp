@@ -41,6 +41,26 @@ int main(){
     V placed=win.center;
     win.update(eye,ahead,false,true,{},0,0,.01f);
     assert(!win.drag && win.center.Distance(placed)<1e-6f);
+    // Home, course library, studies and settings use the rendered dimensions.
+    for(int page=0;page<4;++page) for(float zoom:{.3675f,.55f,1.f,1.45f}) {
+        bool settings=page==3, library=page==1 || page==2;
+        float x=library?395:347,y=library?267:settings?236:274,r=library?37:34;
+        auto hit=[&](float u,float v,float z=.02f) {
+            return Grip::over({u*.001f*zoom,v*.001f*zoom,z},zoom,settings,library);
+        };
+        for(float a:{-1.f,1.f}) for(float b:{-1.f,1.f}) {
+            for(int j=0;j<=20;++j) {
+                float t=j/20.f;
+                assert(hit(a*(x+7),b*(y-r)*t));
+                assert(hit(a*(x-r)*t,b*(y+7)));
+                assert(hit(a*(x-r+(r+11)*std::cos(t*1.570796f)),
+                           b*(y-r+(r+11)*std::sin(t*1.570796f))));
+            }
+            assert(!hit(a*x,0,.1f) && !hit(0,b*y,-.08f));
+            assert(!hit(a*(x-22),0));
+            assert(!hit(0,0));
+        }
+    }
     Grip grip;
     V left{-.12f,0,-.45f},right{.12f,0,-.45f};
     assert(Grip::over({0,-.148f,.02f},.5f,false));

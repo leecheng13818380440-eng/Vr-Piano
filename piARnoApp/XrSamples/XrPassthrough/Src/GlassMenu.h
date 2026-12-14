@@ -393,7 +393,7 @@ inline void librarySurface(Drawing& d,std::vector<Caption>& labels,const MenuVie
         d.card(378,178-h*.5f-t*(376-h),5,h,2,mint);
     }
     d.box(0,-211,708,1,{205,228,255,106});
-    text("上下滑动    轻点选择",-352,-238,15,soft,false);
+    text("上下滑动    捏边移动",-352,-238,15,soft,false);
     if(item.record) text("Y  查看上次记录",0,-238,17,mint);
     text("B  返回",309,-238,17,white);
 }
@@ -420,7 +420,7 @@ inline void menuSurface(Drawing& d,std::vector<Caption>& labels,const MenuView& 
     text(menu.status,239,top-48,17,white,true);
     if(menu.home && menu.rows.size()==5) {
         dashboard(d,labels,menu);
-        text("轻点选择    捏住底条移动    双手捏合缩放",-303,-240,15,soft);
+        text("轻点选择    捏住边框移动    双手捏合缩放",-303,-240,15,soft);
         text("A  确认",265,-240,17,white,true);
         return;
     }
