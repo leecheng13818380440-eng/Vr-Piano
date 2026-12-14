@@ -10,7 +10,7 @@ int main(){
         if(flags&1) assert(list[4]==E::Full && list[7]==E::LeftFull);
         std::deque<ghost::Record> history;
         for(int i=0;i<int(list.size());++i){
-            assert(*study::goal(list[i]));
+            assert(*study::goal(list[i]) && *study::stage(list[i]));
             assert(study::next(list,history)==i);
             ghost::Record row{};
             row.exercise=list[i];row.count=5;row.first=3;
@@ -21,6 +21,11 @@ int main(){
             row.unclear=1;history.push_front(row);
         }
         assert(study::next(list,history)==-1);
+        auto retry=history.back();
+        retry.keys=2;
+        history.push_front(retry);
+        assert(study::next(list,history)==0);
+        assert(std::string(study::coaching(retry))!=study::goal(retry.exercise));
     }
     std::cout<<"PASS eight course catalogs, recommendations and unreliable tracking\n";
 }

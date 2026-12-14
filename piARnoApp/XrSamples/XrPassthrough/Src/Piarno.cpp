@@ -722,6 +722,17 @@ void Piarno::update() {
     const bool lessonInput = !aligning && scene->practiceVisible;
     const bool ghostToggle = introPage == IntroPage::Free && playEdge && lessonInput &&
                              engine->isButtonPressed(IO::rightSqueeze);
+    if (replayGesture && introPage==IntroPage::Lesson && lessonInput && focused &&
+        !playEdge && !flipEdge && (yEdge || gesture==G::Next) && (!dock.segment || ghostLesson.drilling()) &&
+        ghostLesson.reviewPhrase()) {
+        dock={};
+        dock.segment=true;
+        lessonPaused=false;
+        lessonReview={};
+        lastKey=-1;
+        feedback=0;
+        log("Phrase review start="+std::to_string(ghostLesson.firstShown()+1)+" end="+std::to_string(ghostLesson.endShown()));
+    }
     if (basicGesture && lessonInput && focused && yEdge && !playEdge && !flipEdge) {
         if (lessonPaused) lessonRate=(lessonRate+1)%3;
         else if (ghostLesson.phase()==ghost::Phase::Watch) {dock={};ghostLesson.skipWatch();}
@@ -1504,15 +1515,19 @@ void Piarno::renderIntroHome() {
             cover=4;
             name=(home?std::string():study::number(i)+"  ")+coordination::titles[pairIndex];
             detail=coordination::goals[pairIndex];
-            if(duetBest[pairIndex]>=0) detail+="    最佳 "+std::to_string(duetBest[pairIndex])+" 分";
+            if(!home) detail="双手配合   "+detail;
+            if(duetBest[pairIndex]>=0) {
+                if(home) detail+="    最佳 "+std::to_string(duetBest[pairIndex])+" 分";
+                else progress=duetBest[pairIndex]/100.f;
+            }
+            if(!home && i==suggested) name+="  推荐";
             verb=keyboardAligned?"开始":"对齐";
         } else if(home && i==0 && suggested>=0) {
             const auto ex=lessons[suggested];
             const int last=history.latest(ex);
-            view.lessonTag="基础课程    第 "+std::to_string(suggested+1)+" / "+std::to_string(lessons.size()+3)+" 课";
+            view.lessonTag=std::string(study::stage(ex))+"    第 "+std::to_string(suggested+1)+" / "+std::to_string(lessons.size()+3)+" 课";
             name=lessonName(ex);
-            detail=last>=0 && history.rows()[last].unclear*5>history.rows()[last].count ?
-                "露出五指再试    可重做手型校准" : study::goal(ex);
+            detail=last>=0 ? study::coaching(history.rows()[last]) : study::goal(ex);
             verb=keyboardAligned?(last>=0?"复习":"开始"):"对齐";
         } else if(home && i==0 && extraSongs() && parts.recent()>=0) {
             const auto mode=MoonParts::Part(parts.recent());
@@ -1568,15 +1583,16 @@ void Piarno::renderIntroHome() {
                 cover=ex==E::Star?2:ex==E::Tigers?3:(ex==E::ThreeFingers || ex==E::FiveFingers)?4:5;
                 name=study::number(i)+"  "+lessonName(ex);
                 const int last=history.latest(ex);
-                if(last<0) detail=study::goal(ex);
-                else {
+                detail=std::string(study::stage(ex))+"   "+study::goal(ex);
+                if(last>=0) {
                     const auto& result=history.rows()[last];
-                    detail=std::string(study::goal(ex))+"    "+std::to_string(result.first)+"/"+std::to_string(result.count);
+                    progress=float(result.first)/result.count;
+                    detail=std::string(study::stage(ex))+"   "+(study::ready(result)?"已达标":result.unclear*5>result.count?"待确认指法":"待复习")+"   首次正确";
                     record=true;
                 }
             }
             verb=keyboardAligned?(record?"复习":"开始"):"对齐";
-            if(i==suggested) verb="推荐    "+verb;
+            if(i==suggested) name+="  推荐";
         } else {
             switch(i) {
                 case 0:name="对齐琴键";verb="开始";break;
@@ -1898,7 +1914,8 @@ void Piarno::renderGhost() {
         }
         if(!targetFeedback && !ghostLesson.approaching()) lightKey(worldFromPiano,target->midi-offset,cueColor);
         cue = hand + fingerName(target->finger)
-            + "   " + std::to_string(ghostLesson.step() + 1) + "/" + noteCount;
+            + "   " + std::to_string(ghostLesson.step()+1-ghostLesson.firstShown()) + "/" +
+              std::to_string(ghostLesson.endShown()-ghostLesson.firstShown());
         const auto note = target->midi == 60 ? std::string("中央 C") :
             target->midi == 48 ? std::string("C3 中央 C 左侧低八度") : noteName(target->midi);
         cue = note + "   " + cue;
@@ -1913,7 +1930,7 @@ void Piarno::renderGhost() {
         } else if (target->beats > 1) cue += "   " + std::to_string(target->beats) + " 拍";
         const auto& result = ghostLesson.result();
         if (phase == ghost::Phase::Watch) {
-            status = std::string(exercise) + "    先看幽灵手示范";
+            status = guided ? std::string("先看示范    ")+study::goal(ghostLesson.exercise()) : std::string(exercise)+"    先看幽灵手示范";
         } else if (!online) {
             status = "未连接 MIDI，请检查钢琴和电脑转发";
             feedbackColor = color{255, 211, 95, 255};
@@ -1975,13 +1992,13 @@ void Piarno::renderGhost() {
         lessonScore.clear();
         lessonScore.length=ghostLesson.scoreLead();
         double now=0;
-        for(size_t i=0;i<ghostLesson.noteCount();++i) {
+        for(size_t i=ghostLesson.firstShown();i<ghostLesson.endShown();++i) {
             const double start=lessonScore.length;
             if(i==ghostLesson.step()) now=start+ghostLesson.scoreElapsed();
             lessonScore.add(start,start+ghostLesson.scoreDuration(i),
                             ghostLesson.scoreNote(i).midi,ghostLesson.leftHand()?0:1,ghostLesson.scoreNote(i).finger);
         }
-        const std::string mode=phase==ghost::Phase::Watch?"示范":ghostLesson.strict()?"严格跟弹":"跟弹";
+        const std::string mode=ghostLesson.drilling()?"错句练习":phase==ghost::Phase::Watch?"示范":ghostLesson.strict()?"严格跟弹":"跟弹";
         const std::string help=guided?(phase==ghost::Phase::Watch?"    Y 跳过示范    A 暂停":"    A 暂停"):"";
         renderScore(lessonScore,now,mode+"    "+cue,status+help+"    B 返回",true,feedbackColor);
         return;
@@ -1990,9 +2007,23 @@ void Piarno::renderGhost() {
     if (!setup && phase == ghost::Phase::Complete) {
         const auto& score = ghostLesson.summary();
         const int finger = score.reviewFinger();
-        const std::string advice = dock.segment?"分段练习不存成绩":lessonReview.wrong ? "常错音    "+lessonReview.frequent() : finger ? "再练一次，注意" + hand + fingerName(finger)
+        std::string advice = dock.segment?"分段练习不存成绩":lessonReview.wrong ? "常错音    "+lessonReview.frequent() : finger ? "再练一次，注意" + hand + fingerName(finger)
             : score.wrongKeys ? "再练一次，看准亮键再弹"
             : score.unclear && !ghostLesson.strict() ? "琴键正确，部分指法未确认" : "琴键和指法都对了";
+        if(guided && ghostLesson.drilling()) {
+            advice=score.wrongKeys || score.wrongFingers ? "再练这四音    看清琴键和指号" :
+                   score.unclear ? "错句已弹完    部分指法未确认" : "这四音已弹对    试试完整一遍";
+        } else if(guided && !dock.segment) {
+            if(auto spot=ghostLesson.troubleSpot()) {
+                const auto n=ghostLesson.scoreNote(*spot);
+                advice="重点练第 "+std::to_string(*spot+1)+" 音    "+noteName(n.midi)+"    "+hand+fingerName(n.finger);
+            } else if(score.unclear) advice="部分指法未确认    露出五指再试";
+            else {
+                const int next=suggestedCourse();
+                if(next>=0) advice=std::string("首页推荐    ")+(next<int(lessons.size())?lessonName(lessons[next]):coordination::titles[next-int(lessons.size())]);
+                else advice="基础课已达标    到名曲研习看真人示范";
+            }
+        }
         engine->renderText(advice, thumbKey.globalPos(vec3{thumbKey.pos.x, .164f, -.18f}),
             {.021f, .025f, .021f}, tilt, color{255, 228, 155, 255});
     }
@@ -2006,7 +2037,11 @@ void Piarno::renderGhost() {
         controls = "B 返回首页";
         if (!setup && phase == ghost::Phase::Watch) controls = ghostLesson.melodySong() ? "看完自动跟弹   Y 跳过示范   B 返回首页" : "看完自动跟弹    B 返回首页";
         if (!setup && phase == ghost::Phase::Follow) controls = std::string(exercise) + "    跟弹    B 返回首页";
-        if (!setup && phase == ghost::Phase::Complete) controls = "A 再练一次    B 返回首页";
+        if (!setup && phase == ghost::Phase::Complete) {
+            controls="A 重练全课    B 首页";
+            if(ghostLesson.drilling() || (!dock.segment && ghostLesson.troubleSpot()))
+                controls="Y 或右中指捏合练错句    "+controls;
+        }
     }
     if (!setup && phase == ghost::Phase::Complete)
         controls = std::string(dock.segment?"分段练习不存成绩    ":history.saved() ? "成绩已保存    " : "保存失败    ") + controls;

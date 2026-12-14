@@ -51,6 +51,32 @@ int main(int argc,char** argv) {
             assert(lesson.step()==i+1);
         }
         assert(lesson.phase()==Phase::Complete && !lesson.approaching());
+        assert(lesson.troubleSpot()==0 && lesson.reviewPhrase());
+        assert(lesson.drilling() && lesson.firstShown()==0 && lesson.endShown()==4);
+        for(int j=0;j<4;++j) {
+            tick(3);
+            tick(.01,lesson.target()->midi);
+            while(lesson.checkingFinger()) tick(.01);
+        }
+        assert(lesson.phase()==Phase::Complete && !lesson.troubleSpot());
+        assert(lesson.reviewPhrase() && lesson.step()==0);
+        lesson.seekPractice(2,Phase::Follow);
+        assert(!lesson.drilling() && lesson.endShown()==lesson.noteCount());
+    }
+    for(size_t spot:{1u,12u,41u}) {
+        lesson.start(Exercise::Star);
+        lesson.skipWatch();
+        for(size_t i=0;i<42;++i) {
+            tick(3);
+            const int key=lesson.target()->midi;
+            if(i==0 || i==spot) tick(.01,key+1);
+            if(i==spot) tick(.01,key+1);
+            tick(.01,key);
+            while(lesson.checkingFinger()) tick(.01);
+        }
+        assert(lesson.troubleSpot()==spot && lesson.reviewPhrase());
+        assert(lesson.firstShown()==std::min<size_t>(spot-1,38));
+        assert(lesson.endShown()==lesson.firstShown()+4);
     }
     lesson.practiceMode(true,true);
     lesson.start(Exercise::ThreeFingers);

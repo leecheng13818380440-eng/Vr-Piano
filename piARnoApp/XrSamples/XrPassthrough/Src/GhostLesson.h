@@ -254,6 +254,8 @@ public:
     }
     void stop() {
         fit=false;
+        trouble_.clear();
+        drillBegin_=drillEnd_=0;
         phase_ = Phase::Off;
         travel_=0;
         elapsed_ = 0;
@@ -269,8 +271,30 @@ public:
         if(fit || index>=noteCount() || (mode!=Phase::Watch && mode!=Phase::Follow)) return;
         clearInput();
         trace_.clear();summary_={};last_={};missedStep_=retried_=false;
+        drillBegin_=drillEnd_=0;
+        trouble_.clear();
         phase_=mode;step_=index;elapsed_=0;
         travel_=restart?scoreLead():0.;
+    }
+    // Each score position has its own counter, even for repeated pitches.
+    // Uncertain tracking and strikes during the approach never count here.
+    bool drilling() const {return drillEnd_!=0;}
+    size_t firstShown() const {return drillBegin_;}
+    size_t endShown() const {return drilling()?drillEnd_:noteCount();}
+    std::optional<size_t> troubleSpot() const {
+        if(trouble_.empty()) return {};
+        return size_t(std::max_element(trouble_.begin(),trouble_.end())-trouble_.begin());
+    }
+    bool reviewPhrase() {
+        if(phase_!=Phase::Complete || !continuous_ || fit) return false;
+        const auto spot=troubleSpot();
+        if(!spot && !drilling()) return false;
+        const size_t width=std::min<size_t>(4,noteCount());
+        const size_t start=drilling()?drillBegin_:std::min(*spot?*spot-1:0,noteCount()-width);
+        seekPractice(start,Phase::Follow,true);
+        drillBegin_=start;
+        drillEnd_=start+width;
+        return true;
     }
     Phase phase() const { return phase_; }
     bool active() const { return phase_ != Phase::Off; }
@@ -463,12 +487,12 @@ public:
         }
         missedStep_=retried_=false;
         if (continuous_ && !fit) {
-            travel_=step_+1<noteCount() ? duration() : 0.;
+            travel_=step_+1<endShown() ? duration() : 0.;
             clearInput();
         }
         ++step_;
         elapsed_ = 0;
-        if (step_ == noteCount()) {
+        if (step_ == endShown()) {
             if (summary_.adapted) stored=profiles[leftHand()].write(paths[leftHand()]);
             phase_ = Phase::Complete;
             clearInput();
@@ -480,6 +504,8 @@ private:
     static constexpr double secondsPerNote = .85;
     bool strict_=true, extended_=false, continuous_=false;
     double travel_=0;
+    size_t drillBegin_=0,drillEnd_=0;
+    std::vector<int> trouble_;
     double settleSeconds=.070;
     std::deque<practice::Change> queued_;
     static constexpr double historySeconds = .32;
@@ -523,6 +549,10 @@ private:
 
     Result report(Verdict verdict, int played, int finger, Evidence evidence,
                   std::optional<FingerTrace> nearest = {}) {
+        if(continuous_ && !fit && (verdict==Verdict::WrongKey || verdict==Verdict::WrongFinger)) {
+            if(trouble_.empty()) trouble_.resize(noteCount());
+            ++trouble_[step_];
+        }
         // Only a definite error spends the first attempt on this step.
         if (verdict != Verdict::Match && verdict != Verdict::None) retried_ = true;
         switch (verdict) {
