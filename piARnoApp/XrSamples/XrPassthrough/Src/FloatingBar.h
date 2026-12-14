@@ -1,0 +1,124 @@
+#pragma once
+#include "HandInput.h"
+
+namespace handinput {
+// The bar and the panel use the same world pose for both eyes and hit tests.
+struct FloatingBar {
+    enum Action {None,Move,Back,Play,Alternate,Staff,Older,Newer,More,Align,Restart,Visibility,Help,Flip,Wait,Slow,Fast,ScrollDown,ScrollUp,
+                 PrevSong,NextSong,Rewind,Forward,Ghost,Side,Bones,ResetTime,Mark,Black,Close};
+    Window pose;
+static constexpr float layerScale=.66f, layerY=.136f, dockY=-.144f;
+    static int setting(float u,float w,bool parts) {
+        if(std::abs(u)<360 && std::abs(w+162)<22) {
+            if(u>=210)return 20;
+            if(u>=100)return 21;
+        }
+        if(parts && std::abs(w-90)<25)
+            for(int i=0;i<3;i++)if(std::abs(u-(-279+150*i))<74)return 10+i;
+        if(u>120 && u<358) {
+            if(std::abs(w+87)<26)return 22;
+            if(std::abs(w+23)<26)return 5+std::clamp(int((u-130)/73),0,2);
+        }
+        if(u>=-359 && u<=101)for(int i=0;i<4;i++)if(std::abs(w-(18-i*43))<21)return 1+i;
+        return 0;
+    }
+    bool layers=false,layerNear=false;
+    float sx=0,sy=0;
+    int layerOwner=-1,layerHeld=0;
+    bool layerArmed=false;
+    void clearLayer(){layerOwner=-1;layerArmed=layerNear=false;layerHeld=0;}
+    int touchLayer(const Point (&tips)[2],bool parts) {
+        int best=-1;float rank=1;
+        for(int i=0;i<2;i++)if(tips[i]) {
+            const auto p=*tips[i];
+            if(std::abs(p.x)>.39f*layerScale || std::abs(p.y-layerY)>.199f*layerScale ||
+               p.z<-.10f || p.z>.12f) continue;
+            float score=std::abs(p.z)-(i==layerOwner?.018f:0);
+            if(score<rank){best=i;rank=score;}
+        }
+        if(best<0){clearLayer();return 0;}
+        if(layerOwner!=best)clearLayer();
+        layerOwner=best;layerNear=true;
+        auto p=*tips[best];sx=p.x*1000/layerScale;sy=(p.y-layerY)*1000/layerScale;
+        if(p.z>.028f){layerArmed=true;layerHeld=0;}
+        if(p.z<=.016f && layerArmed) {
+            layerArmed=false;
+            layerHeld=setting(sx,sy,parts);
+            return layerHeld;
+        }
+        if(layerHeld>=1 && layerHeld<=4 && sx>=-212 && sx<=24 &&
+           std::abs(sy-(18-(layerHeld-1)*43))<29)return layerHeld;
+        return 0;
+    }
+    int page=0,owner=-1,count=0;
+    bool expanded=false,grid=false;
+    Action ids[24]{},hover=None,held=None;
+    const char* labels[24]{};
+    bool armed=false,pinched=false,near=false;
+    float y=0,x=0,v=0;
+    double quiet=0;
+    V origin{};
+    V shift{};
+    void release() {owner=-1;armed=near=pinched=false;held=hover=None;pose.drag=false;}
+    void setup(int next,float top) {
+        if(page!=next) {
+            *this={};page=next;pose.distance=.48f;pose.elevation=-.105f;
+        }
+        if(y!=top){release();y=top;}
+        count=0;
+    }
+    void add(Action id,const char* label) {
+        if(count<(grid?24:4)){ids[count]=id;labels[count++]=label;}
+    }
+    float half() const {return grid?.234f:.055f+.047f*count;}
+    float handle() const {return grid?0.f:.055f-half();}
+    float button(int i) const {return grid?(i%4-1.5f)*.113f:.157f-half()+i*.094f;}
+    float buttonY(int i) const {return grid?y-.054f*(1+i/4):y;}
+    Action hit(float u,float w) const {
+        if(grid) {
+            for(int i=0;i<count;i++) if(std::abs(w-buttonY(i))<.024f && std::abs(u-button(i))<.054f)return ids[i];
+            return std::abs(w-y)<.025f && std::abs(u)<.054f?Move:None;
+        }
+        if(std::abs(w-y)>.026f)return None;
+        if(std::abs(u-handle())<.052f)return Move;
+        for(int i=0;i<count;i++)if(std::abs(u-button(i))<.046f)return ids[i];
+        return None;
+    }
+    // Local coordinates in metres. A touch drag stays on the panel plane;
+    // grabbing the handle like the home window also permits depth motion.
+    Action tick(const Point (&tips)[2],const float (&pinch)[2],float dt) {
+        quiet=std::max(0.,quiet-dt);
+        near=false;
+        if(held==Move) {
+            const auto& p=tips[owner];
+            if(!p || (pinched?(pinch[owner]<0 || pinch[owner]>.045f):p->z>.042f || p->z<-.13f)) {
+                release();quiet=.18;return None;
+            }
+            near=true;
+            return None;
+        }
+        int best=-1;
+        float rank=1;
+        for(int i=0;i<2;i++)if(tips[i]) {
+            auto p=*tips[i];
+            if(p.z<-.095f || p.z>.115f || hit(p.x,p.y)==None)continue;
+            float score=std::abs(p.z)-(owner==i?.012f:0);
+            if(score<rank){best=i;rank=score;}
+        }
+        if(best<0){release();return None;}
+        if(best!=owner){release();owner=best;}
+        const auto p=*tips[best];
+        near=true;x=p.x;v=p.y;
+        hover=hit(x,v);
+        if(quiet>0)return None;
+        if(p.z>.026f){held=None;armed=true;}
+        const bool grab=hover==Move && pinch[best]>=0 && pinch[best]<.028f && std::abs(p.z)<.055f;
+        if(!held && (grab || (armed && p.z<=.016f))) {
+            armed=false;held=hover;pinched=grab;
+            quiet=.14;
+            return held;
+        }
+        return None;
+    }
+};
+}

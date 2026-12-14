@@ -233,7 +233,7 @@ inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
     d.glass(-129,90,460,56,26,{27,48,78,213},{13,31,58,192},soft,1);
     if(!course.empty()) {
         text(part==0?"双手练习    已暂停":part==1?"左手练习    已暂停":"右手练习    已暂停",-129,90,21,mint);
-        text("右手食指捏合继续",236,90,17,soft);
+        text("点下方继续",236,90,17,soft);
     } else {
         for(int i=0;i<3;++i) {
             int mode=i==0?1:i==1?0:2;
@@ -244,7 +244,7 @@ inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
             }
             text(i==0?"左手":i==1?"双手":"右手",x,90,21,mode==part?navy:white);
         }
-        text("右摇杆左右选手别",236,100,17,soft);
+        text("点按选择手别",236,100,17,soft);
         text(preview?"按 A 从第 "+std::to_string(completed+1)+" 组开始":"各自保存进度",236,76,16,preview?gold:mint);
     }
     for(int i=0;i<4;++i) {
@@ -276,7 +276,7 @@ inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
     d.card(305,-87,56,28,14,staff?mint:Ink{100,124,155,255});
     d.z=3;
     d.oval(staff?318:292,-87,11,11,white);
-    text("左摇杆调节    右中指捏合变速    左中指切谱",-350,-162,15,soft,false);
+    text("食指拖动滑条    点按速度和谱面",-350,-162,15,soft,false);
     text(preview?"B  取消":"B  返回",157,-162,17,white);
     d.glass(284,-162,144,41,20,white,preview?gold:mint,white,1);
     text(preview?"A  切换跟弹":"A  继续",284,-162,18,navy);
@@ -394,7 +394,7 @@ inline void librarySurface(Drawing& d,std::vector<Caption>& labels,const MenuVie
     }
     d.box(0,-211,708,1,{205,228,255,106});
     text("上下滑动    捏边移动",-352,-238,15,soft,false);
-    if(item.record) text("Y  查看上次记录",0,-238,17,mint);
+    if(item.record) text("查看上次记录",0,-238,17,mint);
     text("B  返回",309,-238,17,white);
 }
 

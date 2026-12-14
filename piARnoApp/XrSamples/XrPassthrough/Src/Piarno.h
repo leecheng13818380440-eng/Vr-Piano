@@ -22,6 +22,7 @@
 #include "Alignment.h"
 #include "AlignmentTouch.h"
 #include "HandInput.h"
+#include "FloatingBar.h"
 #include "PracticeDock.h"
 #include "PalmMenu.h"
 
@@ -87,7 +88,7 @@ public:
 
     //run once per frame to render
     void render();
-    bool showTrackedHands() const { return introPage!=IntroPage::Home && !palm.open &&
+    bool showTrackedHands() const { return introPage!=IntroPage::Home && !palm.open && !tools.near && !tools.layerNear &&
             !(dock.owner>=0 && (introPage==IntroPage::Lesson?lessonPaused:introPage==IntroPage::Leap && leap->paused)); }
 
 private:
@@ -117,7 +118,7 @@ private:
     void startCalibration() {
         startCalibration(introPage==IntroPage::Align ? CalibrationMethod::Corners : CalibrationMethod::BlackKeys);
     }
-    void updateCalibration(const Rigid& right, bool triggerEdge);
+    void updateCalibration(const Rigid& right, bool triggerEdge,bool mark=false);
     alignkeys::Anchor anchorFor(CalibrationMethod method) const;
     std::optional<alignkeys::Keyboard> previewAtFront(const vec3& edge) const;
     void saveDisplaySettings() const;
@@ -229,6 +230,11 @@ private:
     alignkeys::CornerFilter cornerFilter;
     alignkeys::Trim cornerTrim;
     handinput::Window trimWindow;
+    handinput::FloatingBar tools,homeTools;
+    handinput::FloatingBar::Action updateBar(float dt,bool active);
+    void renderBar();
+    void freeControl(handinput::FloatingBar::Action action);
+    void renderContent();
     trimui::PanelTouch trimTouch;
     alignkeys::Keyboard trimStart{};
     bool trimExpanded=false,trimReady=false;
