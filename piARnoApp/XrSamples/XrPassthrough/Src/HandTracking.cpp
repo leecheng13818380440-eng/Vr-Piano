@@ -1,4 +1,5 @@
 #include "HandTracking.h"
+#include "PalmMenu.h"
 #include "Object.h"
 #include <android/log.h>
 #include <cmath>
@@ -81,6 +82,19 @@ void HandTracking::update(XrSpace space, XrTime time) {
         hand.visible = visible;
         hand.result = result;
     }
+}
+
+bool HandTracking::leftPalmUp(OVR::Vector3f eye,float floor) const {
+    const auto& h=hands[0];
+    if(!h.visible) return false;
+    const auto& j=h.joints;
+    constexpr int wrist=XR_HAND_JOINT_WRIST_EXT,idx=XR_HAND_JOINT_INDEX_PROXIMAL_EXT,
+        pinky=XR_HAND_JOINT_LITTLE_PROXIMAL_EXT;
+    for(int i:{wrist,idx,pinky,int(fingertip[1]),int(fingertip[2]),int(fingertip[3])})
+        if(!tracked(j[i])) return false;
+    return position(j[idx]).y>floor && practice::PalmMenu::facing(eye,position(j[wrist]),
+        position(j[idx]),position(j[pinky]),position(j[fingertip[2]]),
+        position(j[fingertip[1]]),position(j[fingertip[3]]));
 }
 
 std::optional<OVR::Vector3f> HandTracking::indexTip(bool left,bool pointing) const {

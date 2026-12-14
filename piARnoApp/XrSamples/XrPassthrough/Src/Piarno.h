@@ -20,6 +20,7 @@
 #include "Alignment.h"
 #include "HandInput.h"
 #include "PracticeDock.h"
+#include "PalmMenu.h"
 
 const std::vector<std::string> songs = {
 #ifdef PIARNO_INPUT_TEST
@@ -83,7 +84,7 @@ public:
 
     //run once per frame to render
     void render();
-    bool showTrackedHands() const { return introPage!=IntroPage::Home; }
+    bool showTrackedHands() const { return introPage!=IntroPage::Home && !palm.open; }
 
 private:
     //internal helpers
@@ -181,6 +182,9 @@ private:
     int extraSongs() const {return liveClip.frames.empty()?0:parts.rows();}
     void renderLeap();
     practice::Dock dock;
+    practice::PalmMenu palm;
+    void renderPalm();
+    practice::PalmMenu::Action updatePalm(bool active,bool midi,double dt);
     int dockCount() const;
     int dockIndex() const;
     void seekDock(int index);

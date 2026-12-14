@@ -30,6 +30,7 @@ public:
     OVR::Matrix4f demoTransform;
     float spacing = .0236f;
     void render(Geometry& cube, Geometry& mesh);
+    bool leftPalmUp(OVR::Vector3f eye,float floor) const;
     bool visible(bool left) const {return hands[left?0:1].visible;}
     std::optional<OVR::Vector3f> indexTip(bool left,bool pointing) const;
     void pinchDistances(float minimumY,float (&out)[2][2]) const;

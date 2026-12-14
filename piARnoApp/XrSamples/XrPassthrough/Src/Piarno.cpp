@@ -251,6 +251,13 @@ void Piarno::update() {
         keyboardAligned && !alignGesture && !homeGesture?pianoScene.pos.y+.19f:scene->headPosition.y-.29f),distances);
     const bool handsFree=!playEdge && !flipEdge && !a && !b && !x && !y && !rightTrigger &&
         !menuEdge && std::abs(scene->rightStick.y)<.28f && std::abs(scene->rightStick.x)<.28f;
+    using Quick=practice::PalmMenu;
+    const bool palmWasOpen=palm.open;
+    const bool canOpen=focused && handsFree && !helpOpen && calibration==Calibration::Off &&
+        scene->originChanges.empty() && picker.preview<0 && (basicGesture || replayGesture || playingGesture);
+    const auto quick=updatePalm(canOpen,!frame.changes.empty() || frame.reset,dt);
+    const bool palmBusy=palmWasOpen || palm.open || palm.raised>0 || palm.blocked;
+    if(palmWasOpen && !palm.open) gestures.quiet=.38;
     handinput::Point midpoint;
     const int previousGrip=grip.mode;
     if(homeGesture && focused && window.valid && handsFree && gestures.quiet<=0 &&
@@ -279,7 +286,7 @@ void Piarno::update() {
         if(!grip.mode) gestures.quiet=.25;
     }
     if(!homeGesture) scroll.clear();
-    const auto gesture=gestures.tick(focused && handsFree && !midpoint && (alignGesture || (calibration==Calibration::Off &&
+    const auto gesture=gestures.tick(focused && handsFree && !palmBusy && !midpoint && (alignGesture || (calibration==Calibration::Off &&
         (homeGesture || replayGesture || basicGesture || playingGesture || freeGesture || fitGesture))),!frame.changes.empty() || frame.reset,
         homeGesture || replayGesture || alignGesture || fitGesture || freeGesture || pausedGesture ||
         (playingGesture && moonPractice.enabled && moonPractice.done()),
@@ -306,6 +313,24 @@ void Piarno::update() {
             calibrationEdge = true;
             xArmed = false;
         }
+    }
+    if(quick==Quick::Play) playEdge=true;
+    if(quick==Quick::Home) flipEdge=true;
+    if(quick==Quick::Restart) {
+        resumeMoon=false;
+        if(playingGesture) wantLeap=true;
+        beginIntroLesson();
+    }
+    if(quick==Quick::Align) {
+        if(playingGesture && moonPractice.enabled && duet<0) {
+            if(moonPractice.completed() && !moonPractice.done()) saveMoonProgress();
+            resumeMoon=parts.saved[part]>0;
+        }
+        wantLeap=playingGesture;
+        alignOnly=false;
+        introPage=IntroPage::Align;
+        startCalibration(CalibrationMethod::Corners);
+        calibrationEdge=true;
     }
     bool placementChanged = false;
     while (!scene->originChanges.empty() && scene->originChanges.front().time<=scene->displayTime) {
@@ -354,7 +379,7 @@ void Piarno::update() {
     const bool panelInput=duet<0 && introPage==IntroPage::Leap && moonPractice.enabled && leap->paused &&
         !moonPractice.done() && placed && focused && calibration==Calibration::Off && !calibrationEdge;
     picker.move(scene->rightStick.x,scene->rightStick.y,int(part),panelInput);
-    if((basicGesture || playingGesture) && focused && !placementChanged && !calibrationEdge && handsFree &&
+    if(!palmBusy && (basicGesture || playingGesture) && focused && !placementChanged && !calibrationEdge && handsFree &&
        calibration==Calibration::Off && !playEdge && !frame.reset && frame.changes.empty() &&
        gesture==G::None && !flipEdge && picker.preview<0 && gestures.quiet<=0 &&
        (basicGesture || !moonPractice.enabled || !moonPractice.done())) {
@@ -367,7 +392,7 @@ void Piarno::update() {
         ((flipEdge && (introPage == IntroPage::Align || introPage == IntroPage::Lesson || introPage == IntroPage::Leap)) ||
          ((shortX || flipEdge) && introPage == IntroPage::Free && calibration == Calibration::Off && !helpOpen));
     const bool homeInput = returnHome || introPage == IntroPage::Home;
-    if (calibrationEdge && !homeInput) {
+    if (calibrationEdge && !homeInput && quick!=Quick::Align) {
         if (introPage == IntroPage::Lesson || introPage == IntroPage::Leap) introPage = IntroPage::Align;
         startCalibration(calibration == Calibration::Off ? CalibrationMethod::BlackKeys : calibrationMethod);
     }
@@ -1008,6 +1033,7 @@ void Piarno::updateSongControls(const std::vector<Rigid>& controllers, bool play
 }
 
 void Piarno::showIntroHome() {
+    palm.hide(false);
     dock={};
     endGhost();
     introPage = IntroPage::Home;
@@ -2120,6 +2146,75 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     }
 }
 
+practice::PalmMenu::Action Piarno::updatePalm(bool active,bool midi,double dt) {
+    using Q=practice::PalmMenu;
+    const auto eye=scene->headPosition;
+    const bool up=active && engine->hands.leftPalmUp(eye,pianoScene.pos.y+.17f);
+    if(palm.update(active,up,midi,dt)) {
+        float yaw=pianoScene.rot.y;
+        alignkeys::view(scene->headForward.x,scene->headForward.z,yaw);
+        palm.rotation={-.22f,yaw,0};
+        palm.center=eye+rotate({0,yaw,0}).Transform({0,-.10f,-.44f});
+        log("Left palm opened");
+    }
+    if(!palm.open) return Q::None;
+    auto tip=engine->hands.indexTip(false,false);
+    if(tip) tip=(translate(palm.center)*rotate(palm.rotation)).InvertedHomogeneousTransform().Transform(*tip);
+    auto action=palm.touch(tip);
+    if(action==Q::None) return action;
+    engine->sound.click();
+    log("Palm action="+std::to_string(action));
+    auto& layers=engine->hands.blend;
+    if(action==Q::Layer) layers.selected=(layers.selected+1)%4;
+    if(action==Q::Minus || action==Q::Plus || action==Q::Reset) {
+        auto& level=layers.channel(layers.selected);
+        level.percent=action==Q::Reset?(layers.selected==3?100:PracticeBlend::normal):
+            std::clamp(level.percent+(action==Q::Plus?5:-5),layers.selected==3?25:0,100);
+        level.hint=2;
+        saveDisplaySettings();
+    }
+    if(action==Q::Staff && (introPage==IntroPage::Lesson || moonPractice.enabled)) {
+        showStaff=!showStaff;
+        saveDisplaySettings();
+    }
+    return action;
+}
+
+void Piarno::renderPalm() {
+    using Q=practice::PalmMenu;
+    const bool basic=introPage==IntroPage::Lesson;
+    const bool finished=basic?ghostLesson.phase()==ghost::Phase::Complete:moonPractice.enabled?moonPractice.done():leap->gap();
+    const auto& layers=engine->hands.blend;
+    const char* play=finished?"再练一次":(basic?lessonPaused:leap->paused)?"继续":"暂停";
+    const char* staff=!basic && !moonPractice.enabled?"示范常显":showStaff?"收起谱面":"展开谱面";
+    const char* names[]={play,"显示设置","回首页","重新开始","重新对齐","收起",
+        "切换图层","淡 5%","浓 5%",staff,"恢复默认","返回"};
+    const auto model=translate(palm.center)*rotate(palm.rotation);
+    drawing.clear();
+    drawing.slate(340,186,24);
+    int base=palm.settings?Q::Layer:Q::Play;
+    for(int i=0;i<6;i++) {
+        int id=base+i;
+        drawing.z=2;
+        drawing.card(Q::x(i),Q::y(i),palm.pressed==id?91:98,54,15,
+            palm.pending==id?scoreview::Ink{150,87,29,255}:palm.hover==id?scoreview::Ink{33,131,150,255}:
+            i==0?scoreview::Ink{19,102,115,255}:scoreview::Ink{40,67,100,238});
+    }
+    if(palm.cursor) {
+        drawing.z=11;
+        drawing.oval(palm.cursor->x*1000,palm.cursor->y*1000,6,6,{255,218,124,255});
+    }
+    drawGlass(model);
+    auto caption=[&](std::string text,float x,float y,float size,color c) {
+        engine->renderText(text,model.Transform({x*.001f,y*.001f,.007f}),{size,size,size},palm.rotation,c,true);
+    };
+    std::string title=palm.settings?std::string(scoreview::layerName(layers.selected))+"    "+std::to_string(layers.current().percent)+"%":
+        palm.pending?"再点一次确认    放下左手取消":"快捷操作    放下左手收起";
+    caption(title,0,68,.016f,{133,244,231,255});
+    for(int i=0;i<6;i++) caption(palm.pending==base+i?"确认":names[base+i-1],
+        Q::x(i),Q::y(i),.016f,{248,252,255,255});
+}
+
 int Piarno::dockCount() const {
     if(introPage==IntroPage::Lesson) return int(ghostLesson.noteCount());
     if(!moonPractice.enabled) return int(leap->frames.size());
@@ -2369,6 +2464,10 @@ void Piarno::render() {
     }
     if (helpOpen) {
         renderHelp();
+        return;
+    }
+    if(palm.open && (introPage==IntroPage::Lesson || introPage==IntroPage::Leap)) {
+        renderPalm();
         return;
     }
     if (introPage==IntroPage::Leap) {
