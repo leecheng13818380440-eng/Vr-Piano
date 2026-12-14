@@ -204,6 +204,11 @@ private:
     CalibrationMethod placementMethod = CalibrationMethod::WhiteKeys;
     alignkeys::Keyboard preview{};
     vec3 frontAnchor{}, frontRight{};
+    alignkeys::CornerFilter cornerFilter;
+    alignkeys::Trim cornerTrim;
+    bool cornerStable=false;
+    unsigned checkedZones=0;
+    void checkCornerKey(int midi);
     std::optional<vec3> calibrationCursor;
     Object calibrationMark;
     std::string calibrationError;

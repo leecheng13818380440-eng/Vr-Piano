@@ -19,11 +19,16 @@ int main(){
     const auto cornerL=front-along*(21.5f*pitch), cornerR=front+along*(21.5f*pitch);
     const auto cornerHead=front+player*.44f;
     for(bool reverse:{false,true}) {
-        auto corners=alignkeys::placeCorners(reverse?cornerR:cornerL,reverse?cornerL:cornerR,cornerHead,depth);
-        assert(corners && corners->center.Distance(centre)<.0001f);
-        assert(std::cos(corners->yaw-a)>.9999f && std::abs(corners->pitch-pitch)<.00001f);
+        auto corners=alignkeys::placeCorners(reverse?cornerR:cornerL,reverse?cornerL:cornerR,cornerHead);
+        assert(corners && corners->center.Distance(front-player*(alignkeys::nominalDepth*.5f))<.0001f);
+        assert(std::cos(corners->yaw-a)>.9999f && corners->pitch==alignkeys::nominalPitch && corners->depth==alignkeys::nominalDepth);
         assert(alignkeys::anchorPosition(*corners).Distance(front)<.0001f);
-        alignkeys::adjust(*corners,0,0,.0002f,.01f);
+        alignkeys::Trim trim;
+        assert(!trim.update(*corners,0,0,1,0));
+        assert(!trim.update(*corners,0,0,0,0));
+        assert(trim.update(*corners,0,0,1,0));
+        assert(!trim.update(*corners,0,0,1,0));
+        assert(trim.angle==1 && corners->pitch==alignkeys::nominalPitch && corners->depth==alignkeys::nominalDepth);
         assert(alignkeys::anchorPosition(*corners).Distance(front)<.0001f);
     }
     using Issue=alignkeys::CornerIssue;
@@ -31,7 +36,7 @@ int main(){
     assert(alignkeys::checkCorners(cornerL,cornerR+along*.1f,cornerHead,yaw)==Issue::Long);
     assert(alignkeys::checkCorners(cornerL,cornerR+OVR::Vector3f{0,.03f,0},cornerHead,yaw)==Issue::Height);
     assert(alignkeys::checkCorners(cornerL,cornerR,front,yaw)==Issue::View);
-    assert(!alignkeys::placeCorners(cornerL,cornerR,cornerHead,0));
+    assert(!alignkeys::placeCorners(cornerL,cornerL,cornerHead));
     const auto left=front-along*(21*pitch), right=front+along*(21*pitch);
     const auto measured=alignkeys::measure(left,right,back);
     assert(measured && std::cos(measured->yaw-a)>.9999);
@@ -84,6 +89,32 @@ int main(){
     alignkeys::adjust(*inner,0,0,.10f,-.20f);
     assert(inner->pitch==alignkeys::maxPitch && inner->depth==alignkeys::minDepth);
   }
+  using V=OVR::Vector3f;
+  auto session=alignkeys::placeCorners({-.5170014f,0,0},{.5170014f,0,0},{0,.5f,.45f});
+  assert(session && std::abs(43*session->pitch-1.0148f)<.00001f);
+  assert(session->depth==.136f);
+  alignkeys::Trim trim;
+  for(int i=0;i<6;i++) {
+      assert(!trim.update(*session,0,0,0,0));
+      assert(trim.update(*session,1,0,0,1));
+      assert(!trim.update(*session,1,0,0,1));
+  }
+  assert(session->center.Distance(V{.006f,.006f,-.068f})<.00001f);
+  assert(session->pitch==alignkeys::nominalPitch && session->depth==alignkeys::nominalDepth);
+  alignkeys::CornerFilter filter;
+  for(int i=0;i<4;i++) assert(!filter.sample(centre));
+  assert(filter.sample(centre));
+  auto filtered=filter.sample(centre+V{.009f,0,0});
+  assert(filtered && filtered->Distance(centre)<.0001f);
+  assert(!filter.sample(centre+V{.03f,0,0}));
+  filter.clear();
+  for(int i=0;i<10;i++) assert(!filter.sample(centre+V{i*.006f,0,0}));
+  V tip{.105f,.008f,.046f};
+  auto error=alignkeys::indexDelta(tip,{},.1f);
+  assert(error && std::abs(*error-.005f)<.00001f);
+  assert(!alignkeys::indexDelta(tip,tip,.1f));
+  assert(!alignkeys::indexDelta(tip,{},.2f));
+  assert(!alignkeys::indexDelta({},V{.105f,.06f,.04f},.1f));
   assert(!alignkeys::validFront(centre,centre));
   for (float span : {14*pitch,42*pitch}) {
     const auto quick=alignkeys::quickPitch(span);

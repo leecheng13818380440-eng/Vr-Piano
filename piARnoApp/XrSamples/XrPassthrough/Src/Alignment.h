@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <array>
 
 namespace alignkeys {
 constexpr int endKeyGaps = 42;
@@ -128,14 +129,81 @@ inline CornerIssue checkCorners(const OVR::Vector3f& first,const OVR::Vector3f& 
     return CornerIssue::None;
 }
 inline std::optional<Keyboard> placeCorners(const OVR::Vector3f& first,const OVR::Vector3f& second,
-                                            const OVR::Vector3f& head,float depth) {
+                                            const OVR::Vector3f& head) {
     float yaw;
-    if(checkCorners(first,second,head,yaw)!=CornerIssue::None ||
-       !(depth>=minDepth && depth<=maxDepth)) return {};
-    const auto d=second-first;
+    if(checkCorners(first,second,head,yaw)!=CornerIssue::None) return {};
     const OVR::Vector3f towardPlayer{std::sin(yaw),0,std::cos(yaw)};
-    return Keyboard{(first+second)*.5f-towardPlayer*(depth*.5f),yaw,
-                    std::hypot(d.x,d.z)/whiteCount,depth,frontMidpoint};
+    return Keyboard{(first+second)*.5f-towardPlayer*(nominalDepth*.5f),yaw,
+                    nominalPitch,nominalDepth,frontMidpoint};
+}
+
+// Reject moving captures. A single trigger squeeze can perturb the final sample.
+struct CornerFilter {
+    std::array<OVR::Vector3f,7> points{};
+    int used=0,slot=0;
+    void clear() { used=slot=0; }
+    std::optional<OVR::Vector3f> sample(OVR::Vector3f point) {
+        points[slot]=point;
+        slot=(slot+1)%7;
+        used=std::min(7,used+1);
+        if(used<5) return {};
+        OVR::Vector3f median{};
+        for(int axis=0;axis<3;axis++) {
+            float v[7]{};
+            for(int i=0;i<used;i++) v[i]=points[i][axis];
+            std::sort(v,v+used);
+            median[axis]=v[used/2];
+        }
+        int count=0;
+        OVR::Vector3f sum{0,0,0};
+        for(int i=0;i<used;i++) if(points[i].Distance(median)<=.004f) {
+            sum+=points[i]; ++count;
+        }
+        if(count<5 || point.Distance(median)>.012f) return {};
+        return sum/float(count);
+    }
+};
+
+// One millimetre per neutral-to-deflection; yaw steps are 0.1 degree.
+struct Nudge {
+    bool armed=false;
+    int stepx=0,stepy=0;
+    bool read(float x,float y) {
+        stepx=stepy=0;
+        float travel=std::max(std::abs(x),std::abs(y));
+        if(travel<.25f) armed=true;
+        if(!armed || travel<.65f) return false;
+        armed=false;
+        if(std::abs(x)>std::abs(y)) stepx=x>0?1:-1;
+        else stepy=y>0?1:-1;
+        return true;
+    }
+};
+struct Trim {
+    Nudge move,turn;
+    int x=0,z=0,h=0,angle=0;
+    bool update(Keyboard& k,float lx,float ly,float rx,float ry) {
+        bool a=move.read(lx,ly), b=turn.read(rx,ry);
+        if(!a && !b) return false;
+        x+=move.stepx; z-=move.stepy; h+=turn.stepy; angle+=turn.stepx;
+        adjust(k,move.stepx*.001f,-move.stepy*.001f,0,0,turn.stepx*.001745329f);
+        k.center.y+=turn.stepy*.001f;
+        return true;
+    }
+};
+
+// Only an independent index finger near the front of the pressed white key.
+// A sample describes a fingertip, not the ground truth key centre.
+inline std::optional<float> indexDelta(const std::optional<OVR::Vector3f>& left,
+                                        const std::optional<OVR::Vector3f>& right,float keyX) {
+    std::optional<float> delta;
+    for(const auto& tip:{left,right}) {
+        if(!tip || !(std::abs(tip->x-keyX)<.035f && std::abs(tip->y)<.024f &&
+                     tip->z>0 && tip->z<nominalDepth*.5f+.008f)) continue;
+        if(delta) return {};
+        delta=tip->x-keyX;
+    }
+    return delta;
 }
 
 // The second point lies on the same row of key fronts and supplies yaw.
