@@ -23,11 +23,12 @@ struct MenuView {
     int first=0,count=0,selected=0;
     bool home=false,connected=false,library=false;
     int tier=-1;
+    std::string switchTo;
     std::string lessonTag;
     float shift=0;
     bool operator==(const MenuView& v) const {
         return first==v.first && count==v.count && selected==v.selected &&
-            tier==v.tier && shift==v.shift && home==v.home && library==v.library && connected==v.connected &&
+            switchTo==v.switchTo && tier==v.tier && shift==v.shift && home==v.home && library==v.library && connected==v.connected &&
             title==v.title && status==v.status && lessonTag==v.lessonTag && rows==v.rows;
     }
 };
@@ -401,7 +402,10 @@ inline void librarySurface(Drawing& d,std::vector<Caption>& labels,const MenuVie
         d.card(378,178-h*.5f-t*(376-h),5,h,2,mint);
     }
     d.box(0,-211,708,1,{205,228,255,106});
-    text("上下滑动    捏边移动",-352,-238,15,soft,false);
+    if(!menu.switchTo.empty()) {
+        d.card(-235,-238,221,45,15,navy);
+        text(menu.switchTo,-235,-238,18,mint);
+    } else text("上下滑动    捏边移动",-352,-238,15,soft,false);
     if(item.record) text("查看上次记录",0,-238,17,mint);
     text("B  返回",309,-238,17,white);
 }

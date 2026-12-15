@@ -234,7 +234,7 @@ struct Scroll {
 };
 
 struct Pointer {
-    static constexpr int Back=10000,Play=10001,Record=10002,Tier=10003;
+    static constexpr int Back=10000,Play=10001,Record=10002,Tier=10003,Shelf=10006;
     struct Box {float x=0,y=0,w=0,h=0;};
     Box box;
     float x=0,y=0,pressure=0;
@@ -256,6 +256,7 @@ struct Pointer {
             if(inside(library?Box{309,-238,106,48}:Box{269,-53-rows*38.f,104,48})) return Back;
             if(library && graded) for(int i=0;i<3;i++)
                 if(inside({-102.f+i*108,219,99,54})) return Tier+i;
+            if(library && graded && inside({-235,-238,221,45})) return Shelf;
             if(library && inside({0,-238,184,45})) return Record;
             if(library && inside({-235,-175,221,43})) return Play;
             for(int i=0;i<rows;i++) {

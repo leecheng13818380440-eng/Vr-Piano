@@ -14,6 +14,7 @@
 #include "LessonHistory.h"
 #include "StudyPath.h"
 #include "Duet.h"
+#include "RecordedLessons.h"
 #include "PianoLeap.h"
 #include "MoonPractice.h"
 #include "PerformanceScore.h"
@@ -168,11 +169,20 @@ private:
     int demoKey = -1;
     PianoLeap studySource,studyClip,duetClip;
     int studies() const { return studySource.frames.empty()?0:3; }
+    bool realShelf=true;
+    bool catalogReady() const {return !studySource.frames.empty() && !liveClip.frames.empty() && !chopinClip.frames.empty();}
+    bool realMenu() const {return realShelf && catalogReady();}
+    int shelfSuggestion() const;
     int duet=-1;
+    bool captured() const {return duet>=coordination::count;}
+    int recordedRow() const {return duet-coordination::count;}
+    const recorded::Lesson& recording() const {return recorded::list[recordedRow()];}
+    const char* duetTitle() const {return captured()?recording().title:coordination::pieces[duet].title;}
+    const char* duetGoal() const {return captured()?recording().goal:coordination::pieces[duet].goal;}
     bool duetWatch=false;
     std::string duetPath;
-    std::array<int,coordination::count> duetBest=[]{
-        std::array<int,coordination::count> scores{};
+    std::array<int,coordination::count+recorded::count> duetBest=[]{
+        std::array<int,coordination::count+recorded::count> scores{};
         scores.fill(-1);
         return scores;
     }();
@@ -224,7 +234,7 @@ private:
     int lessonRate=2;
     study::Notebook notebook;
     int pendingSpot=-1;
-    int librarySize() const {return courseCount()+(notebook.pending(lessons,ghostLesson)>=0?1:0);}
+    int librarySize() const {return realMenu()?recorded::count:courseCount()+(notebook.pending(lessons,ghostLesson)>=0?1:0);}
     practice::Review lessonReview, lastMidiReview;
     PianoMenu menu;
     HandPicker picker;
