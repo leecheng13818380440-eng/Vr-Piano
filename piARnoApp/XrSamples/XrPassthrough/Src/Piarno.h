@@ -249,7 +249,7 @@ private:
     alignkeys::CornerFilter cornerFilter;
     alignkeys::Trim cornerTrim;
     handinput::Window trimWindow;
-    handinput::FloatingBar tools,homeTools;
+    handinput::FloatingBar tools,homeTools,palmTools;
     handinput::FloatingBar::Action updateBar(float dt,bool active);
     void renderBar();
     void freeControl(handinput::FloatingBar::Action action);

@@ -57,12 +57,28 @@ static constexpr float layerScale=.66f, layerY=.136f, dockY=-.144f;
     bool armed=false,pinched=false,near=false;
     float y=0,x=0,v=0;
     double quiet=0;
+    float missing=0;
+    // During a short occlusion hold the panel still. Rebase when tracking
+    // resumes, never integrate a jump from the last observed fingertip.
+    Point dragPoint(const Point (&tips)[2],Window& panel,const OVR::Matrix4f& rotation) const {
+        if(held!=Move || owner<0 || !tips[owner] || missing>0) return {};
+        V p=*tips[owner];
+        if(!pinched)p.z=0;
+        return panel.center+rotation.Transform(p);
+    }
     V origin{};
     V shift{};
-    void release() {owner=-1;armed=near=pinched=false;held=hover=None;pose.drag=false;}
+    void release() {missing=0;owner=-1;armed=near=pinched=false;held=hover=None;pose.drag=false;}
     void setup(int next,float top) {
         if(page!=next) {
+            const auto previous=pose;
+            const auto anchor=origin;
             *this={};page=next;pose.distance=.48f;pose.elevation=-.105f;
+            if(previous.valid && previous.moved) {
+                pose.adopt(previous);
+                origin=anchor;
+                shift=pose.center-origin;
+            }
         }
         if(y!=top){release();y=top;}
         count=0;
@@ -91,10 +107,16 @@ static constexpr float layerScale=.66f, layerY=.136f, dockY=-.144f;
         near=false;
         if(held==Move) {
             const auto& p=tips[owner];
-            if(!p || (pinched?(pinch[owner]<0 || pinch[owner]>.045f):p->z>.042f || p->z<-.13f)) {
+            if(!p || (pinched && pinch[owner]<0)){
+                missing+=dt;
+                if(missing<=.11f){near=true;return None;}
+                release();quiet=.16;return None;
+            }
+            missing=0;
+            if(pinched?pinch[owner]>.045f:p->z>.055f || p->z<-.15f) {
                 release();quiet=.18;return None;
             }
-            near=true;
+            near=true;x=p->x;v=p->y;
             return None;
         }
         int best=-1;
@@ -113,7 +135,8 @@ static constexpr float layerScale=.66f, layerY=.136f, dockY=-.144f;
         if(quiet>0)return None;
         if(p.z>.026f){held=None;armed=true;}
         const bool grab=hover==Move && pinch[best]>=0 && pinch[best]<.028f && std::abs(p.z)<.055f;
-        if(!held && (grab || (armed && p.z<=.016f))) {
+        const bool touchMove=hover==Move && p.z>=-.035f && p.z<=.020f;
+        if(!held && (grab || touchMove || (armed && p.z<=.016f))) {
             armed=false;held=hover;pinched=grab;
             quiet=.14;
             return held;

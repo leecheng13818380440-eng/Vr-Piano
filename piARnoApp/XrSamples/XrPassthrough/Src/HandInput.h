@@ -80,6 +80,17 @@ struct Window {
     V center{0,0,-1},rotation{0,0,0},grab{0,0,0},goal{0,0,-1};
     bool valid=false,drag=false,returning=false;
     double away=0;
+    V dragForward{0,0,-1},dragEye{0,0,0};
+    bool moved=false;
+    float settle=0;
+    // A touch moves in the original panel plane, even while the user looks
+    // down or follows their hand with their head.
+    void adopt(const Window& other) {
+        *this=other;
+        drag=returning=false;
+        goal=center;
+        away=0;
+    }
     float distance=.54f, elevation=-.11f;
     void face(V eye) {
         V d=center-eye;
@@ -87,32 +98,56 @@ struct Window {
     }
     bool update(V eye,V look,bool reset,bool home,Point midpoint,float sx,float sy,float dt,bool single=false) {
         const float horizontal=std::hypot(look.x,look.z);
-        if(horizontal<.15f) {drag=false;return false;}
-        V forward{look.x/horizontal,0,look.z/horizontal};
+        if(horizontal<.15f && !(valid && home && midpoint && !reset)) {drag=false;return false;}
+        V forward=horizontal<.15f?V{-std::sin(rotation.y),0,-std::cos(rotation.y)}:
+            V{look.x/horizontal,0,look.z/horizontal};
+        if(drag && midpoint && !reset) forward=dragForward;
         V right{-forward.z,0,forward.x};
         const V target=eye+forward*distance+V{0,elevation,0};
         if(reset || !valid) {
-            center=goal=target;valid=true;drag=returning=false;away=0;
+            center=goal=target;valid=true;drag=returning=moved=false;away=settle=0;
             face(eye);
         }
         V d=center-eye;
         const bool stick=home && std::max(std::abs(sx),std::abs(sy))>.3f;
         if(home && (midpoint || stick)) {
             if(midpoint) {
-                if(!drag) grab=*midpoint;
-                else if(grab.Distance(*midpoint)<.10f) goal+=(*midpoint-grab)*(single?1.f:1.6f);
+                if(!drag) {
+                    grab=*midpoint;
+                    goal=center;
+                    dragForward=forward;
+                    dragEye=eye;
+                } else if(grab.Distance(*midpoint)<std::clamp(.065f+2.f*dt,.09f,.18f)) {
+                    goal+=(*midpoint-grab)*(single?1.f:1.6f);
+                }
                 grab=*midpoint;
             } else goal+=(right*sx+V{0,sy,0})*(.43f*dt);
             drag=bool(midpoint);
-            V g=goal-eye;
+            const V pivot=drag?dragEye:eye;
+            V g=goal-pivot;
             distance=std::clamp(g.Dot(forward),.43f,1.42f);
             elevation=std::clamp(g.y,-.36f,.24f);
-            goal=eye+forward*distance+right*std::clamp(g.Dot(right),-.55f,.55f)+V{0,elevation,0};
-            center+=(goal-center)*(1-std::exp(-23*dt));
-            face(eye);away=0;returning=false;
+            goal=pivot+forward*distance+right*std::clamp(g.Dot(right),-.55f,.55f)+V{0,elevation,0};
+            // Filter millimetre jitter more heavily than intentional motion.
+            const float gap=goal.Distance(center);
+            const float response=14.f+48.f*std::clamp((gap-.001f)/.017f,0.f,1.f);
+            center+=(goal-center)*(1-std::exp(-response*std::clamp(dt,0.f,.05f)));
+            moved=true;
+            if(drag) settle=.32f;
+            else face(eye);
+            away=0;returning=false;
             return true;
         }
         drag=false;
+        if(settle>0 && !returning){
+            V old=rotation;
+            face(eye);
+            float t=1-std::exp(-16.f*dt);
+            float yaw=rotation.y-old.y;
+            rotation.y=old.y+t*std::atan2(std::sin(yaw),std::cos(yaw));
+            rotation.x=old.x+t*(rotation.x-old.x);
+            settle-=dt;
+        }
         // Ignore glances down at the piano. Reposition only after turning away.
         float range=std::hypot(d.x,d.z);
         bool far=range<.33f || range>1.8f || std::abs(d.y)>.65f ||
