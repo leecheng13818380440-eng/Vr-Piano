@@ -14,8 +14,109 @@ class RecitalSkin {
         const int16_t* xyz=nullptr;
     } hands[2];
     std::vector<V> positions, normals;
+// M81A v1. Neutral pose, then thumb through little finger contacts.
+    // All mesh samples share the recorded topology. Move each to a common
+    // keyboard frame before blending so the original piece cannot shift keys.
+    static constexpr int tip[]={745,317,444,556,673};
+    static constexpr int neutral[]={2539,14240};
+    static constexpr int strike[][5]={{11885,7900,6920,2124,7886},{7993,7979,12870,8024,9935}};
+    using Weights=std::array<float,5>;
+    struct Bank {
+        std::vector<Weights> influence;
+        std::vector<V> rest,action[5][6];
+    } bank[2];
+
+    static V key(int h,int f) {
+        constexpr float depth[]={.055f,.036f,.029f,.036f,.051f};
+        return {(h?1.f:-1.f)*.0236f*f,.016f,depth[f]};
+    }
+    void prepare(int h) {
+        auto& b=bank[h];
+        if(!b.rest.empty()) return;
+        auto& hand=hands[h];
+        auto sample=[&](int frame,int i){
+            auto p=hand.xyz+3*(count*frame+i);
+            return V{float(p[0]),float(p[1]),float(p[2])}*.0001f;
+        };
+        // Smooth deformation across the webs, keeping the fingertip pads fixed.
+        b.influence.resize(count);
+        for(int i=0;i<int(count);++i) {
+            int f=chopin::digits[h][i]-'1';
+            if(f<0 || f>=5) continue;
+            float d=(sample(neutral[h],i)-sample(neutral[h],tip[f])).Length();
+            float t=std::clamp((.083f-d)/.068f,0.f,1.f);
+            b.influence[i][f]=t*t*(3-2*t);
+        }
+        std::vector<Weights> sums(count);
+        std::vector<int> degree(count);
+        for(auto i:hand.triangles) ++degree[i];
+        for(int pass=0;pass<10;++pass) {
+            std::fill(sums.begin(),sums.end(),Weights{});
+            for(int i=0;i<int(indices);i+=3) for(int j=0;j<3;j++){
+                auto a=hand.triangles[i+j],c=hand.triangles[i+(j+1)%3];
+                for(int f=0;f<5;++f) {
+                    sums[a][f]+=b.influence[c][f];
+                    sums[c][f]+=b.influence[a][f];
+                }
+            }
+            for(int i=0;i<int(count);++i) if(degree[i])
+                for(int f=0;f<5;++f)
+                    b.influence[i][f]=.5f*b.influence[i][f]+.25f*sums[i][f]/degree[i];
+            for(int f=0;f<5;++f) {b.influence[tip[f]]={};b.influence[tip[f]][f]=1;}
+        }
+        auto align=[&](std::vector<V>& out,int frame) {
+            V shift{0,0,0},fix[5];
+            for(int f=0;f<5;++f) {
+                fix[f]=key(h,f)-sample(frame,tip[f]);
+                shift+=fix[f]*.2f;
+            }
+            shift.y*=.32f;
+            out.resize(count);
+            for(int i=0;i<int(count);++i) {
+                V v=sample(frame,i)+shift;
+                for(int f=0;f<5;++f) v+=(fix[f]-shift)*b.influence[i][f];
+                out[i]=v;
+            }
+        };
+        align(b.rest,neutral[h]);
+        for(int f=0;f<5;++f) for(int j=0;j<6;++j)
+            align(b.action[f][j],strike[h][f]-5+j);
+    }
+
+    void adapt(int h,const V* joints,const OVR::Matrix4f& model) {
+        prepare(h);
+        auto& b=bank[h];
+        const V origin=joints[15]-key(h,2);
+        V base{origin.x,0,0},offset[5];
+        float amount[5],total=0;
+        int frame[5];
+        for(int f=0;f<5;f++){
+            V contact=joints[5*(f+1)];
+            float y=f==0?.005f:.003f;
+            float t=std::clamp(1.f-(contact.y-y)/.018f,0.f,1.f);
+            amount[f]=t;
+            total+=t;
+            frame[f]=std::min(4,int(5*t));
+            offset[f]=contact-base-key(h,f);
+        }
+        for(int i=0;i<int(count);++i) {
+            V point=base+b.rest[i];
+            for(int f=0;f<5;++f) {
+                point+=offset[f]*b.influence[i][f];
+                if(amount[f]<=0) continue;
+                int k=frame[f];
+                const auto& a=b.action[f][k][i];
+                const auto& next=b.action[f][k+1][i];
+                point+=(a+(next-a)*(5*amount[f]-k)-b.rest[i])*(.62f*amount[f]/std::max(1.f,total));
+            }
+            point.y=std::max(.0005f,point.y);
+            positions[i]=model.Transform(point);
+            normals[i]={0,0,0};
+        }
+    }
 public:
     bool load(const void* bytes,size_t length,size_t samples=360) {
+        for(auto& b:bank) b={};
         frames=samples;
         if(!bytes || !frames || length!=4*(indices+frames*count*3)) return false;
         auto* p=static_cast<const uint8_t*>(bytes);
@@ -34,15 +135,16 @@ public:
     }
 
     bool draw(HandSurface& mesh,int side,double cursor,const OVR::Matrix4f& model,V eye,unsigned pressed=0,
-              const std::array<float,5>& approach={}) {
-        if(positions.empty()) return false;
+              const std::array<float,5>& approach={},const V* targets=nullptr) {
+        if(positions.empty() || (targets && frames!=16309)) return false;
         const auto& hand=hands[side];
         const double time=std::clamp(cursor,0.,double(frames-1));
         size_t frame=size_t(time);
         const float blend=float(time-frame);
         const auto* a=hand.xyz+frame*count*3;
         const auto* b=frame+1<frames ? a+count*3 : a;
-        for(size_t i=0;i<count;++i) {
+        if(targets) adapt(side,targets,model);
+        else for(size_t i=0;i<count;++i) {
             V point;
             for(int j=0;j<3;++j) {
                 int k=int(3*i)+j;
@@ -62,7 +164,6 @@ public:
         }
         // Same topology and fingertip landmarks as BakeContacts.py. Restrict
         // the falloff to the labelled finger so a crossing cannot light its neighbour.
-        constexpr int tip[]={745,317,444,556,673};
         const V tint=side==0 ? V{248,173,204} : V{119,192,252};
         const V accent=side==0 ? V{255,40,121}:V{0,105,255};
         const V light=V{-.46f,.83f,-.31f}.Normalized();

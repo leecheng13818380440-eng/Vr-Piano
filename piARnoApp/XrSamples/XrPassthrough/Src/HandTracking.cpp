@@ -242,12 +242,18 @@ void HandTracking::drawGloves(Geometry& mesh,int cap,float intensity,int sides) 
 void HandTracking::renderSurface(Geometry& mesh) {
     surface.clear();
     vec3 p[XR_HAND_JOINT_COUNT_EXT]{};
-    bool tracked[XR_HAND_JOINT_COUNT_EXT]{};
     if (recital) {
         if (!trailLength || (practiceBones && !blend.guide.percent)) return;
         for (int h=0;h<2;++h) {
             if (!(teacherMask & (1<<h))) continue;
-            if (!simulated && (study105 ? studySkin : liveMoon ? moonSkin : skin).draw(surface,h,skinTime,skinModel,eye,pressedDigits[h],fingerLight[h]))
+            bool drawn=false;
+            if(simulated) {
+                const auto local=skinModel.Inverted();
+                for(int j=0;j<26;++j) p[j]=local.Transform(performance[h][j]);
+                drawn=moonSkin.draw(surface,h,0,skinModel,eye,pressedDigits[h],fingerLight[h],p);
+            } else drawn=(study105 ? studySkin : liveMoon ? moonSkin : skin).draw(
+                surface,h,skinTime,skinModel,eye,pressedDigits[h],fingerLight[h]);
+            if(drawn)
                 surface.wristPath(trail[h],trailLength,h==0);
             else
                 surface.recital(performance[h],trail[h],trailLength,eye,h==0,pressedDigits[h]);
@@ -255,12 +261,12 @@ void HandTracking::renderSurface(Geometry& mesh) {
     }
     if (!recital && demo.side) {
         demo.pose(p, spacing);
-        for (auto& v : p) v = demoTransform.Transform(v);
-        for (auto& ok : tracked) ok = true;
-        if (lesson) {
-            if (blend.guide.percent)
-                surface.recital(p,nullptr,0,eye,demo.side==2,demo.finger ? 1u<<(demo.finger-1) : 0u);
-        } else surface.add(p, tracked, demo.side==2, demo.finger, true);
+        if(lesson && !blend.guide.percent) return;
+        unsigned mask=demo.finger ? 1u<<(demo.finger-1) : 0u;
+        if(!moonSkin.draw(surface,demo.side==2?0:1,0,demoTransform,eye,mask,{},p)) {
+            for(auto& v:p) v=demoTransform.Transform(v);
+            surface.recital(p,nullptr,0,eye,demo.side==2,mask);
+        }
     }
     if (surface.indices.empty()) return;
     if(practiceBones) {

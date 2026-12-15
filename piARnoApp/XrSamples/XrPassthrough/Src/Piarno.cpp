@@ -2291,7 +2291,7 @@ void Piarno::renderGhost() {
             if(beat.t>=0) status="合拍 "+std::to_string(beat.onTime)+"    偏早 "+std::to_string(beat.early)+
                 "    偏晚 "+std::to_string(beat.late)+"    漏音 "+std::to_string(beat.miss);
         }
-        const std::string mode=ghostLesson.timed()?"80 BPM":ghostLesson.reading()?"看谱":ghostLesson.drilling()?"错句练习":phase==ghost::Phase::Watch?(engine->hands.recital?"真人慢放":"示范"):ghostLesson.strict()?"严格跟弹":"跟弹";
+        const std::string mode=ghostLesson.timed()?"80 BPM":ghostLesson.reading()?"看谱":ghostLesson.drilling()?"错句练习":phase==ghost::Phase::Watch?(engine->hands.recital?"真人慢放":"动作适配"):ghostLesson.strict()?"严格跟弹":"跟弹";
         if(lessonPaused && ghostLesson.pulse()) status="已暂停    A 继续    跟弹重新数拍";
         const std::string help=guided && !(lessonPaused && ghostLesson.pulse())?(phase==ghost::Phase::Watch?"    Y 跳过示范    A 暂停":"    A 暂停"):"";
         renderScore(lessonScore,now,mode+"    "+cue,status+help+"    B 返回",true,feedbackColor);
@@ -2796,7 +2796,7 @@ void Piarno::renderLeap() {
                     moonPractice.wrong>=0?color{255,190,108,255}:color{135,242,220,255});
         return;
     }
-    const std::string title=duetWatch?std::string(coordination::pieces[duet].title)+"    先看示范":
+    const std::string title=duetWatch?std::string(coordination::pieces[duet].title)+"    动作适配示范":
         leap==&studyClip?std::string("真人    ")+coordination::studies[menu.studyRow]:liveMoon()?"月光    真人双手":moonActive?"月光    模拟指法":"肖邦    真人双手";
     auto clock=[](int seconds) {
         return std::to_string(seconds/60)+(seconds%60<10?":0":":")+std::to_string(seconds%60);
