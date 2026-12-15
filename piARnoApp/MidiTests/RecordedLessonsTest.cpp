@@ -22,7 +22,25 @@ int main(int argc,char** argv){
     assert(ptr.locate(false,true,0,5,true)==ptr.Shelf);
     assert(ptr.locate(false,true,0,5,false)==-1);
     using namespace recorded;
+    static_assert(recorded::count==24);
+    constexpr int groups[]={3,3,3,3,3,3,4,4,6,8,7,10,2,2,6,6,6,11,7,4,12,7,12,16};
+    std::array<int,2*recorded::count+3> scores;
+    scores.fill(-1);
+    assert(suggest(scores,3)==0);
+    assert(slot(4)==0 && slot(1)==1 && slot(23)==17);
+    std::bitset<2*recorded::count> slots;
     for(int i=0;i<recorded::count;++i){
+        assert(!slots.test(slot(i)) && !slots.test(slot(i,true)));
+        slots.set(slot(i)); slots.set(slot(i,true));
+        scores[3+slot(i)]=100;
+        if(i==3){
+            assert(suggest(scores,3)==0);
+            for(int j=0;j<4;j++) scores[3+slot(j,true)]=80;
+            scores[3+slot(2,true)]=79;
+            assert(suggest(scores,3)==2);
+            scores[3+slot(2,true)]=80;
+            assert(suggest(scores,3)==4);
+        }
         auto l=list[i];
         assert(firstRow(tier(i))<=i && i<firstRow(tier(i)+1));
         auto& src=l.source==Study105?study:l.source==Moon81?moon:chopin;
@@ -50,7 +68,24 @@ int main(int argc,char** argv){
         MoonPractice p;
         p.start(clip);
         std::cout<<i+1<<" notes="<<notes<<" groups="<<p.count()<<std::endl;
-        assert(p.enabled && p.count()>=2);
+        assert(p.enabled && p.count()==size_t(groups[i]));
+        if(i<3){
+            for(int j=0;j<3;j++){
+                assert(p.target().count()==size_t(i==2?2:1));
+                int delta=j*2;
+                if(i!=1) assert(p.target()[48+delta]);
+                if(i!=0) assert(p.target()[36+delta]);
+                clip.cursor=p.stop();
+                std::vector<practice::Change> keys;
+                for(int k=28;k<=100;k++) if(p.target()[k]) keys.push_back({k,true});
+                p.update(clip,.01,true,false,keys);
+                for(auto& key:keys) key={key.note,false};
+                p.update(clip,.01,true,false,keys);
+            }
+            assert(p.done());
+            p.restart(clip);
+            assert(p.completed()==0 && p.review.clean==0);
+        }
         for(size_t g=0;g<p.count();g++){
             clip.cursor=p.stop();
             std::vector<practice::Change> down,up;
