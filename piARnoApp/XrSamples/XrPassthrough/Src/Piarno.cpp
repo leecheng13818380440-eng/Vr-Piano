@@ -841,7 +841,7 @@ void Piarno::update() {
             beginIntroLesson();
             leap->rate=rate;
         } else if (focused && playEdge && !flipEdge) {
-            if (!placed) { introPage=IntroPage::Align; startCalibration(); }
+            if (!recitalReady()) { alignOnly=false; introPage=IntroPage::Align; startCalibration(); }
             else {
                 if (moonPractice.enabled && moonPractice.done()) {
                     recall=independent;
@@ -851,7 +851,7 @@ void Piarno::update() {
                 }
                 else if (leap->gap()) leap->cursor=0;
                 else leap->paused=!leap->paused;
-                log(std::string(duet>=0?"Duet":leap==&studyClip?"Study105":moonPractice.enabled?"Moon practice":liveMoon()?"Moon81":moonActive?"Moonlight":"Chopin")+(leap->paused?" paused":" playing"));
+                log(std::string(duet>=0?"Duet":leap==&studyClip?"Study105":moonPractice.enabled?"Moon practice":liveMoon()?"Live performance":moonActive?"Moonlight":"Chopin")+(leap->paused?" paused":" playing"));
             }
         }
         const bool sideways=panelInput && std::abs(scene->rightStick.x)>std::abs(scene->rightStick.y);
@@ -969,9 +969,9 @@ void Piarno::update() {
     tracking.practiceBones=tracking.lesson || ((moonPractice.enabled || duetWatch) && introPage==IntroPage::Leap);
     tracking.eye=scene->headPosition;
     if (introPage==IntroPage::Leap) {
-        if(moonPractice.enabled && (!focused || aligning || !placed))
+        if(moonPractice.enabled && (!focused || aligning || !recitalReady()))
             moonPractice.resetInput();
-        if (placed && focused && !aligning && !palm.open && !tools.grid) {
+        if (recitalReady() && focused && !aligning && !palm.open && !tools.grid) {
             if(duetWatch && leap->gap() && !leap->paused) {
                 dock={};
                 duetWatch=false;
@@ -1009,7 +1009,7 @@ void Piarno::update() {
                 const int first=leap->cursor<before ? (dock.looping()?dock.a:0) : int(before);
                 for(int i=first;i<=leap->index();++i) engine->sound.chord(leap->frames[i].keys);
             }
-            if (leap->cursor<before) log(leap==&studyClip?"Study105 replay":liveMoon()?"Moon81 replay":moonActive?"Moonlight replay":"Chopin wrist study replay");
+            if (leap->cursor<before) log(leap==&studyClip?"Study105 replay":liveMoon()?"Live performance replay":moonActive?"Moonlight replay":"Chopin wrist study replay");
             tracking.recital=true;
             tracking.trailLength=0;
             if (!leap->gap()) {
@@ -1080,7 +1080,7 @@ void Piarno::update() {
     auto& sound=engine->sound;
     if (!focused || aligning || palm.open || tools.grid) sound.mute();
     else if (introPage==IntroPage::Leap) {
-        if (moonPractice.enabled || !placed || leap->paused || leap->gap()) sound.mute();
+        if (moonPractice.enabled || !recitalReady() || aligning || leap->paused || leap->gap()) sound.mute();
     } else if (ghostLesson.active()) {
         const auto* target=ghostLesson.target();
         if (!lessonPaused && keyboardAligned && target && ghostLesson.phase()==ghost::Phase::Watch)
@@ -1225,12 +1225,17 @@ void Piarno::showIntroHome() {
 void Piarno::beginIntroLesson() {
     dock={};
     if (wantLeap && !leap->frames.empty()) {
-        if (!keyboardAligned && scene->headValid &&
-            alignkeys::view(scene->headForward.x,scene->headForward.z,pianoScene.rot.y)) {
-            const float yaw=pianoScene.rot.y;
-            pianoScene.pos=scene->headPosition-vec3{.52f*std::sin(yaw),.37f,.52f*std::cos(yaw)};
-            placed=true;
+        // A keyboard placed relative to the headset is only a preview.
+        // Keep the selected recording and mode pending until calibration confirms.
+        if (!recitalReady()) {
+            alignOnly=false;
+            introPage=IntroPage::Align;
+            log("Recital pending alignment piece="+std::to_string(liveMoon()?currentWork().id:0));
+            startCalibration();
+            return;
         }
+        log("Recital aligned piece="+std::to_string(liveMoon()?currentWork().id:0)
+            +" pitchMm="+std::to_string(pianoScene.scl.x*widthWhite*1000.f));
         introPage=IntroPage::Leap;
         isPaused=true;
         demoKey=-1;
@@ -1255,7 +1260,7 @@ void Piarno::beginIntroLesson() {
             log("Moon practice part="+std::to_string(part)+" resumed="+std::to_string(moonPractice.completed()));
             log("Moon practice groups="+std::to_string(moonPractice.count()));
         } else if(moonActive || liveMoon()) leap->rate=2;
-        log(moonPractice.enabled?"Moon practice started":liveMoon()?"Moon81 started":moonActive?"Moonlight started":"Chopin wrist study started");
+        log(moonPractice.enabled?"Moon practice started":liveMoon()?"Live performance started":moonActive?"Moonlight started":"Chopin wrist study started");
         return;
     }
     introPage = IntroPage::Lesson;
@@ -1792,14 +1797,14 @@ void Piarno::renderIntroHome() {
                 name=item==0?"肖邦    第二奏鸣曲片段":item==1?"月光    模拟指法":coordination::studies[item-2];
                 detail=item==0?"真人示范    左手跳跃与换位":item==1?"德彪西    开头 25 秒":coordination::look[item-2];
                 cover=item==0?1:item==1?0:4;
-                verb="观看";
+                verb=recitalReady()?"观看":"对齐";
             }
         } else if(shows && menu.work>=0) {
             cover=menu.piece()==0?0:menu.piece()==3?4:1;
             if(!i){
                 name="真人示范";
                 detail=currentWork().detail;
-                verb="观看";
+                verb=recitalReady()?"观看":"对齐";
             } else {
                 auto mode=progressForWork().partAt(i-1);
                 int total=totals[menu.piece()][mode];
@@ -1813,7 +1818,7 @@ void Piarno::renderIntroHome() {
         } else if(shows || (home && i==0)) {
             name=showIndex<0?coordination::studies[i]:showIndex==1?"肖邦    真人示范":"月光";
             detail=showIndex<0?coordination::look[i]:showIndex==0?"演示未载入":showIndex==1?"左手跳跃与换位":"模拟指法";
-            verb="观看";
+            verb=recitalReady()?"观看":"对齐";
         } else if(home) {
             if(i==1) {name=realMenu()?"真人课程":"分级课程";verb="选课";icon=1;}
             if(i==2) {name="名曲研习";verb="选择";icon=2;}
@@ -1961,7 +1966,7 @@ void Piarno::renderCalibration() {
     const color saved{65, 230, 255, 255};
     const bool blackKeys = calibrationMethod == CalibrationMethod::BlackKeys;
     const bool guided = introPage == IntroPage::Align || calibrationMethod==CalibrationMethod::Corners;
-    const auto back = guided && blackKeys ? std::string("X 重来    Y 两端对齐    B 返回") : std::string(alignOnly ? "对齐琴键" : duet>=0 ? duetTitle() : moonPractice.enabled ? MoonParts::name(part) : wantLeap ? "幽灵手演示" : lessonName(introExercise)) + "     B 返回首页";
+    const auto back = guided && blackKeys ? std::string("X 重来    Y 两端对齐    B 返回") : std::string(alignOnly ? "对齐琴键" : duet>=0 ? duetTitle() : moonPractice.enabled ? MoonParts::name(part) : wantLeap ? (liveMoon()?currentWork().title:"幽灵手演示") : lessonName(introExercise)) + "     B 返回首页";
     const auto guide = [&](const alignkeys::Keyboard& keyboard) {
         const auto model = translate(keyboard.center) * rotate({0, keyboard.yaw, 0})
             * scale({keyboard.pitch / widthWhite, 1, keyboard.depth / heightWhite});
@@ -2772,7 +2777,7 @@ void Piarno::renderDock() {
 }
 
 void Piarno::renderLeap() {
-    if (!placed) {
+    if (!recitalReady()) {
         renderPanel("真人双手示范",{"需要重新对齐琴键"},"A 对齐    B 返回首页");
         return;
     }
@@ -2918,7 +2923,7 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
     const bool layers=!grid && !recall && page>=6 && paused && !fit && ((lesson && !ghostLesson.pulse()) ||
         (performance && moonPractice.enabled));
     tools.setup(page,grid?.145f:trim?(trimExpanded?.172f:.123f):helpOpen?.244f:page<=5?.155f:
-        (fit || (performance && (recall || !placed)))?.155f:B::barY);
+        (fit || (performance && (recall || !recitalReady())))?.155f:B::barY);
     tools.grid=grid;tools.layers=layers;
     if(!layers)tools.clearLayer();
     if(grid) {
@@ -3141,7 +3146,7 @@ void Piarno::renderContent() {
     }
     if (introPage==IntroPage::Leap) {
         renderLeap();
-        if(!recall && placed && !leap->gap() && picker.preview<0 && (!moonPractice.enabled || !moonPractice.done())) renderDock();
+        if(!recall && recitalReady() && !leap->gap() && picker.preview<0 && (!moonPractice.enabled || !moonPractice.done())) renderDock();
         return;
     }
     if (ghostLesson.active()) {

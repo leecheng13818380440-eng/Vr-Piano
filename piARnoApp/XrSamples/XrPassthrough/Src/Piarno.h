@@ -291,6 +291,7 @@ private:
     bool calibrationTriggerArmed = false;
     bool visibilityStickCentered = false;
     bool keyboardAligned = false;
+    bool recitalReady() const {return placed && keyboardAligned;}
     bool isPaused = true;
     bool placed=false, prevA=false, prevB=false;
     bool xArmed=false;
