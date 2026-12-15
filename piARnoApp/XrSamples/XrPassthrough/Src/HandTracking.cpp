@@ -252,7 +252,7 @@ void HandTracking::renderSurface(Geometry& mesh) {
                 for(int j=0;j<26;++j) p[j]=local.Transform(performance[h][j]);
                 drawn=moonSkin.draw(surface,h,0,skinModel,eye,pressedDigits[h],fingerLight[h],p);
             } else if(piece) {
-                drawn=pieces[piece-1].draw(surface,h,skinTime/3.,skinModel,eye,pressedDigits[h],fingerLight[h]);
+                drawn=pieces[piece-1].draw(surface,h,piece>=5?skinTime:skinTime/3.,skinModel,eye,pressedDigits[h],fingerLight[h]);
             } else drawn=(study105 ? studySkin : liveMoon ? moonSkin : skin).draw(
                 surface,h,skinTime,skinModel,eye,pressedDigits[h],fingerLight[h]);
             if(drawn)

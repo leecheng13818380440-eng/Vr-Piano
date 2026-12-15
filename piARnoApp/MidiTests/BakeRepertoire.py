@@ -15,9 +15,16 @@ def blocks(path):
             if op.name == 'BINBYTES' and len(value) > 1000]
 
 
+# Pad each lesson with real approach and release frames.
+STUDIES = {106: (3180, 3290), 23: (42, 595), 107: (4854, 4960)}
+
+
 def convert(root, piece):
     keys, = blocks(root / f'keys{piece}.bin')
-    keys = np.frombuffer(keys, '<f4' if piece in (82, 90) else '<f8').reshape(-1, 88)
+    keys = np.frombuffer(keys, '<f4' if piece in (82, 90, 107) else '<f8').reshape(-1, 88)
+    clip = slice(*STUDIES.get(piece, (0, len(keys))))
+    stride = 1 if piece in STUDIES else 3
+    keys = keys[clip]
     n = len(keys)
     assert 0 < n < 30000 and np.isin(keys, [0, 1]).all()
     motion = blocks(root / f'motion{piece}.bin')
@@ -30,17 +37,19 @@ def convert(root, piece):
         out.seek(12 + n * 400)
         for side, raw in enumerate([motion[4], motion[9]]):
             topology = faces[['left_faces', 'right_faces'][side]]
-            v = np.frombuffer(raw, '<f4').reshape(n, 778, 3)[:, :, [1, 2, 0]].copy()
+            v = np.frombuffer(raw, '<f4').reshape(-1, 778, 3)[:][:, :, [1, 2, 0]].copy()
             v[:, :, 0] = (v[:, :, 0] - .556371) * (.0236 * 7 / .1654935)
             v[:, :, 1] += .000823
             z = v[:, :, 2] - .069981
             v[:, :, 2] = z - np.clip(z / .0775, -1, 1) * .0095
             v[1:-1] = .2*v[:-2] + .6*v[1:-1] + .2*v[2:]
+            # Estimate neighbourhoods from diverse poses, then retain only the verified window.
+            poses[:, side] = landmarks(v, topology)[clip]
+            v = v[clip]
             assert np.isfinite(v).all() and abs(v).max() < 1
-            poses[:, side] = landmarks(v, topology)
             # Retain full-rate contacts. Interpolate the heavier mesh at runtime.
             for start in range(0, n, 900):
-                p, t = bake(v[start:start+900:3], np.asarray(topology))
+                p, t = bake(v[start:start+900:stride], np.asarray(topology))
                 y = p[:, :, 1]
                 y[:] = .0004 + np.logaddexp(0, (y-.001)/.002)*.002
                 assert p.shape[1:] == (2380, 3) and t.shape == (4742, 3)

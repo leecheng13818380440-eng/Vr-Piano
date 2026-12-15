@@ -1,6 +1,7 @@
 #include "../XrSamples/XrPassthrough/Src/RecordedLessons.h"
 #include "../XrSamples/XrPassthrough/Src/MoonPractice.h"
 #include "../XrSamples/XrPassthrough/Src/HandInput.h"
+#include "../XrSamples/XrPassthrough/Src/Repertoire.h"
 #include <cassert>
 #include <iostream>
 #include <fstream>
@@ -12,7 +13,15 @@ std::string read(const char* name,size_t bytes){
     return s;
 }
 int main(int argc,char** argv){
-    assert(argc==4);
+    assert(argc==5);
+    PianoLeap studies[repertoire::count];
+    for(int i=repertoire::firstStudy;i<repertoire::count;i++){
+        auto path=std::string(argv[4])+"/piece"+std::to_string(repertoire::list[i].id)+".bin";
+        auto data=read(path.c_str(),repertoire::header(i));
+        assert(repertoire::decode(studies[i],i,data.data(),data.size()));
+        std::ifstream f(path,std::ios::ate|std::ios::binary);
+        assert(size_t(f.tellg())==data.size()+4*(4742*3+repertoire::samples(i)*2380*3));
+    }
     PianoLeap study,moon,chopin;
     auto a=read(argv[1],PianoLeap::studyHeader),b=read(argv[2],PianoLeap::moonHeader);
     assert(study.loadStudy(a.data(),a.size()) && moon.loadMoon(b.data(),b.size()));
@@ -22,12 +31,12 @@ int main(int argc,char** argv){
     assert(ptr.locate(false,true,0,5,true)==ptr.Shelf);
     assert(ptr.locate(false,true,0,5,false)==-1);
     using namespace recorded;
-    static_assert(recorded::count==24);
-    constexpr int groups[]={3,3,3,3,3,3,4,4,6,8,7,10,2,2,6,6,6,11,7,4,12,7,12,16};
+    static_assert(recorded::count==44);
+    constexpr int groups[]={3,3,3,3,5,5,5,9,3,3,4,4,6,8,7,10,5,5,5,5,2,2,6,6,6,4,11,11,4,7,7,7,4,2,4,4,4,8,8,4,12,7,12,16};
     std::array<int,2*recorded::count+3> scores;
     scores.fill(-1);
     assert(suggest(scores,3)==0);
-    assert(slot(4)==0 && slot(1)==1 && slot(23)==17);
+    assert(slot(8)==0 && slot(1)==1 && slot(43)==17 && slot(43,true)==41);
     std::bitset<2*recorded::count> slots;
     for(int i=0;i<recorded::count;++i){
         assert(!slots.test(slot(i)) && !slots.test(slot(i,true)));
@@ -43,9 +52,30 @@ int main(int argc,char** argv){
         }
         auto l=list[i];
         assert(firstRow(tier(i))<=i && i<firstRow(tier(i)+1));
-        auto& src=l.source==Study105?study:l.source==Moon81?moon:chopin;
+        assert(bridge(i)<i);
+        if(l.slot<24) assert(slot(i)==l.slot && slot(i,true)==24+l.slot);
+        else assert(slot(i)>=48 && slot(i,true)>=48);
+        auto& src=asset(l.source)?studies[asset(l.source)]:l.source==Study105?study:l.source==Moon81?moon:chopin;
         PianoLeap clip;
         assert(extract(clip,src,l));
+        // The warm-ups must reconstruct the actual combined phrase without
+        // changing even one note, including the offset between the hands.
+        for(auto pair: {std::array<int,3>{0,1,2},{4,5,6},{16,17,18},{21,22,23},
+                        {25,26,27},{29,30,31},{32,34,35}}){
+            if(i!=pair[2]) continue;
+            PianoLeap hands[2];
+            for(int h=0;h<2;h++) assert(extract(hands[h],src,list[pair[h]]));
+            for(int frame=l.first;frame<=l.last;frame++){
+                std::bitset<128> combined;
+                for(int h=0;h<2;h++){
+                    auto& one=list[pair[h]];
+                    int index=frame-offset(one);
+                    if(index>=0 && index<int(hands[h].frames.size()))
+                        combined|=hands[h].frames[index].keys;
+                }
+                assert(combined==clip.frames[frame-offset(l)].keys);
+            }
+        }
         int seen=0,notes=0;
         for(int j=0;j<int(clip.frames.size());j++){
             auto& f=clip.frames[j];

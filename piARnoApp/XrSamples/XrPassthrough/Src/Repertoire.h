@@ -12,11 +12,16 @@ inline constexpr Work list[]={
     {57,"A 大调前奏曲","肖邦    Op.28 No.7    和弦",3463,166},
     {51,"C 大调前奏曲","肖邦    Op.28 No.1    分解和弦",2479,325},
     {90,"C 小调前奏曲","巴赫    BWV 847    双手配合",4718,1094},
-    {82,"第一号阿拉伯风格曲","德彪西    双手交错",11633,1451}
+    {82,"第一号阿拉伯风格曲","德彪西    双手交错",11633,1451},
+    // Cropped, full-rate studies. They belong in courses only.
+    {106,"哈农","五指回转",110,28},
+    {23,"音阶","黑键换指",553,30},
+    {107,"车尔尼","琶音接力",106,17}
 };
 inline constexpr int count=int(std::size(list));
 inline size_t header(int i){return 12+400*list[i].frames;}
-inline int samples(int i){return (list[i].frames+2)/3;}
+inline constexpr int firstStudy=5;
+inline int samples(int i){return i>=firstStudy?list[i].frames:(list[i].frames+2)/3;}
 inline bool decode(PianoLeap& clip,int i,const void* data,size_t length){
     if(i<=0 || i>=count || !data || length<header(i)) return false;
     auto p=static_cast<const unsigned char*>(data);

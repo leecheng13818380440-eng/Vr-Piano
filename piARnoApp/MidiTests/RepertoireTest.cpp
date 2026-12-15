@@ -27,7 +27,7 @@ int main(int argc,char** argv) {
     menu.row=5;assert(press()==A::Demo);
     menu.row=6;assert(press()==A::Moon);
     for(int i=0;i<3;i++){menu.row=7+i;assert(press()==A::Study && menu.studyRow==i);}
-    for(int i=0;i<repertoire::count;i++){
+    for(int i=0;i<repertoire::firstStudy;i++){
         for(auto p:{MoonParts::Both,MoonParts::Left,MoonParts::Right})
             assert(paths.insert(repertoire::suffix(i,p)).second);
         if(!i) continue;

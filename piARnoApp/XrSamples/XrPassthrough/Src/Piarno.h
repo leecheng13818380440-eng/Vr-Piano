@@ -174,7 +174,7 @@ private:
     PianoLeap studySource,studyClip,duetClip;
     int studies() const { return studySource.frames.empty()?0:3; }
     bool realShelf=true;
-    bool catalogReady() const {return !studySource.frames.empty() && !liveClip.frames.empty() && !chopinClip.frames.empty();}
+    bool catalogReady() const {return !works[5].frames.empty() && !works[6].frames.empty() && !works[7].frames.empty() && !studySource.frames.empty() && !liveClip.frames.empty() && !chopinClip.frames.empty();}
     bool realMenu() const {return realShelf && catalogReady();}
     int shelfSuggestion() const;
     int duet=-1;

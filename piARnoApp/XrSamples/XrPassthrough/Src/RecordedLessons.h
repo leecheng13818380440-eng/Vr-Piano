@@ -5,7 +5,7 @@
 // dataset timeline. 'first' and 'last' are inclusive attack bounds.
 // Hands use the same bits as MoonParts. Finger labels are contact estimates.
 namespace recorded {
-enum Source { Study105, Moon81, Chopin100 };
+enum Source { Study105, Moon81, Chopin100, Hanon=5, Scale=6, Czerny=7 };
 struct Lesson {
     const char *title,*goal;
     Source source;
@@ -16,6 +16,10 @@ inline constexpr Lesson list[]={
     {"左手回应","低八度 C 起 用 5 4 3",Study105,1,56,70,1},
     {"双手同起","听成三拍 每拍两手一起",Study105,3,55,70,3},
     {"原路返回","从 E 回到 C 轻唱下行",Study105,2,431,447,2},
+    {"哈农右手回转","右手 C E D E C 先唱后弹",Hanon,2,22,50,24},
+    {"哈农左手回转","左手 5 3 4 3 5",Hanon,1,22,50,25},
+    {"哈农双手回转","看两手中指一起落下",Hanon,3,22,50,26},
+    {"哈农右手延伸","回到 C 后 食指接 E",Hanon,2,22,78,27},
     {"换高八度","在中央 C 重现前三音",Study105,2,104,118,0},
     {"听辨跳进","同一位置 改弹 C E G",Study105,2,501,517,4},
     {"拇指接高音","看 G 到高音 C 的移动",Study105,2,475,501,19},
@@ -24,23 +28,70 @@ inline constexpr Lesson list[]={
     {"连到高音","听换指前后是否均匀",Study105,2,104,153,7},
     {"连续换位","每次到 G 提前看下个 C",Study105,2,475,527,8},
     {"长琶音","听三次上行 保持连贯",Study105,2,475,552,12},
+    {"右手黑键换指","B 起 两个黑键后拇指弹 E",Scale,2,15,171,28},
+    {"左手黑键换指","左手 4 3 2 1 接 3",Scale,1,17,172,29},
+    {"双手黑键上行","两手拇指同时落在 E",Scale,3,15,172,30},
+    {"双手黑键回程","从升 F 回到 B",Scale,3,394,536,31},
     {"月光问答","先听两组双音 左问右答",Moon81,3,55,91,5},
     {"月光低声部","单听左手两组双音",Moon81,1,1219,1353,21},
     {"月光高声部","先唱旋律 再弹右手",Moon81,2,1219,1353,22},
     {"月光合手","听左手第二次进入",Moon81,3,1219,1353,10},
     {"旋律接续","唱出最高音后的回落",Moon81,2,1279,1369,9},
+    {"月光左手延伸","左手四次进入 听低音",Moon81,1,1219,1436,36},
+    {"月光右手延伸","接上旋律最后五音",Moon81,2,1219,1436,37},
     {"月光双声部","轻弹左手 听清右手",Moon81,3,1219,1436,13},
+    {"右手找到顶音","右手 C6 起 到小指停住",Study105,2,552,575,38},
+    {"右手折返","右手小指到顶 原路返回",Study105,2,552,598,39},
+    {"左手折返","左手低八度 同一走向",Study105,1,551,599,40},
     {"琶音折返","听顶音 再一起转向",Study105,3,551,599,11},
+    {"左手八度移动","只练左手 先向右再向左",Study105,1,735,846,41},
+    {"右手和弦两步","小指留在 C 其他指换键",Study105,2,735,769,42},
+    {"右手和弦四步","慢看第三组的四个音",Study105,2,735,846,43},
     {"和弦连接","先找共同音 再换和弦",Study105,3,735,846,14},
+    {"车尔尼右手四音","中央 C 起 小指到高音 C",Czerny,2,16,35,32},
+    {"车尔尼右手接力","小指落下后 拇指回到 E",Czerny,2,16,61,33},
+    {"车尔尼和弦起步","左手和弦与右手首音一起",Czerny,3,16,61,34},
+    {"肖邦左手落点","左小指弹 E3 再移向升 C4",Chopin100,1,59,80,35},
     {"肖邦左手","先看落点 再移动手腕",Chopin100,1,59,146,15},
     {"肖邦右手","听高声部的和弦变化",Chopin100,2,29,99,23},
     {"肖邦合手","分辨齐奏和交替落键",Chopin100,3,29,99,16},
     {"肖邦乐句","先默唱 再连起整句",Chopin100,3,59,166,17},
 };
 inline constexpr int count=int(std::size(list));
-inline int tier(int i){return i/8;}
-inline int firstRow(int t){return t*8;}
-inline int slot(int row,bool recall=false){return list[row].slot+(recall?count:0);}
+inline int tier(int i){return i<12?0:i<28?1:2;}
+inline int firstRow(int t){return t==0?0:t==1?12:t==2?28:count;}
+// Existing files store 24 guided scores followed by 24 recall scores.
+inline int slot(int row,bool recall=false){
+    int id=list[row].slot;
+    return id<24?id+(recall?24:0):48+(id-24)*2+int(recall);
+}
+// A prerequisite always points to a shorter version or the first hand
+// of this same phrase. Rows are zero-based, unlike the displayed numbers.
+inline int bridge(int i){
+    switch(i){
+        case 2:return 0;
+        case 6:case 7:return 4;
+        case 13:return 12;
+        case 15:return 14;
+        case 18:case 19:return 16;
+        case 23:return 21;
+        case 27:return 25;
+        case 29:return 28;
+        case 31:return 29;
+        case 34:return 33;
+        case 35:return 32;
+        case 37:case 38:return 36;
+        case 40:return 39;
+        case 42:return 40;
+        case 43:return 42;
+        default:return -1;
+    }
+}
+inline int asset(Source s){return s>=Hanon?int(s):0;}
+inline int recordingId(Source s){
+    constexpr int ids[]={105,81,100,0,0,106,23,107};
+    return ids[int(s)];
+}
 template<class Scores> int suggest(const Scores& best,int base){
     // Revisit the weakest phrase within this unit before adding a new skill.
     for(int start=0;start<count;start+=4){
@@ -52,8 +103,8 @@ template<class Scores> int suggest(const Scores& best,int base){
     }
     return 0;
 }
-inline const char* sourceName(Source s){return s==Study105?"技巧 105":s==Moon81?"月光":"肖邦";}
-inline int rate(int row){return list[row].source==Moon81?1:0;}
+inline const char* sourceName(Source s){return s==Hanon?"哈农":s==Scale?"音阶":s==Czerny?"车尔尼":s==Study105?"技巧 105":s==Moon81?"月光":"肖邦";}
+inline int rate(int row){return list[row].source==Moon81 || list[row].source==Scale?1:0;}
 inline int offset(const Lesson& l){return std::max(0,l.first-4);}
 inline bool extract(PianoLeap& clip,const PianoLeap& source,const Lesson& l){
     if(l.first<0 || l.last<l.first || l.last>=int(source.frames.size())) return false;

@@ -43,3 +43,10 @@ Optional full performances (anonymous pianists, same source and CC BY-NC 4.0):
 #082 Debussy, Arabesque No. 1 in E major
 Adapted from motion and key events. Piano-relative coordinates, smoothed
 and resampled meshes, estimated finger contacts. No original audio included.
+
+V1.66 full-rate study windows (same attribution and CC BY-NC 4.0):
+#106 Hanon Nos. 21 and 22, frames 3180-3289
+#023 Scales, frames 42-594
+#107 Czerny School of Velocity Nos. 1-3, frames 4854-4959
+Piano-relative smoothed hand surfaces and estimated finger contacts.
+The menu presents selected attacks within these captured windows.
