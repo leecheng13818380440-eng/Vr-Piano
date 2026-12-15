@@ -5,7 +5,7 @@ namespace handinput {
 // The bar and the panel use the same world pose for both eyes and hit tests.
 struct FloatingBar {
     enum Action {None,Move,Back,Play,Alternate,Staff,Older,Newer,More,Align,Restart,Visibility,Help,Flip,Wait,Slow,Fast,ScrollDown,ScrollUp,
-                 PrevSong,NextSong,Rewind,Forward,Ghost,Side,Bones,ResetTime,Mark,Black,Close};
+                 PrevSong,NextSong,Rewind,Forward,Ghost,Side,Bones,ResetTime,Mark,Black,Close,NextLesson};
     Window pose;
 static constexpr float layerScale=.66f, layerY=.136f, dockY=-.144f;
     static int setting(float u,float w,bool parts) {

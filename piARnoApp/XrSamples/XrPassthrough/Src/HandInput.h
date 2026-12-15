@@ -234,7 +234,7 @@ struct Scroll {
 };
 
 struct Pointer {
-    static constexpr int Back=10000,Play=10001,Record=10002;
+    static constexpr int Back=10000,Play=10001,Record=10002,Tier=10003;
     struct Box {float x=0,y=0,w=0,h=0;};
     Box box;
     float x=0,y=0,pressure=0;
@@ -244,7 +244,7 @@ struct Pointer {
     float contactX=0,contactY=0;
     void clear() { *this={}; }
     static float size(float distance) {return std::clamp(distance / .96f,.49f,1.f);}
-    int locate(bool home,bool library,int first,int rows) {
+    int locate(bool home,bool library,int first,int rows,bool graded=false) {
         auto inside=[&](Box b) {
             if(std::abs(x-b.x)>b.w*.5f || std::abs(y-b.y)>b.h*.5f) return false;
             box=b;return true;
@@ -254,6 +254,8 @@ struct Pointer {
             for(int i=1;i<=4;i++) if(inside({(i-2.5f)*163,-130,150,140})) return i;
         } else {
             if(inside(library?Box{309,-238,106,48}:Box{269,-53-rows*38.f,104,48})) return Back;
+            if(library && graded) for(int i=0;i<3;i++)
+                if(inside({-102.f+i*108,219,99,54})) return Tier+i;
             if(library && inside({0,-238,184,45})) return Record;
             if(library && inside({-235,-175,221,43})) return Play;
             for(int i=0;i<rows;i++) {
@@ -265,7 +267,7 @@ struct Pointer {
     }
     // All distances are physical metres. UI layout is in unscaled millimetres.
     int tick(Point right,Point left,bool home,bool library,int first,int rows,double dt,V eye,float scale,
-             bool pinching=false,bool accept=false) {
+             bool pinching=false,bool accept=false,bool graded=false) {
         if(dt<=0 || dt>.08 || eye.z<.18f) {clear();return -1;}
         auto nearPanel=[&](Point p) {return p && p->z<.105f && p->z>-.07f &&
             std::abs(p->x)<.41f*scale && std::abs(p->y)<.28f*scale;};
@@ -288,7 +290,7 @@ struct Pointer {
         }
         visible=true;
         x=p.x*1000/scale;y=p.y*1000/scale;
-        int hit=locate(home,library,first,rows);
+        int hit=locate(home,library,first,rows,graded);
         if(hit!=target || direct!=nearby || owner!=int(l)) {
             hover=0;armed=pressed=false;
         }

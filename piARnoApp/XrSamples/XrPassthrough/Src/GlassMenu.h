@@ -22,11 +22,12 @@ struct MenuView {
     std::vector<MenuRow> rows;
     int first=0,count=0,selected=0;
     bool home=false,connected=false,library=false;
+    int tier=-1;
     std::string lessonTag;
     float shift=0;
     bool operator==(const MenuView& v) const {
         return first==v.first && count==v.count && selected==v.selected &&
-            shift==v.shift && home==v.home && library==v.library && connected==v.connected &&
+            tier==v.tier && shift==v.shift && home==v.home && library==v.library && connected==v.connected &&
             title==v.title && status==v.status && lessonTag==v.lessonTag && rows==v.rows;
     }
 };
@@ -348,7 +349,14 @@ inline void librarySurface(Drawing& d,std::vector<Caption>& labels,const MenuVie
     d.z=1;
     symbol(d,1,-343,219,mint);
     text(menu.title,-312,220,30,white,false);
-    text(std::to_string(menu.selected+1)+" / "+std::to_string(menu.count),52,218,17,soft);
+    if(menu.tier>=0) {
+        constexpr const char* levels[]={"初级","中级","高级"};
+        for(int i=0;i<3;++i){
+            float x=-102.f+i*108;
+            d.card(x,219,99,54,18,menu.tier==i?mint:navy);
+            text(levels[i],x,219,22,menu.tier==i?navy:white);
+        }
+    } else text(std::to_string(menu.selected+1)+" / "+std::to_string(menu.count),52,218,17,soft);
     d.oval(223,219,5,5,menu.connected?mint:gold);
     text(menu.status,294,219,17,white);
     album(d,-235,56,item.cover);

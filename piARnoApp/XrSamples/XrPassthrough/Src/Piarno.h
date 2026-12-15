@@ -13,6 +13,7 @@
 #include "GhostLesson.h"
 #include "LessonHistory.h"
 #include "StudyPath.h"
+#include "Duet.h"
 #include "PianoLeap.h"
 #include "MoonPractice.h"
 #include "PerformanceScore.h"
@@ -170,7 +171,15 @@ private:
     int duet=-1;
     bool duetWatch=false;
     std::string duetPath;
-    int duetBest[3]{-1,-1,-1};
+    std::array<int,coordination::count> duetBest=[]{
+        std::array<int,coordination::count> scores{};
+        scores.fill(-1);
+        return scores;
+    }();
+    int courseCount() const {return coordination::total(int(lessons.size()));}
+    int nextLessonRow() const;
+    std::string courseTitle(int row) const;
+    void openCourse(int row);
     int suggestedCourse() const;
     void saveDuet();
     PianoLeap chopinClip, simulatedClip, liveClip, soloClip;
@@ -215,7 +224,7 @@ private:
     int lessonRate=2;
     study::Notebook notebook;
     int pendingSpot=-1;
-    int librarySize() const {return int(lessons.size())+3+study::extra+(notebook.pending(lessons,ghostLesson)>=0?1:0);}
+    int librarySize() const {return courseCount()+(notebook.pending(lessons,ghostLesson)>=0?1:0);}
     practice::Review lessonReview, lastMidiReview;
     PianoMenu menu;
     HandPicker picker;
