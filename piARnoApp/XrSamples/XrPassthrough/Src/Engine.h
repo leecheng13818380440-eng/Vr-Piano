@@ -73,6 +73,7 @@ public:
     //API calls for lower level stuff (OpenXR and OpenGL)
     using Asset=std::unique_ptr<AAsset,decltype(&AAsset_close)>;
     Asset chopinAsset{nullptr,&AAsset_close}, moonAsset{nullptr,&AAsset_close}, studyAsset{nullptr,&AAsset_close};
+    std::vector<Asset> repertoireAssets;
     HandTracking hands;
     DemoSound sound;
     Engine(Scene *scene, AAssetManager* assets, const char* dataPath);

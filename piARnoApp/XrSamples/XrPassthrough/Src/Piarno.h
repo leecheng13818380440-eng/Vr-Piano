@@ -17,6 +17,7 @@
 #include "RecordedLessons.h"
 #include "PianoLeap.h"
 #include "MoonPractice.h"
+#include "Repertoire.h"
 #include "PerformanceScore.h"
 #include "GlassMenu.h"
 #include "PianoMenu.h"
@@ -81,6 +82,9 @@ public:
     bool loadLeap(const std::string& text) { return chopinClip.load(text); }
     bool loadStudy(const void* data,size_t bytes) {return studySource.loadStudy(data,bytes);}
     bool loadMoon(const void* data,size_t bytes) { return liveClip.loadMoon(data,bytes); }
+    bool loadWork(int i,const void* data,size_t length) {
+        return repertoire::decode(works[i],i,data,length);
+    }
     bool loadStar(const std::string& bytes) { return ghostLesson.loadSong(bytes,ghost::Exercise::Star); }
     bool loadTigers(const std::string& bytes) { return ghostLesson.loadTigers(bytes); }
     bool loadScore(const std::string& text) { return ghostLesson.loadScore(text); }
@@ -194,16 +198,21 @@ private:
     void saveDuet();
     PianoLeap chopinClip, simulatedClip, liveClip, soloClip;
     PianoLeap* leap=&chopinClip;
-    bool liveMoon() const { return leap==&liveClip || leap==&soloClip; }
+    bool liveMoon() const { return leap==&liveClip || leap==&soloClip || (menu.piece() && leap==&works[menu.piece()]); }
     bool moonActive=false;
     bool wantLeap=false, alignOnly=false;
     MoonPractice moonPractice;
     std::string moonPath;
-    MoonParts parts;
+    PianoLeap works[repertoire::count];
+    MoonParts checkpoints[repertoire::count];
+    int totals[repertoire::count][3]{};
+    MoonParts& progressForWork() {return checkpoints[menu.piece()];}
+    PianoLeap& performanceClip() {return menu.piece()?works[menu.piece()]:liveClip;}
+    const repertoire::Work& currentWork() const {return repertoire::list[menu.piece()];}
     MoonParts::Part part=MoonParts::Both;
     bool resumeMoon=false;
     void saveMoonProgress();
-    int extraSongs() const {return liveClip.frames.empty()?0:parts.rows();}
+    int extraSongs() const {return menu.works.empty()?0:checkpoints[menu.piece()].rows();}
     void renderLeap();
     practice::Dock dock;
     practice::PalmMenu palm;

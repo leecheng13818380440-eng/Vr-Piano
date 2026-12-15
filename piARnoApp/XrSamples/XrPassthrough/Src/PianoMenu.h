@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 // Navigation is edge-triggered: one step per stick deflection, even if held.
 struct HandPicker {
@@ -27,6 +28,10 @@ struct PianoMenu {
     enum class Action { None, LiveMoon, Moon, Demo, Practice, MoonLesson, Study, Align, Toggle, Fit, Free };
     Page page=Page::Home;
     int row=0, song=0, moonRow=0, studyRow=0, fromLibrary=-1;
+    // Each available recording occupies one row, then opens its own mode list.
+    std::vector<int> works;
+    int work=-1;
+    int piece() const {return work<0?0:works[work];}
     void records(int index) {
         fromLibrary=page==Page::Songs?row:-1;
         page=Page::History;
@@ -38,7 +43,7 @@ struct PianoMenu {
     int navigate(float x,float y,bool focused) {
         return vertical(page==Page::Home && std::abs(x)>std::abs(y)?-x:y,focused);
     }
-    void home() { page=Page::Home; row=0; armed=false; }
+    void home() { work=-1; page=Page::Home; row=0; armed=false; }
     int vertical(float axis,bool focused) {
         if(!focused) { armed=false; return 0; }
         if(std::abs(axis)<.28f) armed=true;
@@ -49,7 +54,9 @@ struct PianoMenu {
     int size(int songs,int records,int advanced=0,int studies=0) const {
         switch(page) {
             case Page::Home: return 5;
-            case Page::Shows: return 3+advanced+studies;
+            case Page::Shows:
+                if(!works.empty()) return work<0?int(works.size())+2+studies:1+advanced;
+                return 3+advanced+studies;
             case Page::More: return moreRows;
             case Page::Songs: return songs;
             case Page::History: return std::max(1,records);
@@ -59,6 +66,9 @@ struct PianoMenu {
     Action update(int step,bool accept,bool back,int songs,int records,int resume=-1,int advanced=0,int suggested=-1,int studies=0) {
         const int count=size(songs,records,advanced,studies);
         if(back) {
+            if(page==Page::Shows && work>=0) {
+                row=work;work=-1;armed=false;return Action::None;
+            }
             if(page==Page::History) {
                 page=fromLibrary<0?Page::More:Page::Songs;
                 row=fromLibrary<0?1:std::min(songs-1,fromLibrary);
@@ -83,6 +93,21 @@ struct PianoMenu {
             page=row==1 ? Page::Songs : row==2 ? Page::Shows : Page::More;
             row=page==Page::Songs ? std::clamp(suggested>=0?suggested:song,0,songs-1) : 0;
         } else if(page==Page::Shows) {
+            if(!works.empty()){
+                if(work>=0){
+                    if(!row) return Action::LiveMoon;
+                    moonRow=row-1;
+                    return Action::MoonLesson;
+                }
+                if(row<int(works.size())) {
+                    work=row;row=0;armed=false;return Action::None;
+                }
+                int item=row-int(works.size());
+                if(item==0) return Action::Demo;
+                if(item==1) return Action::Moon;
+                studyRow=item-2;
+                return Action::Study;
+            }
             if(row<studies) { studyRow=row;return Action::Study; }
             const int item=row-studies;
             if(item>=3) {

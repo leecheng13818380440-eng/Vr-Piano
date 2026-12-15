@@ -32,6 +32,11 @@ if (Test-Path "$d/assets/study105.bin") {
 if (Test-Path "$d/assets/moon81.bin") {
   jar u0f "$d/base.apk" -C $d assets/moon81.bin
 }
+foreach ($id in 57,51,90,82) {
+  if (Test-Path "$d/assets/piece$id.bin") {
+    jar u0f "$d/base.apk" -C $d "assets/piece$id.bin"
+  }
+}
 & "$bt/zipalign.exe" -f -p 4 "$d/base.apk" "$d/aligned.apk"
 if (!(Test-Path "$d/debug.jks")) {
   keytool -genkeypair -keystore "$d/debug.jks" -storepass android -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=piARno local debug"

@@ -21,6 +21,22 @@
 
 ## 接手进度
 
+### 2026-12-15　1.65.0-Chinese（89）名曲研习按作品选曲
+
+先选曲，再选真人示范、双手、左手、右手。进度按录制编号和手别隔离，重练入口只在有进度时出现。原有《月光》文件名不变。保留肖邦奏鸣曲短示范、模拟版和技巧示范。
+
+| 新增录制 | 双手组 | 左手组 | 右手组 |
+|---|---:|---:|---:|
+| 057 肖邦 A 大调前奏曲 Op.28 No.7 | 81 | 40 | 59 |
+| 051 肖邦 C 大调前奏曲 Op.28 No.1 | 224 | 99 | 180 |
+| 090 巴赫 C 小调前奏曲 BWV 847 | 640 | 482 | 610 |
+| 082 德彪西 第一号阿拉伯风格曲 | 1044 | 627 | 665 |
+
+- 使用 [FürElise](https://huggingface.co/datasets/rcwang/for_elise) 原录制全部帧。按键和关节保留原采样，手部表面每三帧采样再插值，指号为估计，低置信度隐藏。声音由应用生成。遵守 assets/FurElise-NOTICE.txt 的署名与非商业使用条件。
+- 重建时从 dataset.zip 中 dataset/三位编号/ 取 motion.pkl 和 vis/pressed_keys.pkl，分别放到 D:/piARnoBuild/motion编号.bin、keys编号.bin（本地编号不补零），沿用 81faces.json。使用带 NumPy 的 Python 从仓库根目录运行 `python piARnoApp/MidiTests/BakeRepertoire.py D:/piARnoBuild 57 51 90 82`，再按原流程打包。大型素材留本机。
+- RepertoireTest 传 D:/piARnoBuild/assets 验证菜单、存档路径、载入、四曲 12 种逐组模拟通关和分手总音数。Menu、GlassMenu、MoonPractice、RecordedLessons 通过。已核对 APK 签名、CRC、版本和四份无压缩素材。Quest 2 覆盖安装并启动成功，四曲 ready，Wi-Fi MIDI 在线，载入 39 条历史和月光双手 257、右手 289 组。
+- 下一步佩戴验收新曲速度、手部插值、左右手归属和切曲后续练，尚未实琴确认。
+
 ### 2026-12-15　1.64.0-Chinese（88）谱面避让与工具条按压反馈
 
 - 谱面、提示条与暂停设置共用拖动面板的坐标和旋转。播放和暂停工具条固定在下方，暂停定位条另起一行，命中检测与渲染共用位置。琴键、幽灵手和瀑布继续依附真琴。

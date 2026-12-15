@@ -35,3 +35,4 @@ output.json
 obj/
 .externalNativeBuild
 .cxx/
+__pycache__/

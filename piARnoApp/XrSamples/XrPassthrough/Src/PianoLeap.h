@@ -77,9 +77,9 @@ struct PianoLeap {
     bool loadStudy(const void* data,size_t bytes) {
         return loadCapture(data,bytes,"S105",studyFrames,185);
     }
-    bool loadCapture(const void* data,size_t bytes,const char* tag,size_t count,int expected) {
-        if(!data || bytes<4+400*count || std::memcmp(data,tag,4)) return false;
-        auto p=static_cast<const unsigned char*>(data)+4;
+    bool loadCapture(const void* data,size_t bytes,const char* tag,size_t count,int expected,size_t header=4) {
+        if(!data || bytes<header+400*count || std::memcmp(data,tag,4)) return false;
+        auto p=static_cast<const unsigned char*>(data)+header;
         std::vector<Frame> next(count);
         int attacks=0;
         std::bitset<128> previous;

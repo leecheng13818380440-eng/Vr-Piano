@@ -35,3 +35,11 @@ fingering. Uncertain finger labels are hidden. Sound is synthesized.
 The introductory duet exercises are independent original exercises.
 The right-hand thumb passage reuses S105 frames 104 to 153 with time
 interpolation at seven annotated attacks and a synthesized practice track.
+
+Optional full performances (anonymous pianists, same source and CC BY-NC 4.0):
+#057 Chopin, Prelude in A major Op. 28 No. 7
+#051 Chopin, Prelude in C major Op. 28 No. 1
+#090 J.S. Bach, Prelude in C minor BWV 847
+#082 Debussy, Arabesque No. 1 in E major
+Adapted from motion and key events. Piano-relative coordinates, smoothed
+and resampled meshes, estimated finger contacts. No original audio included.
