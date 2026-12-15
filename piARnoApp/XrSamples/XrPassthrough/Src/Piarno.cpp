@@ -353,7 +353,7 @@ void Piarno::update() {
         const float open[2]={-1,-1};
         if(!grip.mode) {
             auto hit=homeTools.tick(tips,open,float(dt));
-            if(hit!=Bar::None)engine->sound.click();
+            if(hit!=Bar::None)engine->sound.button();
             if(hit==Bar::Older || hit==Bar::Newer)
                 grip.zoom=std::clamp(grip.zoom+(hit==Bar::Older?-.1f:.1f),.75f,1.45f);
             if(hit==Bar::Move) log("Drag home start");
@@ -365,7 +365,7 @@ void Piarno::update() {
     if(previousGrip!=grip.mode) {
         window.drag=false;
         if(!grip.mode) gestures.quiet=.25;
-        else if(!previousGrip) engine->sound.click();
+        else if(!previousGrip) engine->sound.button();
     }
     if(!homeGesture) scroll.clear();
     const auto gesture=gestures.tick(!barBusy && !homeTools.near && focused && handsFree && !palmBusy && !midpoint && ((alignGesture && calibrationMethod!=CalibrationMethod::Corners) || (calibration==Calibration::Off &&
@@ -511,7 +511,7 @@ void Piarno::update() {
             trimTouch.show(clicked>=0?clicked:trimTouch.select());
         } else trimTouch={};
         if(hit!=None) {
-            engine->sound.click();
+            engine->sound.button();
             log("Alignment tap id="+std::to_string(int(hit)));
             if(hit==Back)flipEdge=true;
             else if(hit==Retry)shortX=true;
@@ -605,7 +605,7 @@ void Piarno::update() {
                 else if(hit==handinput::Pointer::Play) playEdge=true;
                 else if(hit<count) {menu.row=hit;playEdge=true;}
                 gestures.quiet=.35;
-                engine->sound.click();
+                engine->sound.button();
                 log(std::string(confirm?"Menu pinch ":"Menu touch ")+std::to_string(hit));
             }
         } else {pointer.clear();scroll.clear();}
@@ -2435,10 +2435,10 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     const bool basic=introPage==IntroPage::Lesson;
     const bool controls=(basic && lessonPaused && !ghostLesson.pulse()) || (showBlend && leap->paused && !moonPractice.done());
     using B=handinput::FloatingBar;
-    const bool local=controls && tools.layers && tools.pose.valid;
+    const bool local=tools.pose.valid;
     const float factor=local?B::layerScale:1.f;
     const auto board=local?translate(tools.pose.center)*rotate(tools.pose.rotation)*
-        translate({0,B::layerY,0})*scale({factor,factor,factor}):
+        translate({0,B::scoreY(compact && !controls),0})*scale({factor,factor,factor}):
         translate(tools.shift)*base*translate({0,controls?.369f:compact?.093f:.337f,-.444f})*rotate(tilt);
     if(controls) {
         std::vector<scoreview::Caption> labels;
@@ -2485,11 +2485,11 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
         drawGlass(board);
         auto label=[&](const std::string& text,float y,float size,color tint) {
             size=std::min(size,1.73f/std::max(1.f,float(text.size())));
-            engine->renderText(text,board.Transform({0,y,.005f}),{size,size,size},pianoScene.rot+tilt,tint);
+            engine->renderText(text,board.Transform({0,y,.005f}),{size*factor,size*factor,size*factor},local?tools.pose.rotation:pianoScene.rot+tilt,tint);
         };
         if(showBlend) {
             auto header=[&](const std::string& text,float x,float size,color ink) {
-                engine->renderText(text,board.Transform({x,.153f,.006f}),{size,size,size},pianoScene.rot+tilt,ink);
+                engine->renderText(text,board.Transform({x,.153f,.006f}),{size*factor,size*factor,size*factor},local?tools.pose.rotation:pianoScene.rot+tilt,ink);
             };
             header(blend.hint>0?"按下右摇杆重置当前项":heading,-.224f,.018f,{242,250,255,255});
             header(scoreview::layerName(layers.selected),.001f,.016f,{190,210,234,255});
@@ -2568,7 +2568,7 @@ practice::PalmMenu::Action Piarno::updatePalm(bool active,bool midi,double dt) {
     handinput::Point tips[2]={{},tip};
     const float open[2]={-1,-1};
     if(palmTools.tick(tips,open,float(dt))==handinput::FloatingBar::Move){
-        engine->sound.click();
+        engine->sound.button();
         log("Drag palm start");
     }
     auto& pose=palmTools.pose;
@@ -2579,7 +2579,7 @@ practice::PalmMenu::Action Piarno::updatePalm(bool active,bool midi,double dt) {
     if(palmTools.near || palmTools.quiet>0) {palm.release();return Q::None;}
     auto action=palm.touch(tip);
     if(action==Q::None) return action;
-    engine->sound.click();
+    engine->sound.button();
     log("Palm action="+std::to_string(action));
     auto& layers=engine->hands.blend;
     if(action==Q::Display && introPage==IntroPage::Leap && !moonPractice.enabled) {
@@ -2663,7 +2663,7 @@ void Piarno::seekDock(int index) {
     } else leap->cursor=index;
 }
 mat4 Piarno::dockPose() const {
-    return translate(tools.pose.center)*rotate(tools.pose.rotation)*translate({0,tools.layers?handinput::FloatingBar::dockY:0.f,0});
+    return translate(tools.pose.center)*rotate(tools.pose.rotation)*translate({0,handinput::FloatingBar::dockY,0});
 }
 bool Piarno::touchDock() {
     if(!tools.pose.valid || (introPage==IntroPage::Lesson && ghostLesson.pulse())) return false;
@@ -2685,7 +2685,7 @@ bool Piarno::touchDock() {
         if(i!=dest) seekDock(dest);
         return false;
     }
-    engine->sound.click();
+    engine->sound.button();
     log("Practice dock action="+std::to_string(action)+" index="+std::to_string(i));
     if(action==D::Resume) {gestures.quiet=.35;return true;}
     if(action==D::Speed) {
@@ -2899,10 +2899,10 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
     }
     int page=historyPage?1:trim?2:align?3:helpOpen?4:done?5:lesson?6:performance?7:8;
     const bool grid=tools.page==page && tools.expanded && page>=6 && !fit;
-    const bool layers=!grid && page>=6 && paused && !fit && ((lesson && !ghostLesson.pulse()) ||
+    const bool layers=!grid && !recall && page>=6 && paused && !fit && ((lesson && !ghostLesson.pulse()) ||
         (performance && moonPractice.enabled));
     tools.setup(page,grid?.145f:trim?(trimExpanded?.172f:.123f):helpOpen?.244f:page<=5?.155f:
-        layers?-.038f:paused && performance?.100f:.048f);
+        (fit || (performance && (recall || !placed)))?.155f:B::barY);
     tools.grid=grid;tools.layers=layers;
     if(!layers)tools.clearLayer();
     if(grid) {
@@ -2974,7 +2974,7 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
         const int hit=tools.touchLayer(tips,performance && duet<0);
         if(hit && !prior) {
             log("Panel setting="+std::to_string(hit));
-            if(hit<20)engine->sound.click();
+            if(hit<20)engine->sound.button();
         }
         if(hit>=1 && hit<=4) {
             auto& blend=engine->hands.blend;
@@ -3002,7 +3002,7 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
     if(action==B::Close || action==B::Black || action==B::Align || action==B::Restart || action==B::Help ||
        action==B::Ghost || action==B::Side || action==B::Alternate || action==B::Staff)tools.expanded=false;
     if(action!=B::None) {
-        engine->sound.click();
+        engine->sound.button();
         log("Panel page="+std::to_string(page)+" action="+std::to_string(action));
     }
     return action;
@@ -3049,30 +3049,42 @@ void Piarno::renderBar() {
         engine->hands.contact.set(translate(w.center)*rotate(w.rotation)*translate({0,B::layerY,0}),
                                   .39f*B::layerScale,.199f*B::layerScale,.004f);
     else if(tools.near || tools.held==B::Move || engine->hands.contact.width==0)
-        engine->hands.contact.set(model,tools.half(),.027f,.004f);
+        engine->hands.contact.set(model,tools.half(),.027f,.008f-.0045f*tools.depth(tools.held));
     drawing.clear();
     drawing.slate(tools.half()*2000,54,18);
     if(tools.grid)drawing.card(0,-drop*1000-22,468,drop*2000+12,16,{13,34,59,248});
-    drawing.z=2;
-    const scoreview::Ink mint{96,241,211,255},blue{68,183,230,255};
-    auto fill=[&](B::Action id) {
-        return tools.held==id?mint:tools.hover==id?blue:scoreview::Ink{34,74,108,250};
+    // The bezel stays on the base while the keycap and label travel together.
+    auto cap=[&](float x,float y,float width,B::Action id) {
+        const float t=tools.depth(id);
+        const bool lit=tools.hover==id || t>.16f;
+        drawing.z=1;
+        drawing.card(x,y-1,width+2,46,15,{6,19,36,248});
+        drawing.z=2;
+        drawing.card(x,y-1,width,42,13,{19,51,82,255});
+        drawing.z=7-4.5f*t;
+        const float cy=y+1.5f-2.5f*t;
+        drawing.glass(x,cy,width,40,13,
+            lit?scoreview::Ink{140,255,232,255}:scoreview::Ink{52,114,157,255},
+            lit?scoreview::Ink{39,180,178,255}:scoreview::Ink{16,55,96,255},
+            lit?scoreview::Ink{186,255,249,255}:scoreview::Ink{98,162,201,255},1.15f);
+        drawing.z+=.24f;
+        drawing.card(x,cy+17,width-28,1.2f,.6f,{208,245,255,135});
     };
-    drawing.card(tools.handle()*1000,0,98,42,14,fill(B::Move));
-    drawing.z=4;
-    for(int y:{-4,4})drawing.card(tools.handle()*1000-28,y,18,3,1,{213,246,255,255});
-    for(int i=0;i<tools.count;i++) {
-        bool down=tools.held==tools.ids[i];
-        drawing.card(tools.button(i)*1000,(tools.buttonY(i)-tools.y)*1000,(tools.grid?106:88)-(down?6:0),down?36:42,13,fill(tools.ids[i]));
-    }
+    cap(tools.handle()*1000,0,98,B::Move);
+    drawing.z=8-4.5f*tools.depth(B::Move);
+    for(int y:{-4,4})drawing.card(tools.handle()*1000-28,y+1.5f-2.5f*tools.depth(B::Move),18,3,1,
+        tools.hover==B::Move?scoreview::Ink{6,33,54,255}:scoreview::Ink{213,246,255,255});
+    for(int i=0;i<tools.count;i++)
+        cap(tools.button(i)*1000,(tools.buttonY(i)-tools.y)*1000,tools.grid?106:88,tools.ids[i]);
     if(tools.near && tools.held!=B::Move) {
         drawing.z=10;
         drawing.oval(tools.x*1000,(tools.v-tools.y)*1000,5,5,{255,246,176,255});
     }
     drawGlass(model);
     auto text=[&](float x,const char* name,B::Action id,float y=0) {
-        engine->renderText(name,model.Transform({x,y,.007f}),{.015f,.015f,.015f},w.rotation,
-            tools.hover==id || tools.held==id?color{6,33,54,255}:color{238,249,255,255},true);
+        float travel=tools.depth(id);
+        engine->renderText(name,model.Transform({x,y+.0015f-.0025f*travel,.009f-.0045f*travel}),{.015f,.015f,.015f},w.rotation,
+            tools.hover==id || travel>.16f?color{6,33,54,255}:color{238,249,255,255},true);
     };
     text(tools.handle()+.012f,"拖动",B::Move);
     if(tools.grid && tools.page==8) {

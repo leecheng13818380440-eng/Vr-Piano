@@ -7,7 +7,24 @@ struct FloatingBar {
     enum Action {None,Move,Back,Play,Alternate,Staff,Older,Newer,More,Align,Restart,Visibility,Help,Flip,Wait,Slow,Fast,ScrollDown,ScrollUp,
                  PrevSong,NextSong,Rewind,Forward,Ghost,Side,Bones,ResetTime,Mark,Black,Close,NextLesson};
     Window pose;
-static constexpr float layerScale=.66f, layerY=.136f, dockY=-.144f;
+    static constexpr float layerScale=.66f, layerY=.136f, dockY=-.144f;
+    // Shared panel coordinates in metres. Compact artwork occupies y=94..174 mm.
+    static constexpr float barY=-.038f;
+    static constexpr float scoreY(bool compact) {
+        return compact?layerY-(.175f+.094f)*layerScale:layerY;
+    }
+    static_assert(layerY-.199f*layerScale>barY+.027f+.012f);
+    static_assert(barY-.027f>dockY+.066f);
+    Action pressedFace=None;
+    float travel=0,linger=0;
+    float depth(Action id) const {return pressedFace==id?travel:0.f;}
+    void animate(float dt) {
+        if(pressedFace==None)return;
+        linger=std::max(0.f,linger-dt);
+        const bool down=held==pressedFace || linger>0;
+        travel+=((down?1.f:0.f)-travel)*(1.f-std::exp(-(down?72.f:31.f)*dt));
+        if(!down && travel<.01f){travel=0;pressedFace=None;}
+    }
     static int setting(float u,float w,bool parts) {
         if(std::abs(u)<360 && std::abs(w+162)<22) {
             if(u>=210)return 20;
@@ -103,6 +120,7 @@ static constexpr float layerScale=.66f, layerY=.136f, dockY=-.144f;
     // Local coordinates in metres. A touch drag stays on the panel plane;
     // grabbing the handle like the home window also permits depth motion.
     Action tick(const Point (&tips)[2],const float (&pinch)[2],float dt) {
+        animate(dt);
         quiet=std::max(0.,quiet-dt);
         near=false;
         if(held==Move) {
@@ -138,6 +156,7 @@ static constexpr float layerScale=.66f, layerY=.136f, dockY=-.144f;
         const bool touchMove=hover==Move && p.z>=-.035f && p.z<=.020f;
         if(!held && (grab || touchMove || (armed && p.z<=.016f))) {
             armed=false;held=hover;pinched=grab;
+            pressedFace=held;travel=.46f;linger=.060f;
             quiet=.14;
             return held;
         }

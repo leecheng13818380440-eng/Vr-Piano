@@ -4,6 +4,27 @@
 using namespace handinput;
 int main(){
     using B=FloatingBar;
+    // The staff and controls use the same local frame even while moving.
+    for(bool compact:{false,true}){
+        const float bottom=B::scoreY(compact)+(compact?.094f:-.175f)*B::layerScale;
+        assert(bottom-(B::barY+.027f)>.012f);
+    }
+    assert(B::barY-.027f-(B::dockY+.066f)>.012f);
+    B cap;
+    cap.setup(7,B::barY);
+    cap.add(B::Play,"play");
+    Point finger[2]={V{cap.button(0),cap.y,.04f},{}};
+    float open[2]={-1,-1};
+    assert(cap.tick(finger,open,.014f)==B::None);
+    finger[0]->z=.01f;
+    assert(cap.tick(finger,open,.014f)==B::Play);
+    float initial=cap.depth(B::Play);
+    assert(initial>0 && initial<1 && cap.depth(B::Back)==0);
+    for(int i=0;i<8;i++) assert(cap.tick(finger,open,.014f)==B::None);
+    assert(cap.depth(B::Play)>.99f);
+    finger[0]->z=.07f;
+    for(int i=0;i<20;i++) assert(cap.tick(finger,open,.014f)==B::None);
+    assert(cap.depth(B::Play)==0);
     B b;
     Point tips[2]{};
     float pinch[2]={-1,-1};

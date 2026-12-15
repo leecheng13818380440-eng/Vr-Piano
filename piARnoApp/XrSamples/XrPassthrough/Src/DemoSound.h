@@ -12,7 +12,8 @@ class DemoSound {
     bool loaded=false, active=false;
     int strikes=0;
     std::atomic<bool> requested{false};
-    int remaining=0;
+    int remaining=0,pressLeft=0;
+    std::atomic<bool> tactile{false};
     static aaudio_data_callback_result_t fill(AAudioStream*,void* user,void* out,int32_t n) {
         auto& self=*static_cast<DemoSound*>(user);
         auto samples=static_cast<float*>(out);
@@ -21,6 +22,14 @@ class DemoSound {
         for(int i=0;i<n && self.remaining>0;++i,--self.remaining) {
             float a=self.remaining/1440.f;
             samples[i]+=.045f*a*a*std::sin((1440-self.remaining)*.126f);
+        }
+        // Short damped switch sound, independent of the lesson metronome.
+        if(self.tactile.exchange(false)) self.pressLeft=1536;
+        for(int i=0;i<n && self.pressLeft>0;++i,--self.pressLeft) {
+            float t=float(1536-self.pressLeft),env=self.pressLeft/1536.f;
+            float body=.046f*std::sin(t*.041f)+.019f*std::sin(t*.077f);
+            float attack=.036f*std::sin(t*.259f)*std::max(0.f,1.f-t/185.f);
+            samples[i]=std::clamp(samples[i]+env*env*env*(body+attack),-1.f,1.f);
         }
         return AAUDIO_CALLBACK_RESULT_CONTINUE;
     }
@@ -62,6 +71,7 @@ public:
         if(loaded) open();
         else __android_log_print(ANDROID_LOG_ERROR,"PianoSound","Missing grand samples");
     }
+    void button() { if(stream) tactile=true; }
     void click() { if(stream) requested=true; }
     void finger(int key,float pressure) {
         if(begin()) strikes+=piano.finger(key,pressure);
