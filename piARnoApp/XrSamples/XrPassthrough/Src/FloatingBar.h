@@ -7,6 +7,47 @@ struct FloatingBar {
     enum Action {None,Move,Back,Play,Alternate,Staff,Older,Newer,More,Align,Restart,Visibility,Help,Flip,Wait,Slow,Fast,ScrollDown,ScrollUp,
                  PrevSong,NextSong,Rewind,Forward,Ghost,Side,Bones,ResetTime,Mark,Black,Close,NextLesson,Bridge};
     Window pose;
+    Grip edge;
+    Grip::Frame region{};
+    float regionY=0;
+    bool dockVisible=false;
+    // Only normalize the surface. Contact and pinch depths stay in real metres.
+    V local(V tip) const {return {tip.x/edge.zoom,tip.y/edge.zoom,tip.z};}
+    bool manipulate(const Point (&world)[2],const Point (&tips)[2],const float (&pinch)[2],
+                    V eye,V look,float dt) {
+        Point fingers[2];
+        bool on[2]{},inside[2]{};
+        const int before=edge.mode;
+        const float drop=grid?.027f*((count+3)/4):0;
+        for(int i=0;i<2;i++) {
+            if(!world[i] || !tips[i] || !(pinch[i]>=0 && pinch[i]<((before&(1<<i))?.044f:.028f)))continue;
+            fingers[i]=world[i];
+            auto p=*tips[i];
+            if(p.z<-.055f || p.z>.085f)continue;
+            auto check=[&](Grip::Frame f,float cy) {
+                float d=f.distance(p.x*1000,(p.y-cy)*1000)*edge.zoom;
+                inside[i]|=d<=40;
+                on[i]|=d>=-13 && d<=35;
+            };
+            if(region.x>0 && !grid)check(region,regionY);
+            check({half()*1000,27+drop*1000,18},y-drop);
+            if(dockVisible && !grid)check({243,66,25},dockY);
+        }
+        dockVisible=false;
+        if(!before && quiet>0)return false;
+        if(!before && !(inside[0] && inside[1])) {
+            if(held==Move)return false;
+            for(int i=0;i<2;i++)if(!on[i])fingers[i].reset();
+        }
+        auto grab=edge.tick(fingers[0],fingers[1],on[0],on[1],dt);
+        if(!before && !edge.mode)return false;
+        if(!before){release();clearLayer();}
+        if(before!=edge.mode)pose.drag=false;
+        near=true;quiet=.20;
+        pose.update(eye,look,false,true,grab,0,0,dt,edge.mode!=3);
+        shift=pose.center-origin;
+        return true;
+    }
     static constexpr float layerScale=.66f, layerY=.136f, dockY=-.144f;
     // Shared panel coordinates in metres. Compact artwork occupies y=94..174 mm.
     static constexpr float barY=-.038f;
@@ -79,7 +120,7 @@ struct FloatingBar {
     // resumes, never integrate a jump from the last observed fingertip.
     Point dragPoint(const Point (&tips)[2],Window& panel,const OVR::Matrix4f& rotation) const {
         if(held!=Move || owner<0 || !tips[owner] || missing>0) return {};
-        V p=*tips[owner];
+        V p=*tips[owner];p.x*=edge.zoom;p.y*=edge.zoom;
         if(!pinched)p.z=0;
         return panel.center+rotation.Transform(p);
     }
@@ -90,7 +131,8 @@ struct FloatingBar {
         if(page!=next) {
             const auto previous=pose;
             const auto anchor=origin;
-            *this={};page=next;pose.distance=.48f;pose.elevation=-.105f;
+            const float zoom=edge.zoom;
+            *this={};edge.zoom=zoom;page=next;pose.distance=.48f;pose.elevation=-.105f;
             if(previous.valid && previous.moved) {
                 pose.adopt(previous);
                 origin=anchor;

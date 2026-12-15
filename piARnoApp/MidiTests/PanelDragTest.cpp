@@ -49,5 +49,41 @@ int main(){
         assert(b.pose.valid && b.pose.center.Distance(frozen)<.0001f);
         assert(!b.pose.drag && !b.held);
     }
+    for(int page=1;page<=8;page++){
+        B panel;
+        panel.setup(page,-.038f);
+        panel.pose.update(eye,look,true,false,{},0,0,.014f);
+        panel.region={243,100,18};
+        panel.regionY=.136f;
+        Point local[2],world[2];
+        float pinch[2]={.02f,.02f};
+        auto move=[&](float left,float right,float depth=.01f){
+            for(int i=0;i<2;i++){
+                V tip{i?right:left,.136f,depth};
+                local[i]=panel.local(tip);
+                world[i]=tip+V{0,0,-.48f};
+            }
+            return panel.manipulate(world,local,pinch,eye,look,.014f);
+        };
+        assert(!move(-.2f,.2f,.3f));
+        pinch[1]=.06f;
+        assert(!move(-.1f,.1f));
+        V start=panel.pose.center;
+        assert(move(-.243f,.1f) && panel.edge.mode==1);
+        assert(move(-.20f,.1f) && panel.pose.center.x>start.x);
+        pinch[1]=.02f;
+        assert(move(-.1f,.1f) && panel.edge.mode==3);
+        for(int i=0;i<40;i++)assert(move(-.2f,.2f));
+        assert(panel.edge.zoom>1.44f && panel.edge.zoom<=1.45f);
+        V hit=panel.local({.2f*panel.edge.zoom,.12f*panel.edge.zoom,.016f});
+        assert(std::abs(hit.x-.2f)<1e-5f && std::abs(hit.y-.12f)<1e-5f && hit.z==.016f);
+        for(int i=0;i<40;i++)assert(move(-.05f,.05f));
+        assert(panel.edge.zoom>=.75f && panel.edge.zoom<.76f);
+        pinch[0]=pinch[1]=.06f;
+        assert(move(-.05f,.05f) && !panel.edge.mode && !panel.pose.drag);
+        assert(panel.quiet>0 && panel.tick(local,pinch,.014f)==B::None);
+        panel.setup(page+1,.155f);
+        assert(panel.edge.zoom<.76f && panel.pose.valid);
+    }
     std::cout<<"PASS tracking loss, reacquisition and page handoff\n";
 }

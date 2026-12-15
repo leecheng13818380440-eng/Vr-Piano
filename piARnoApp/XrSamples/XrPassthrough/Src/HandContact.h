@@ -14,7 +14,8 @@ struct HandContact {
         right=pose.Transform(V{1,0,0})-center;
         up=pose.Transform(V{0,1,0})-center;
         normal=pose.Transform(V{0,0,1})-center;
-        width=halfWidth;height=halfHeight;front=face;
+        width=halfWidth*right.Length();height=halfHeight*up.Length();front=face*normal.Length();
+        right.Normalize();up.Normalize();normal.Normalize();
     }
     bool atPanel(V tip) const {
         if(width<=0)return false;

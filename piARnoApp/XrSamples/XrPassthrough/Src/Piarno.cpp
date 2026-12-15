@@ -493,7 +493,7 @@ void Piarno::update() {
             for(int side=0;side<2;side++) {
                 auto tip=engine->hands.indexTip(side==0,false);
                 if(!tip){trimTouch.miss(side,float(dt));continue;}
-                auto q=inv.Transform(*tip);
+                auto q=tools.local(inv.Transform(*tip));
                 auto& finger=trimTouch.fingers[side];
                 if(std::abs(q.x)>.235f || std::abs(q.y)>(trimExpanded?.15f:.105f) || q.z<-.18f || q.z>.16f) {
                     finger={};continue;
@@ -2101,13 +2101,15 @@ void Piarno::renderTrimPanel(const std::string& title,std::initializer_list<std:
     using namespace trimui;
     bool ready=calibration==Calibration::Preview;
     Layout layout(ready,trimExpanded);
-    auto board=translate(trimWindow.center)*rotate(trimWindow.rotation);
+    float z=tools.edge.zoom;
+    tools.region={219,trimExpanded?138.f:89.f,17};tools.regionY=0;
+    auto board=translate(trimWindow.center)*rotate(trimWindow.rotation)*scale({z,z,z});
     engine->hands.contact.set(board,.219f,trimExpanded?.138f:.089f,trimTouch.pressed==None?.004f:.001f);
     drawing.clear();
     drawing.slate(438,trimExpanded?276:178,17);
     auto label=[&](const std::string& s,float x,float y,float sz,color c) {
         engine->renderText(s,board.Transform({x*.001f,y*.001f,.006f}),
-            {sz*.001f,sz*.001f,sz*.001f},trimWindow.rotation,c,true);
+            vec3{sz*.001f,sz*.001f,sz*.001f}*z,trimWindow.rotation,c,true);
     };
     const color white{238,248,255,255},mint{111,250,222,255};
     const char* names[]={"","返回","重来","微调",alignOnly?"确认保存":"确认开始","复位",
@@ -2160,7 +2162,7 @@ void Piarno::renderTrimPanel(const std::string& title,std::initializer_list<std:
 }
 
 void Piarno::renderPanel(const std::string& title, std::initializer_list<std::string> lines,
-                         const std::string& footer) {
+                         const std::string& footer,color heading,color firstLine) {
     if (!scene->headValid) return;
     const auto& look = scene->headViewForward;
     float yaw = pianoScene.rot.y;
@@ -2170,12 +2172,14 @@ void Piarno::renderPanel(const std::string& title, std::initializer_list<std::st
         return;
     }
     const vec3 rot=tools.pose.valid?tools.pose.rotation:vec3{std::asin(std::clamp(look.y,-1.f,1.f)),yaw,0};
-    const auto basis = rotate(rot);
+    float z=tools.edge.zoom;
+    const auto basis = rotate(rot)*scale({z,z,z});
     const auto up = basis.Transform(vec3{0, 1, 0});
     const auto right = basis.Transform(vec3{1, 0, 0});
     constexpr float width = .65f, margin = .026f, row = .034f;
     const float height = .096f + row * lines.size();
-    const auto center=tools.pose.valid?tools.pose.center:scene->headPosition+.48f*look;
+    tools.region={width*500,height*500,25};tools.regionY=tools.page>=6 && tools.y<0?.136f:0;
+    const auto center=tools.pose.valid?tools.pose.center+up*tools.regionY:scene->headPosition+.48f*look;
     const auto top=center+height*.5f*up;
     engine->hands.contact.set(translate(center)*basis,width/2,height/2,.003f);
     drawing.clear();
@@ -2185,19 +2189,19 @@ void Piarno::renderPanel(const std::string& title, std::initializer_list<std::st
     drawGlass(translate(center)*basis*translate({0,0,-.005f}));
     const auto start = top - (width / 2 - margin) * right;
     const color white{240, 248, 255, 255};
-    engine->renderText(title, start - .041f * up, {.027f, .029f, .027f}, rot, color{112, 234, 255, 255}, false);
+    engine->renderText(title, start - .041f * up, vec3{.027f, .029f, .027f}*z, rot, heading, false);
     float offsetY = .080f;
+    const float initialOffset=offsetY;
     for (const auto& line : lines) {
-        engine->renderText(line, start - offsetY * up, {.0195f, .022f, .0195f}, rot, white, false);
+        engine->renderText(line, start - offsetY * up, vec3{.0195f, .022f, .0195f}*z, rot, offsetY==initialOffset?firstLine:white, false);
         offsetY += row;
     }
-    engine->renderText(footer, start - (height - .017f) * up, {.016f, .019f, .016f},
+    engine->renderText(footer, start - (height - .017f) * up, vec3{.016f, .019f, .016f}*z,
         rot, color{185, 217, 243, 255}, false);
 }
 
 void Piarno::renderGhost() {
     if (!placed) return;
-    const auto& thumbKey = pianoKeys[ghostLesson.thumbMidi() - offset];
     if(ghostLesson.pulse() && ghostLesson.phase()==ghost::Phase::Complete) {
         const auto& b=ghostLesson.rhythm;
         renderPanel("节奏反馈    80 BPM",{
@@ -2355,7 +2359,7 @@ void Piarno::renderGhost() {
         renderScore(lessonScore,now,mode+"    "+cue,status+help+"    B 返回",true,feedbackColor);
         return;
     }
-    const vec3 tilt = pianoScene.rot + vec3{-.63f, 0, 0};
+    std::string extra;
     if (!setup && phase == ghost::Phase::Complete) {
         const auto& score = ghostLesson.summary();
         const int finger = score.reviewFinger();
@@ -2382,13 +2386,8 @@ void Piarno::renderGhost() {
             renderPanel(status,{cue,advice},nextLessonRow()<0?"分级课程最后一课":"下一课    "+courseTitle(nextLessonRow()));
             return;
         }
-        engine->renderText(advice, tools.shift+thumbKey.globalPos(vec3{thumbKey.pos.x, .164f, -.18f}),
-            {.021f, .025f, .021f}, tilt, color{255, 228, 155, 255});
+        extra=advice;
     }
-    engine->renderText(status, tools.shift+thumbKey.globalPos(vec3{thumbKey.pos.x, .12f, -.15f}),
-        {.025f, .029f, .025f}, tilt, feedbackColor);
-    engine->renderText(cue, tools.shift+thumbKey.globalPos(vec3{thumbKey.pos.x, .076f, -.132f}),
-        {.022f, .026f, .022f}, tilt, cueColor);
     std::string controls = setup ? "E3、E5 双扳机快捷对位    B 按键说明"
         : "A 重播    左 Y 换练习    B 返回首页    按右摇杆看说明";
     if (guided) {
@@ -2406,9 +2405,8 @@ void Piarno::renderGhost() {
     if (!setup && !ghostLesson.fitting())
         controls=std::string(ghostLesson.strict()?"严格   ":"普通   ")+controls;
     if (!setup && ghostLesson.fitting()) controls="每指弹一次    A 跳过校准    B 返回首页";
-    engine->renderText(controls,
-        tools.shift+thumbKey.globalPos(vec3{thumbKey.pos.x, .04f, -.103f}),
-        {.015f, .018f, .015f}, tilt, color{205, 217, 240, 255});
+    if(extra.empty())renderPanel(status,{cue},controls,feedbackColor,cueColor);
+    else renderPanel(status,{cue,extra},controls,feedbackColor,cueColor);
 }
 
 // Follow the key outline behind neighbouring raised accidentals.
@@ -2458,9 +2456,12 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     const bool controls=(basic && lessonPaused && !ghostLesson.pulse()) || (showBlend && leap->paused && !moonPractice.done());
     using B=handinput::FloatingBar;
     const bool local=tools.pose.valid;
-    const float factor=local?B::layerScale:1.f;
+    const float factor=local?B::layerScale*tools.edge.zoom:1.f;
+    const bool small=compact && !controls;
+    tools.region={(controls?390.f:405.f)*B::layerScale,(controls?199.f:small?40.f:175.f)*B::layerScale,16};
+    tools.regionY=B::scoreY(small)+(small?.134f*B::layerScale:0);
     const auto board=local?translate(tools.pose.center)*rotate(tools.pose.rotation)*
-        translate({0,B::scoreY(compact && !controls),0})*scale({factor,factor,factor}):
+        translate({0,B::scoreY(small)*tools.edge.zoom,0})*scale({factor,factor,factor}):
         translate(tools.shift)*base*translate({0,controls?.369f:compact?.093f:.337f,-.444f})*rotate(tilt);
     if(controls) {
         std::vector<scoreview::Caption> labels;
@@ -2571,9 +2572,10 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
 practice::PalmMenu::Action Piarno::updatePalm(bool active,bool midi,double dt) {
     using Q=practice::PalmMenu;
     const auto eye=scene->headPosition;
-    const bool up=active && engine->hands.leftPalmUp(eye,pianoScene.pos.y+.17f);
+    const bool up=active && ((palm.open && (palmTools.edge.mode || palmTools.quiet>0)) || engine->hands.leftPalmUp(eye,pianoScene.pos.y+.17f));
     if(palm.update(active,up,midi,dt)) {
-        palmTools={};
+        float z=palmTools.edge.zoom;
+        palmTools={};palmTools.edge.zoom=z;palmTools.region={170,93,24};
         palmTools.setup(1,.124f);
         float yaw=pianoScene.rot.y;
         alignkeys::view(scene->headForward.x,scene->headForward.z,yaw);
@@ -2585,9 +2587,20 @@ practice::PalmMenu::Action Piarno::updatePalm(bool active,bool midi,double dt) {
         log("Left palm opened");
     }
     if(!palm.open) return Q::None;
-    auto tip=engine->hands.indexTip(false,false);
-    if(tip) tip=(translate(palm.center)*rotate(palm.rotation)).InvertedHomogeneousTransform().Transform(*tip);
-    handinput::Point tips[2]={{},tip};
+    const auto inv=(translate(palm.center)*rotate(palm.rotation)).InvertedHomogeneousTransform();
+    handinput::Point world[2],tips[2];
+    float distances[2][2];
+    engine->hands.pinchDistances(eye.y-.8f,distances);
+    float pinch[2]={distances[0][0],distances[1][0]};
+    for(int i=0;i<2;i++)if(auto p=engine->hands.indexTip(i==0,false)){
+        world[i]=p;tips[i]=palmTools.local(inv.Transform(*p));
+    }
+    if(palmTools.manipulate(world,tips,pinch,eye,scene->headViewForward,float(dt))){
+        palm.center=palmTools.pose.center;palm.rotation=palmTools.pose.rotation;
+        palm.release();return Q::None;
+    }
+    tips[0].reset();
+    auto tip=tips[1];
     const float open[2]={-1,-1};
     if(palmTools.tick(tips,open,float(dt))==handinput::FloatingBar::Move){
         engine->sound.button();
@@ -2633,7 +2646,8 @@ void Piarno::renderPalm() {
     const char* display=basic || moonPractice.enabled?"显示设置":leap->rate==0?"速 0.25x":leap->rate==1?"速 0.5x":"速 1x";
     const char* names[]={play,display,"回首页","重新开始","重新对齐","收起",
         "切换图层","淡 5%","浓 5%",staff,"恢复默认","返回"};
-    const auto model=translate(palm.center)*rotate(palm.rotation);
+    float z=palmTools.edge.zoom;
+    const auto model=translate(palm.center)*rotate(palm.rotation)*scale({z,z,z});
     drawing.clear();
     drawing.slate(340,186,24);
     drawing.z=2;
@@ -2653,7 +2667,7 @@ void Piarno::renderPalm() {
     }
     drawGlass(model);
     auto caption=[&](std::string text,float x,float y,float size,color c) {
-        engine->renderText(text,model.Transform({x*.001f,y*.001f,.007f}),{size,size,size},palm.rotation,c,true);
+        engine->renderText(text,model.Transform({x*.001f,y*.001f,.007f}),vec3{size,size,size}*z,palm.rotation,c,true);
     };
     std::string title=palm.settings?std::string(scoreview::layerName(layers.selected))+"    "+std::to_string(layers.current().percent)+"%":
         palm.pending?"再点一次确认    放下左手取消":"快捷菜单    放下左手收起";
@@ -2685,7 +2699,7 @@ void Piarno::seekDock(int index) {
     } else leap->cursor=index;
 }
 mat4 Piarno::dockPose() const {
-    return translate(tools.pose.center)*rotate(tools.pose.rotation)*translate({0,handinput::FloatingBar::dockY,0});
+    return translate(tools.pose.center)*rotate(tools.pose.rotation)*translate({0,handinput::FloatingBar::dockY*tools.edge.zoom,0});
 }
 bool Piarno::touchDock() {
     if(!tools.pose.valid || (introPage==IntroPage::Lesson && ghostLesson.pulse())) return false;
@@ -2693,7 +2707,7 @@ bool Piarno::touchDock() {
     auto inverse=dockPose().InvertedHomogeneousTransform();
     auto tip=[&](bool left) -> D::Tip {
         auto t=engine->hands.indexTip(left,!(introPage==IntroPage::Lesson?lessonPaused:leap->paused));
-        if(t) t=inverse.Transform(*t);
+        if(t) t=tools.local(inverse.Transform(*t));
         return t;
     };
     const auto action=dock.tick(tip(true),tip(false));
@@ -2729,11 +2743,12 @@ void Piarno::renderDock() {
     bool basic=introPage==IntroPage::Lesson;
     bool demo=!basic && !moonPractice.enabled;
     int rate=basic?lessonRate:leap->rate;
-    const auto board=dockPose();
+    float z=tools.edge.zoom;
+    const auto board=dockPose()*scale({z,z,z});
     const vec3 rot=tools.pose.rotation;
     const color white{243,249,255,255},mint{117,248,226,255};
     auto label=[&](std::string text,float x,float y,float size,color c) {
-        engine->renderText(text,board.Transform({x*.001f,y*.001f,.009f}),{size,size,size},rot,c,true);
+        engine->renderText(text,board.Transform({x*.001f,y*.001f,.009f}),vec3{size,size,size}*z,rot,c,true);
     };
     auto point=[&](int index) {
         if(!demo) return std::to_string(index+1);
@@ -2743,6 +2758,7 @@ void Piarno::renderDock() {
     drawing.clear();
     if(!(basic?lessonPaused:leap->paused) || (basic && ghostLesson.pulse()))return;
     engine->hands.contact.set(board,.243f,.066f,.005f);
+    tools.dockVisible=true;
     drawing.slate(486,132,25);
     drawing.z=1;
     drawing.card(0,13,428,5,2,{109,143,177,220});
@@ -2918,12 +2934,14 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
         (performance && moonPractice.enabled && moonPractice.done());
     const bool paused=lesson?lessonPaused:performance?leap->paused:isPaused;
     const bool fit=lesson && ghostLesson.fitting();
-    if(!scene->headValid){tools.release();return B::None;}
+    if(!scene->headValid){tools.edge.release();tools.release();return B::None;}
     if(home && !historyPage) {
         if(tools.pose.valid && tools.pose.moved) window.adopt(tools.pose);
+        if(tools.page)grip.zoom=tools.edge.zoom;
         tools={};
         return B::None;
     }
+    if(!tools.page)tools.edge.zoom=grip.zoom;
     if(!tools.page && window.valid && window.moved) {
         tools.pose.adopt(window);
         tools.origin=window.center;
@@ -2998,14 +3016,22 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
         tools.origin=w.center;
     }
     if(!active || !w.valid || palm.open || !scene->originChanges.empty()) {
-        tools.release();tools.clearLayer();if(!scene->originChanges.empty())tools={};return B::None;
+        tools.edge.release();tools.release();tools.clearLayer();if(!scene->originChanges.empty())tools={};return B::None;
     }
     const auto inv=(translate(w.center)*rotate(w.rotation)).InvertedHomogeneousTransform();
     handinput::Point tips[2];
     float distances[2][2];
     engine->hands.pinchDistances(eye.y-.8f,distances);
     float pinch[2]={distances[0][0],distances[1][0]};
-    for(int i=0;i<2;i++)if(auto p=engine->hands.indexTip(i==0,false)) tips[i]=inv.Transform(*p);
+    handinput::Point world[2];
+    for(int i=0;i<2;i++)if(auto p=engine->hands.indexTip(i==0,false)){
+        world[i]=p;tips[i]=tools.local(inv.Transform(*p));
+    }
+    const int before=tools.edge.mode;
+    if(tools.manipulate(world,tips,pinch,eye,scene->headViewForward,dt)) {
+        if(before!=tools.edge.mode)log("Panel grip page="+std::to_string(page)+" mode="+std::to_string(tools.edge.mode)+" zoom="+std::to_string(tools.edge.zoom));
+        return B::None;
+    }
     auto action=tools.tick(tips,pinch,dt);
     if(layers && !tools.near && tools.quiet<=0) {
         const int prior=tools.layerHeld;
@@ -3037,7 +3063,7 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
     w.update(eye,scene->headViewForward,false,true,grab,0,0,dt,true);
     tools.shift=w.center-tools.origin;
     if(action==B::More)tools.expanded=true;
-    if(action==B::Close || action==B::Black || action==B::Align || action==B::Restart || action==B::Help ||
+    if(action==B::Close || action==B::Bridge || action==B::Black || action==B::Align || action==B::Restart || action==B::Help ||
        action==B::Ghost || action==B::Side || action==B::Alternate || action==B::Staff)tools.expanded=false;
     if(action!=B::None) {
         engine->sound.button();
@@ -3079,12 +3105,13 @@ void Piarno::renderBar() {
     using B=handinput::FloatingBar;
     if(!tools.page || !tools.pose.valid || palm.open)return;
     auto& w=tools.pose;
-    auto model=translate(w.center)*rotate(w.rotation)*translate({0,tools.y,0});
+    float z=tools.edge.zoom;
+    auto model=translate(w.center)*rotate(w.rotation)*scale({z,z,z})*translate({0,tools.y,0});
     const float drop=tools.grid?.027f*((tools.count+3)/4):0;
     if(tools.grid)
         engine->hands.contact.set(model*translate({0,-drop,0}),tools.half(),drop+.027f,.004f);
     else if(tools.layerNear)
-        engine->hands.contact.set(translate(w.center)*rotate(w.rotation)*translate({0,B::layerY,0}),
+        engine->hands.contact.set(translate(w.center)*rotate(w.rotation)*scale({z,z,z})*translate({0,B::layerY,0}),
                                   .39f*B::layerScale,.199f*B::layerScale,.004f);
     else if(tools.near || tools.held==B::Move || engine->hands.contact.width==0)
         engine->hands.contact.set(model,tools.half(),.027f,.008f-.0045f*tools.depth(tools.held));
@@ -3114,29 +3141,31 @@ void Piarno::renderBar() {
         tools.hover==B::Move?scoreview::Ink{6,33,54,255}:scoreview::Ink{213,246,255,255});
     for(int i=0;i<tools.count;i++)
         cap(tools.button(i)*1000,(tools.buttonY(i)-tools.y)*1000,tools.grid?106:88,tools.ids[i]);
-    if(tools.near && tools.held!=B::Move) {
+    if(!tools.edge.mode && tools.near && tools.held!=B::Move) {
         drawing.z=10;
         drawing.oval(tools.x*1000,(tools.v-tools.y)*1000,5,5,{255,246,176,255});
     }
     drawGlass(model);
     auto text=[&](float x,const char* name,B::Action id,float y=0) {
         float travel=tools.depth(id);
-        engine->renderText(name,model.Transform({x,y+.0015f-.0025f*travel,.009f-.0045f*travel}),{.015f,.015f,.015f},w.rotation,
+        engine->renderText(name,model.Transform({x,y+.0015f-.0025f*travel,.009f-.0045f*travel}),vec3{.015f,.015f,.015f}*z,w.rotation,
             tools.hover==id || travel>.16f?color{6,33,54,255}:color{238,249,255,255},true);
     };
-    text(tools.handle()+.012f,"拖动",B::Move);
+    const auto handle=tools.edge.mode==3?std::to_string(int(std::round(z*100)))+"%":"拖动";
+    text(tools.handle()+.012f,handle.c_str(),B::Move);
     if(tools.grid && tools.page==8) {
         std::ostringstream status;
         status<<std::fixed<<std::setprecision(2)<<playbackSpeed.get()<<" 倍    "<<int(currentTime)<<" 秒";
-        engine->renderText(status.str(),model.Transform({-.145f,0,.007f}),{.014f,.014f,.014f},w.rotation,{190,235,255,255},true);
+        engine->renderText(status.str(),model.Transform({-.145f,0,.007f}),vec3{.014f,.014f,.014f}*z,w.rotation,{190,235,255,255},true);
         std::ostringstream speed;
         speed<<"瀑布速度 "<<std::fixed<<std::setprecision(2)<<scrollSpeed.get();
-        engine->renderText(speed.str(),model.Transform({.145f,0,.007f}),{.014f,.014f,.014f},w.rotation,{190,235,255,255},true);
+        engine->renderText(speed.str(),model.Transform({.145f,0,.007f}),vec3{.014f,.014f,.014f}*z,w.rotation,{190,235,255,255},true);
     }
     for(int i=0;i<tools.count;i++)text(tools.button(i),tools.labels[i],tools.ids[i],tools.buttonY(i)-tools.y);
 }
 
 void Piarno::render() {
+    tools.region={};tools.dockVisible=false;
     if(!tools.grid)renderContent();
     else {engine->hands.contact={};engine->hands.calibrating=false;}
     renderBar();
@@ -3172,7 +3201,6 @@ void Piarno::renderContent() {
            ghostLesson.phase()!=ghost::Phase::Complete) renderDock();
         return;
     }
-    auto &mid = pianoKeys[pianoKeys.size()/2];
     const bool waiting=!isPaused && waitEnabled && gate.waiting(currentTime);
     std::string cue="请弹";
     if(waiting){
@@ -3194,13 +3222,7 @@ void Piarno::renderContent() {
         }
         renderScore(fileScore,currentTime,"MIDI    "+status,review,false);
     } else {
-        engine->renderText(!online ? "MIDI 未连接" :
-            (isPaused ? (wifi ? "无线 MIDI 已连接" : "USB MIDI 已连接") : (waiting ? cue : "MIDI 已连接")),
-                           tools.shift+mid.globalPos(mid.pos + vec3{0, 1.35f, -2}),
-                           vec3{0.14, 0.16, 0.16},
-                           pianoScene.rot,
-                           online ? color{80,255,190,255} : color{255,170,70,255});
-
+        std::string connection=!online?"MIDI 未连接":isPaused?(wifi?"无线 MIDI 已连接":"USB MIDI 已连接"):waiting?cue:"MIDI 已连接";
         std::string readout = imported ? "练习进度 " + std::to_string(gate.completed()) + " / "
             + std::to_string(gate.count()) : "P-121   73 键";
         const auto down = gate.pressed();
@@ -3215,23 +3237,15 @@ void Piarno::renderContent() {
         }
         if(online && feedback>0 && lastKey>=0)
             readout="刚才弹了 "+noteName(lastKey);
-        engine->renderText(readout,
-                           tools.shift+mid.globalPos(mid.pos + vec3{0, 1.f, -2}),
-                           vec3{0.095, 0.11, 0.11},
-                           pianoScene.rot,
-                           feedback>0 ? (lastWrong ? color{255,115,100,255}:color{90,255,175,255}) : color{215, 230, 255, 255});
-        engine->renderText("A 播放或暂停    B 返回首页    按下右摇杆查看说明",
-            tools.shift+mid.globalPos(mid.pos+vec3{0,0.60f,-2}),vec3{0.045f,0.055f,0.05f},
-            pianoScene.rot,color{230,240,255,240});
-
         const std::string hint = demo.side ?
             std::string(demo.side==1 ? "右手示范" : "左手示范") +
                 (demo.finger ? std::string("   ") + fingerName(demo.finger) : "   休息") +
                 (demo.side==1 ? "   左 Y 切左手" : "   左 Y 关闭示范") :
             (isPaused ? "短按左 Y 示范" : "暂停后可看指法示范");
-        engine->renderText(hint + (demo.skeleton ? "    长按左 Y 显示半透明手" : "    长按左 Y 显示骨骼线"),
-            tools.shift+mid.globalPos(mid.pos+vec3{0,.43f,-2}),vec3{.045f,.055f,.05f},
-            pianoScene.rot,color{200,187,255,255});
+        renderPanel(connection,{readout,hint+(demo.skeleton?"    长按左 Y 显示半透明手":"    长按左 Y 显示骨骼线")},
+                    "A 播放或暂停    B 返回首页    按下右摇杆查看说明",
+                    online?color{80,255,190,255}:color{255,170,70,255},
+                    feedback>0?(lastWrong?color{255,115,100,255}:color{90,255,175,255}):color{215,230,255,255});
     }
     pianoScene.render();
     if (placed)

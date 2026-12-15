@@ -7,6 +7,9 @@ int main() {
     using M=OVR::Matrix4f;
     std::vector<float> mesh{0,0,-1, -.1f,0,0, -.2f,.01f,0};
     assert(c.correction(mesh,0).LengthSq()==0);
+    c.set(M::Scaling(1.4f,1.4f,1.4f),.2f,.1f,.005f);
+    assert(c.atPanel({.27f,.13f,0}) && !c.atPanel({.30f,0,0}));
+    assert(std::abs(c.front-.007f)<.00001f && std::abs(c.normal.Length()-1)<.00001f);
     c.set(M::RotationY(1.57079633f),.219f,.089f,.004f);
     assert(c.atPanel({.01f,0,0}));
     assert(!c.atPanel({.01f,-.25f,0}));

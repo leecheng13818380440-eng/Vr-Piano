@@ -131,7 +131,7 @@ private:
     void renderCalibration();
     void renderHelp();
     void renderPanel(const std::string& title, std::initializer_list<std::string> lines,
-                     const std::string& footer);
+                     const std::string& footer,color heading={112,234,255,255},color firstLine={240,245,255,255});
     void renderKeyboardOverlay(const mat4& model, bool calibrationView, bool drawFaces);
     void placeDemoHand(const mat4& worldFromPiano);
 
