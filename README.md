@@ -26,7 +26,7 @@
 用食指按住「拖动」横移、升降，向自己收回指尖松开。主菜单、列表、记录、校准、练习、更多和结课沿用手动摆放的位置。掌心快捷菜单也有独立拖动条。跟练的键位、指法、瀑布仍以真琴为准。
 
 - 拖动时锁定投影方向和参考点，小幅抖动与快速移动分别滤波，短时追踪缺失最多保留 110 毫秒，恢复后重新取点。菜单滑动及进度条保持原有用途。
-- PanelDragTest、FloatingBarTest、HandInputTest、PracticeDockTest、PalmMenuTest、AlignmentTouchTest、HandContactTest、MenuTest、GlassMenuTest 通过。模拟 60 / 72 / 90 / 120 Hz 匀速 0.4 米每秒，半秒末位置差 5.7 至 7.9 毫米，仅测滤波。另有课程改动并行，拖动版本从 01beba1 单独构建。待确认独立包安装与实机手感。
+- PanelDragTest、FloatingBarTest、HandInputTest、PracticeDockTest、PalmMenuTest、AlignmentTouchTest、HandContactTest、MenuTest、GlassMenuTest 通过。模拟 60 / 72 / 90 / 120 Hz 匀速 0.4 米每秒，半秒末位置差 5.7 至 7.9 毫米，仅测滤波。另有课程改动并行，拖动版本从 01beba1 单独构建。独立包签名验证通过，已覆盖安装并启动 Quest 2，Wi-Fi MIDI 在线，读回 39 条练习记录和月光进度 257 / 289。待实机体验拖动手感。
 
 ### 2026-12-15　1.61.0-Chinese（85）真人分级课程
 
