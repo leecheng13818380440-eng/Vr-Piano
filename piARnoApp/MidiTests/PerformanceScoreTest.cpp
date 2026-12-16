@@ -17,6 +17,15 @@ int main(int argc,char** argv) {
     assert(sharp(61) && !sharp(60) && !sharp(65));
     Timeline score;
     Drawing d;
+    Timeline grid;
+    for(int i=0;i<20;i++)grid.add(.2+i*.5,.2+i*.5+(i%3==0?.12:i%3==1?.25:1.),60+i%6,1,1+i%5);
+    grid.estimate();
+    assert(std::abs(grid.bpm()-120)<.001 && grid.origin==.2);
+    for(double t:{0.,.2,2.2,4.1999,4.2,4.201,9.5}){
+        d.staff(grid,t);validate(d);
+        auto frozen=d.vertices;
+        d.staff(grid,t);assert(frozen==d.vertices);
+    }
     PianoLeap clip;
     moon::build(clip);
     score.capture(clip);

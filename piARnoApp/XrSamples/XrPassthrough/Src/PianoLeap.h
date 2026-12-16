@@ -24,7 +24,12 @@ struct PianoLeap {
     double cursor=0;
     bool paused=false;
     int rate=1;
-    float speed() const { return rate==0 ? .25f : rate==1 ? .5f : 1.f; }
+    float fineSpeed=0;
+    float speed() const { return fineSpeed>0?fineSpeed:rate==0 ? .25f : rate==1 ? .5f : 1.f; }
+    int bpm(double reference) const {return int(std::lround(reference*speed()));}
+    void nudge(double reference,int delta) {
+        fineSpeed=float(std::clamp(bpm(reference)+delta,int(std::ceil(.2*reference)),int(std::round(reference)))/reference);
+    }
     void restart() { cursor=0; paused=false; rate=1; }
     bool load(const std::string& source) {
         std::istringstream in(source);

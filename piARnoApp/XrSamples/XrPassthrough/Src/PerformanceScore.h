@@ -17,7 +17,28 @@ struct Note {
 struct Timeline {
     std::vector<Note> notes;
     double length=0;
-    void clear() {notes.clear(); length=0;}
+    double beat=.5,origin=0;
+    double bpm() const {return 60./beat;}
+    void clear() {notes.clear(); length=origin=0;beat=.5;}
+    // A practice pulse, not a claim about the published metre or tempo.
+    void estimate() {
+        if(notes.empty())return;
+        std::vector<double> times;
+        for(auto& n:notes)times.push_back(n.start);
+        std::sort(times.begin(),times.end());
+        origin=times.front();
+        std::vector<double> gaps;
+        double last=origin;
+        for(double t:times)if(t-last>.060){
+            if(t-last<2)gaps.push_back(t-last);
+            last=t;
+        }
+        if(gaps.empty())return;
+        std::sort(gaps.begin(),gaps.end());
+        beat=gaps[gaps.size()/2];
+        while(beat<.36)beat*=2;
+        while(beat>.72)beat*=.5;
+    }
     void add(double a,double b,int midi,int side,int finger=0) {
         if(midi<21 || midi>108 || !(b>a)) return;
         notes.push_back({a,b,midi,side,finger});
@@ -38,6 +59,7 @@ struct Timeline {
             }
         }
         length=clip.frames.size()/Clip::fps;
+        estimate();
     }
 };
 using Ink=std::array<uint8_t,4>;
@@ -172,6 +194,17 @@ struct Drawing {
         z=4;
         oval(x,153,3.5f,3.5f,dark);
     }
+    // Small vector numerals, independent of the headset font atlas.
+    void number(int value,float x,float y,float h,Ink ink) {
+        constexpr int codes[]={63,6,91,79,102,109,125,7,127,111};
+        if(value>=10)number(value/10,x-h*.82f,y,h,ink);
+        int bits=codes[value%10];
+        float w=h*.29f;
+        for(int j=0;j<3;j++)if(bits&(j==0?1:j==1?64:8))
+            box(x,y+(1-j)*h*.5f,2*w+1,h*.14f,ink);
+        for(int j=0;j<4;j++)if(bits&(j==0?32:j==1?2:j==2?16:4))
+            box(x+(j%2?1:-1)*w,y+(j<2?1:-1)*h*.25f,h*.14f,h*.5f,ink);
+    }
     void staff(const Timeline& song,double now) {
         clear();
         Window win(now);
@@ -181,7 +214,19 @@ struct Drawing {
         for(int base:{-52,22}) for(int j=0;j<5;++j) box(0,base+10*j,762,1.25f,rule);
         box(-381,5,1.8f,114,dark);
         clefs();
-        float cursor=win.x(now);
+        const double bar=4*song.beat;
+        int measure=std::max(0,int(std::floor((now-song.origin+1e-8)/bar)));
+        int first=measure-measure%2;
+        double begin=song.origin+first*bar;
+        auto pageX=[&](double t){return -292.f+float((t-begin)/bar)*326.f;};
+        for(int i=0;i<2;i++){
+            float x=-302+326*i;
+            box(x,5,1.8f,114,rule);
+            number(first+i+1,x+18,125,9,rule);
+            for(int j=1;j<4;j++) box(x+10+j*81.5f,5,1,9,{147,169,184,255});
+        }
+        box(365,5,1.8f,114,rule);
+        float cursor=std::clamp(pageX(now),-300.f,361.f);
         box(cursor,0,14,263,{155,140,255,112});
         z=3;box(cursor,0,2.6f,263,{104,65,225,255});
         oval(cursor,129,5,5,{104,65,225,255});
@@ -189,12 +234,22 @@ struct Drawing {
         box(0,-133,766,3,{188,208,218,255});
         box(-383+383*progress,-133,766*progress,3,{0,150,142,255});
         // At a page turn a still-sounding note stays at the cursor.
+        float labelEnd[2][3]={{-400,-400,-400},{-400,-400,-400}};
         for(int pass=0;pass<2;++pass) for(const auto& n:song.notes) {
             const bool on=win.active(n);
             if(on!=bool(pass)) continue;
-            float x=win.x(n.start);
-            if(on && x< -313) x=cursor;
-            if(x< -313 || x>370) continue;
+            if(n.start>=begin+2*bar-1e-8 || (!on && n.start<begin-1e-8))continue;
+            float x=pageX(std::max(begin,n.start));
+            x=std::min(x,366.f);
+            if(n.finger>0 && n.finger<=5){
+                int hand=n.side==0?0:1;
+                for(int lane=0;lane<3;lane++)if(x-labelEnd[hand][lane]>=12){
+                    number(n.finger,x,(hand?1.f:-1.f)*(86+lane*14),10,
+                           hand?Ink{14,95,158,255}:Ink{164,44,94,255});
+                    labelEnd[hand][lane]=x;
+                    break;
+                }
+            }
             int d=step(n.midi);
             bool upper=n.midi>=60;
             int pos=upper?d-2:d+10;
@@ -204,7 +259,14 @@ struct Drawing {
             for(int k=-2;k>=pos;k-=2) box(x,base+5*k,20,1.5f,ink);
             for(int k=10;k<=pos;k+=2) box(x,base+5*k,20,1.5f,ink);
             float dir=pos<4?1:-1;
-            line(x+dir*5,y,x+dir*5,y+dir*24,1.9f,ink);
+            const double beats=(n.end-n.start)/song.beat;
+            float stem=x+dir*5,tip=y+dir*24;
+            if(beats<3.5)line(stem,y,stem,tip,1.9f,ink);
+            for(int f=0;f<(beats<.36?2:beats<.75?1:0);f++){
+                float top=tip-dir*6*f;
+                line(stem,top,stem+7,top-dir*5,2.3f,ink);
+                line(stem+7,top-dir*5,stem+8,top-dir*9,1.6f,ink);
+            }
             if(sharp(n.midi)) {
                 for(int j:{-1,1}) {
                     box(x-14+j*2.4f,y,1.5f,17,ink);
@@ -214,6 +276,7 @@ struct Drawing {
             if(on) oval(x,y,10,8,accent(n.side));
             z+=1;
             oval(x,y,6.3f,4.6f,ink,.23f);
+            if(beats>=1.5)oval(x,y,3.9f,2.2f,paper,.23f);
         }
     }
     static constexpr float runway=330, horizon=2.4f;

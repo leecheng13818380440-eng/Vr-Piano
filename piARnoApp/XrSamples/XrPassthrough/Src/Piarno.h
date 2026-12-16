@@ -172,6 +172,7 @@ private:
 
     int demoKey = -1;
     PianoLeap studySource,studyClip,duetClip;
+    recorded::Session session;
     int studies() const { return studySource.frames.empty()?0:3; }
     bool realShelf=true;
     bool catalogReady() const {return !works[5].frames.empty() && !works[6].frames.empty() && !works[7].frames.empty() && !works[8].frames.empty() && !works[9].frames.empty() && !studySource.frames.empty() && !liveClip.frames.empty() && !chopinClip.frames.empty();}

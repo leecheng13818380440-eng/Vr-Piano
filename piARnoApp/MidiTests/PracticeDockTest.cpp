@@ -7,6 +7,19 @@ using D=practice::Dock;
 using V=OVR::Vector3f;
 int main(){
     D d;
+    for(float x:{.06f,.194f}) {
+        auto tempo=[&](float z,bool enable){return d.tick(V{x,.049f,z},{},false,enable);};
+        assert(tempo(.04f,false)==D::None && tempo(0,false)==D::None && tempo(.03f,false)==D::None);
+        assert(tempo(.04f,true)==D::None && tempo(0,true)==D::None);
+        assert(tempo(.03f,true)==(x<.1f?D::Slower:D::Faster));
+    }
+    PianoLeap testTempo;
+    testTempo.rate=1;
+    assert(testTempo.bpm(120)==60);
+    testTempo.nudge(120,5);assert(testTempo.bpm(120)==65);
+    testTempo.nudge(120,-5);assert(testTempo.bpm(120)==60);
+    testTempo.nudge(120,-100);assert(testTempo.bpm(120)==24);
+    testTempo.nudge(120,200);assert(testTempo.bpm(120)==120);
     assert(!d.pauseTouch(V{D::pauseX,0,0},{}));
     assert(!d.pauseTouch(V{D::pauseX,0,.04f},{}));
     assert(!d.pauseTouch(V{D::pauseX,0,0},{}));

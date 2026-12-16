@@ -109,7 +109,7 @@ void Piarno::openCourse(int row) {
         if(captured()){
             const auto& l=recording();
             const auto& src=recorded::asset(l.source)?works[recorded::asset(l.source)]:l.source==recorded::Study105?studySource:l.source==recorded::Moon81?liveClip:chopinClip;
-            if(!recorded::extract(duetClip,src,l)){log("Recorded lesson unavailable");showIntroHome();return;}
+            if(!session.build(duetClip,src,row)){log("Recorded lesson unavailable");showIntroHome();return;}
             log("Recorded lesson "+std::to_string(row+1)+" source="+std::to_string(recorded::recordingId(l.source))+" start="+std::to_string(l.first)+" end="+std::to_string(l.last));
         } else coordination::build(duetClip,duet);
         leap=&duetClip;
@@ -897,6 +897,7 @@ void Piarno::update() {
         const int speedStep=menu.vertical(scene->rightStick.y,focused && !sideways);
         if (focused && (yEdge || speedStep)) {
             if(speedStep)engine->sound.button();
+            leap->fineSpeed=0;
             leap->rate=yEdge ? (leap->rate+1)%3 : std::clamp(int(leap->rate)-speedStep,0,2);
             log((duet>=0?"Duet speed=":leap==&studyClip?"Study105 speed=":liveMoon()?"Moon81 speed=":moonActive?"Moonlight speed=":"Chopin speed=")+std::to_string(leap->speed()));
         }
@@ -1067,7 +1068,7 @@ void Piarno::update() {
                 tracking.simulated=moonActive || (liveMoon() && menu.piece()==repertoire::silenceIndex) || (duet>=0 && !captured());
                 tracking.study105=captured()?recording().source==recorded::Study105:leap==&studyClip;
                 tracking.liveMoon=captured()?recording().source==recorded::Moon81:liveMoon();
-                tracking.skinTime=leap->cursor+(captured()?recorded::offset(recording()):tracking.study105?PianoLeap::cuts[menu.studyRow]:0);
+                tracking.skinTime=captured()?session.sourceTime(leap->cursor):leap->cursor+(tracking.study105?PianoLeap::cuts[menu.studyRow]:0);
                 const bool waitForKeys=moonPractice.enabled && moonPractice.waiting(leap->cursor);
                 const auto& sample=leap->frames[leap->index()];
                 for(int h=0;h<2;++h) {
@@ -1083,7 +1084,8 @@ void Piarno::update() {
                     }
                 }
                 tracking.skinModel=model*translate({origin,0,0});
-                tracking.trailLength=std::min(10,1+int(leap->cursor/2));
+                const int sinceCut=leap->index()-(captured()?session.frames[session.phrase(leap->index(),true)]:0);
+                tracking.trailLength=std::min(10,1+sinceCut/2);
                 for(int h=0;h<2;++h) {
                     for(int j=0;j<26;++j) tracking.performance[h][j]=toWorld(leap->joint(h,j));
                     for(int i=0;i<tracking.trailLength;++i)
@@ -1288,6 +1290,7 @@ void Piarno::beginIntroLesson() {
         demoKey=-1;
         engine->hands.demo.update(false,false,0,true);
         leap->restart();
+        leap->fineSpeed=0;
         recitalScore.capture(*leap);
         if(duet>=0) {
             recall=false; duetWatch=true;
@@ -2391,6 +2394,7 @@ void Piarno::renderGhost() {
             lessonScore.add(start,start+ghostLesson.scoreDuration(i),
                             ghostLesson.scoreNote(i).midi,ghostLesson.leftHand()?0:1,ghostLesson.scoreNote(i).finger);
         }
+        lessonScore.estimate();
         if(ghostLesson.reading()) {
             cue="第 "+std::to_string(ghostLesson.step()+1)+" 音";
             if(online && ghostLesson.result().verdict==ghost::Verdict::None)
@@ -2570,7 +2574,8 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
             auto header=[&](const std::string& text,float x,float size,color ink) {
                 engine->renderText(text,board.Transform({x,.153f,.006f}),{size*factor,size*factor,size*factor},local?tools.pose.rotation:pianoScene.rot+tilt,ink);
             };
-            header(blend.hint>0?"按下右摇杆重置当前项":heading,-.224f,.018f,{242,250,255,255});
+            header(blend.hint>0?"按下右摇杆重置当前项":heading,-.224f,
+                   blend.hint>0?.018f:std::min(.018f,.62f/std::max(1.f,float(heading.size()))),{242,250,255,255});
             header(scoreview::layerName(layers.selected),.001f,.016f,{190,210,234,255});
             header("淡",.087f,.016f,{112,241,217,255});
             header("浓",.302f,.016f,{188,182,255,255});
@@ -2677,6 +2682,7 @@ practice::PalmMenu::Action Piarno::updatePalm(bool active,bool midi,double dt) {
     auto& layers=engine->hands.blend;
     if(action==Q::Display && introPage==IntroPage::Leap && !moonPractice.enabled) {
         palm.settings=false;
+        leap->fineSpeed=0;
         leap->rate=(leap->rate+1)%3;
     }
     if(action==Q::Layer) layers.selected=(layers.selected+1)%4;
@@ -2826,7 +2832,7 @@ bool Piarno::touchDock() {
         return t;
     };
     const bool dragging=dock.held==D::Track;
-    const auto action=dock.tick(tip(true),tip(false),bool(audition));
+    const auto action=dock.tick(tip(true),tip(false),bool(audition),introPage==IntroPage::Leap);
     if(action==D::None) return false;
     const int i=dockIndex(),n=dockCount();
     if(n<1 || i>=n) return false;
@@ -2842,11 +2848,23 @@ bool Piarno::touchDock() {
     engine->sound.button();
     log("Practice dock action="+std::to_string(action)+" index="+std::to_string(i));
     if(action==D::Resume) {gestures.quiet=.35;return true;}
-    if(action==D::Speed) {
+    if(!basic && (action==D::Slower || action==D::Faster)) {
+        leap->nudge(recitalScore.bpm(),action==D::Slower?-5:5);
+        log("Practice BPM="+std::to_string(leap->bpm(recitalScore.bpm())));
+    } else if(action==D::Speed) {
+        if(!basic)leap->fineSpeed=0;
         auto& rate=basic?lessonRate:leap->rate;
         rate=(rate+1)%3;
     } else if(action==D::Previous || action==D::Next) {
-        seekDock(i+(action==D::Previous?-stride:stride));
+        int dir=action==D::Previous?-1:1;
+        int dest=i+dir*stride;
+        if(!basic && captured()) {
+            bool demo=!moonPractice.enabled;
+            int section=session.phrase(i,demo);
+            if(dir>0 && section+1==int(session.groups.size()))return false;
+            dest=session.jump(i,demo,dir);
+        }
+        seekDock(dest);
     } else {
         int start=dock.mark(action,i);
         if(start>=0) seekDock(start);
@@ -2879,6 +2897,9 @@ void Piarno::renderDock() {
     tools.dockVisible=true;
     drawing.slate(486,132,25);
     drawing.z=1;
+    if(!basic && !audition) for(int x:{60,194})
+        drawing.card(x,49,66,29,12,dock.hover==(x==60?D::Slower:D::Faster)?
+            scoreview::Ink{15,138,148,255}:scoreview::Ink{48,85,124,255});
     drawing.card(0,13,428,5,2,{109,143,177,220});
     const float cursor=D::pos(i,n);
     if(cursor>-213) drawing.card((cursor-214)/2,13,214+cursor,5,2,{105,195,255,255});
@@ -2904,15 +2925,23 @@ void Piarno::renderDock() {
     label(point(i)+" / "+point(n-1),-152,44,.015f,white);
     if(audition) {
         label(audition->ended?"示范结束":dock.held==D::Track?"定位中":(basic?lessonPaused:leap->paused)?"已暂停":"示范中",0,44,.015f,mint);
-        label(rate==0?"0.25x":rate==1?"0.5x":"1x",181,44,.015f,white);
+        label(basic?std::string(rate==0?"0.25x":rate==1?"0.5x":"1x"):"约 "+std::to_string(leap->bpm(recitalScore.bpm()))+" BPM",181,44,.015f,white);
         label("拖动进度条回看或预习    返回跟练接着弹",0,-31,.016f,white);
         return;
     }
     std::string tip=dock.looping()?"循环 "+point(dock.a)+" - "+point(dock.b):
         dock.a>=0?(i<dock.a?"终点需在起点后":"选终点 "+point(dock.a)):demo?"拖动定位":basic?"按音定位":duet==2?"按双手组合定位":"按组定位";
-    label(tip,23,44,.014f,mint);
-    label(dock.segment?"分段练习":basic && ghostLesson.phase()==ghost::Phase::Follow?"跟弹调速":"已暂停",178,44,.014f,white);
-    const char* names[]={demo?"-0.5s":"上一个","起点","终点","清除",rate==0?"0.25x":rate==1?"0.5x":"1x",demo?"+0.5s":"下一个","继续"};
+    if(!basic) {
+        label("-5",60,49,.016f,white);
+        label(std::to_string(leap->bpm(recitalScore.bpm())),127,49,.016f,mint);
+        label("+5",194,49,.016f,white);
+        label(dock.a>=0?tip:"约 BPM",-34,46,dock.a>=0?.009f:.014f,mint);
+    } else {
+        label(tip,23,44,.014f,mint);
+        label(dock.segment?"分段练习":basic && ghostLesson.phase()==ghost::Phase::Follow?"跟弹调速":"已暂停",178,44,.014f,white);
+    }
+    const bool phrases=!basic && captured();
+    const char* names[]={phrases?"回句":demo?"-0.5s":"上一个","起点","终点","清除",!basic && leap->fineSpeed>0?"变速":rate==0?"0.25x":rate==1?"0.5x":"1x",phrases?"下句":demo?"+0.5s":"下一个","继续"};
     for(int j=D::Previous;j<=D::Resume;++j) label(names[j-D::Previous],D::column(j),-34,.015f,white);
 
 }
@@ -2972,13 +3001,19 @@ void Piarno::renderLeap() {
         engine->renderText(std::to_string(f%5+1),key.globalPos(vec3{key.pos.x,.020f,-heightWhite/2+.023f}),
                            {.017f,.019f,.017f},pianoScene.rot+vec3{-.74f,0,0},accent);
     }
-    const std::string speed=leap->rate==0?"四分之一速":leap->rate==1?"半速":"原速";
+    std::string speed="约 "+std::to_string(leap->bpm(recitalScore.bpm()))+" BPM";
+    if(captured()) {
+        int phrase=session.phrase(leap->index(),true);
+        speed=std::to_string(phrase+1)+"/"+std::to_string(session.groups.size())+" 句   "+speed;
+    }
+    const char* phraseGoal=captured() && session.phrase(leap->index(),true)%2?
+        "接下一句    看准起音和换指":duet>=0?duetGoal():"";
     if(follow) {
         const std::string progress=std::to_string(moonPractice.completed())+" / "+std::to_string(moonPractice.count());
         const std::string course=duet>=0?std::string(duetTitle()):std::string(currentWork().title)+"    "+MoonParts::name(part);
         std::string heading=course+"跟弹    "+progress+"    "+speed;
         std::string hint="看手指    和弦请同时按下    A 暂停    B 返回";
-        if(duet>=0) hint=std::string(duetGoal())+"    A 暂停    B 返回";
+        if(duet>=0) hint=std::string(phraseGoal)+"    A 暂停    B 返回";
         if(moonPractice.done()) {
             const auto& stats=moonPractice.review;
             int step=captured() && !recall && stats.clean*5<stats.groups*4?recorded::bridge(recordedRow()):-1;
@@ -3041,7 +3076,7 @@ void Piarno::renderLeap() {
     const double now=std::min(recitalScore.length,leap->cursor/PianoLeap::fps);
     const std::string time=clock(int(now))+" / "+clock(int(recitalScore.length+.5));
     const std::string play=leap->gap() && !duetWatch?"A 重播":leap->paused?"A 继续":"A 暂停";
-    const std::string guide=duetWatch?(captured()?std::string(duetGoal())+"    看完跟弹":"看完自动跟弹"):leap==&studyClip?coordination::look[menu.studyRow]:leap==&chopinClip && leap->jump()?"看左腕移动，再看手指落键":"粉色左手    青色右手";
+    const std::string guide=duetWatch?(captured()?std::string(phraseGoal)+"    看完跟弹":"看完自动跟弹"):leap==&studyClip?coordination::look[menu.studyRow]:leap==&chopinClip && leap->jump()?"看左腕移动，再看手指落键":"粉色左手    青色右手";
     if(audition) {
         renderScore(recitalScore,now,title+"    示范    "+speed,"A 播放或暂停    B 返回跟练",true);
         return;
@@ -3186,7 +3221,7 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
             }
         } else if(hit>=5 && hit<=7) {
             if(lesson)lessonRate=hit-5;
-            else leap->rate=hit-5;
+            else {leap->fineSpeed=0;leap->rate=hit-5;}
         } else if(hit>=10 && hit<=12) {
             constexpr int order[]={1,0,2};
             picker.preview=int(part)==order[hit-10]?-1:order[hit-10];
@@ -3544,6 +3579,7 @@ void Piarno::importTiles(const std::vector<int>& data) {
     }
     fileScore.clear();
     for(const auto& t:allTiles) fileScore.add(t.startTime,t.endTime,t.key+offset,2);
+    fileScore.estimate();
     log("Imported tiles " + std::to_string(allTiles.size()));
 }
 

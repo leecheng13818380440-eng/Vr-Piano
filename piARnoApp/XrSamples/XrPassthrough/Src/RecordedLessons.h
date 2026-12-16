@@ -1,5 +1,5 @@
 #pragma once
-#include "PianoLeap.h"
+#include "MoonPractice.h"
 
 // Original playback frames from the bundled FürElise extracts, not the raw
 // dataset timeline. 'first' and 'last' are inclusive attack bounds.
@@ -164,4 +164,69 @@ inline bool extract(PianoLeap& clip,const PianoLeap& source,const Lesson& l){
     clip.restart();
     return found;
 }
+
+// Each phrase keeps the source recording and hand filter of the selected lesson.
+// Start with its original motif, then answer it, connect it and revisit it.
+struct Session {
+    std::vector<int> frames,groups,sourceFrames;
+    int phrase(int index,bool demo) const {
+        const auto& starts=demo?frames:groups;
+        return std::max(0,int(std::upper_bound(starts.begin(),starts.end(),index)-starts.begin())-1);
+    }
+    int jump(int index,bool demo,int direction) const {
+        const auto& starts=demo?frames:groups;
+        int n=phrase(index,demo);
+        if(direction>0) n=std::min(n+1,int(starts.size())-1);
+        else if(index==starts[n] && n>0) --n;
+        return starts[n];
+    }
+    double sourceTime(double t) const {
+        int i=std::clamp(int(t),0,int(sourceFrames.size())-1);
+        return sourceFrames[i]+(i+1<int(sourceFrames.size()) && sourceFrames[i+1]==sourceFrames[i]+1?t-i:0.);
+    }
+    bool build(PianoLeap& out,const PianoLeap& source,int row) {
+        // Related phrases, indexed by zero-based lesson. Reuse timing only,
+        // never copy the other lesson's hand selection or score slot.
+        constexpr int answer[]={
+            3,3,3,0, 24,25,26,4, 0,11,9,10, 8,12,10,14,
+            19,19,19,18, 19,19,19,22, 4,5,6,26,
+            29,28,28,28, 33,34,33,33, 37,36,36,
+            42,42,42,41, 46,46,46,45, 50,50,50,49, 52,51,54,53,54};
+        static_assert(std::size(answer)==count);
+        *this={};out.frames.clear();
+        const auto& seed=list[row];
+        int total=0;
+        for(int pass=0;total<18 || pass<2;++pass) {
+            auto l=seed;
+            if(pass%2) {
+                auto& reply=list[answer[row]];
+                if(reply.source!=seed.source)return false;
+                l.first=reply.first;l.last=reply.last;
+                // Include the slightly staggered left-hand onset.
+                if(row==1 || row==2)l.first=430;
+                if(row==30)l.first=551;
+                if(row==32){l.first=770;l.last=846;}
+            }
+            PianoLeap part;
+            if(!extract(part,source,l))return false;
+            MoonPractice check;
+            check.start(part);
+            if(!check.count()) return false;
+            frames.push_back(int(out.frames.size()));
+            groups.push_back(total);
+            total+=int(check.count());
+            for(int i=0;i<int(part.frames.size());++i) {
+                out.frames.push_back(part.frames[i]);
+                sourceFrames.push_back(offset(l)+i);
+            }
+            // Explicit release prevents tied keys carrying over the splice.
+            auto rest=part.frames.back();
+            rest.keys.reset();rest.finger.fill(0);rest.mask[0]=rest.mask[1]=0;
+            out.frames.insert(out.frames.end(),8,rest);
+            sourceFrames.insert(sourceFrames.end(),8,offset(l)+int(part.frames.size())-1);
+        }
+        out.restart();
+        return true;
+    }
+};
 }

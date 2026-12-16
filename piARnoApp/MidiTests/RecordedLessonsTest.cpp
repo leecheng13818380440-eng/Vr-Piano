@@ -88,6 +88,40 @@ int main(int argc,char** argv){
         auto& src=asset(l.source)?studies[asset(l.source)]:l.source==Study105?study:l.source==Moon81?moon:chopin;
         PianoLeap clip;
         assert(extract(clip,src,l));
+        Session session;
+        PianoLeap full;
+        assert(session.build(full,src,i));
+        MoonPractice run;
+        run.start(full);
+        std::cout<<"lesson "<<i+1<<" full="<<run.count()<<" phrases="<<session.groups.size()<<std::endl;
+        assert(run.count()>=18 && session.groups.size()>=2);
+        assert(session.sourceFrames.size()==full.frames.size());
+        for(int j=0;j<int(full.frames.size());++j){
+            auto& f=full.frames[j];
+            auto& origin=src.frames[int(session.sourceTime(j))];
+            assert((f.keys & ~origin.keys).none());
+            for(int k=21;k<=108;k++)if(f.keys[k])assert(f.finger[k]==origin.finger[k]);
+        }
+        for(int j=0;j<int(session.groups.size());j++){
+            int start=session.groups[j];
+            assert(session.jump(start,false,-1)==session.groups[std::max(0,j-1)]);
+            run.seekPractice(full,start);
+            assert(session.phrase(run.stop(),true)==j);
+        }
+        run.restart(full);
+        for(size_t j=0;j<run.count();j++){
+            full.cursor=run.stop();
+            std::vector<practice::Change> down,up;
+            for(int k=28;k<=100;k++) if(run.target()[k]){
+                int digit=full.frames[run.stop()].finger[k];
+                assert(digit && (l.hands & (digit<=5?1:2)));
+                down.push_back({k,true});up.push_back({k,false});
+            }
+            run.update(full,.01,true,false,down);
+            run.update(full,.01,true,false,up);
+            assert(run.completed()==j+1);
+        }
+        assert(run.done() && run.review.clean==run.count());
         // The warm-ups must reconstruct the actual combined phrase without
         // changing even one note, including the offset between the hands.
         for(auto pair: {std::array<int,3>{0,1,2},{4,5,6},{16,17,18},{20,21,22},

@@ -8,7 +8,7 @@
 namespace practice {
 struct Dock {
     using Tip=std::optional<OVR::Vector3f>;
-    enum Action {None,Track,Previous,Start,End,Clear,Speed,Next,Resume};
+    enum Action {None,Track,Previous,Start,End,Clear,Speed,Next,Resume,Slower,Faster};
     int a=-1,b=-1,hover=None,held=None,owner=-1;
     bool segment=false,armed=false;
     float x=0,y=0;
@@ -47,7 +47,7 @@ struct Dock {
         if(held && z>practice::TouchDepth::lift) {release();return true;}
         return false;
     }
-    Action tick(Tip left,Tip right,bool trackOnly=false) {
+    Action tick(Tip left,Tip right,bool trackOnly=false,bool tempo=false) {
         auto inside=[](Tip t){return t && std::abs(t->x)<.249f && std::abs(t->y)<.078f &&
             t->z>-.072f && t->z<.10f;};
         bool l=inside(left),r=inside(right);
@@ -60,6 +60,10 @@ struct Dock {
         if(std::abs(x)<230 && std::abs(y-13)<20) hit=Track;
         if(!trackOnly && std::abs(y+34)<22) for(int i=Previous;i<=Resume;i++)
             if(std::abs(x-column(i))<31) hit=i;
+        if(tempo && !trackOnly && std::abs(y-49)<15) {
+            if(std::abs(x-60)<35)hit=Slower;
+            if(std::abs(x-194)<35)hit=Faster;
+        }
         if(held==Track && std::abs(y-13)<40) hit=Track;
         if(held && held!=hit) {release();return None;}
         if(hover!=hit) armed=false;
