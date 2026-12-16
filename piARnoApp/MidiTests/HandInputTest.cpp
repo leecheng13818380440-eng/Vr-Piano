@@ -97,7 +97,7 @@ int main(){
     assert(!list.tick(V{0,.003f,.022f},.5f,8,row,.014f) && row==0);
     list.begin(0,0,0);
     assert(list.tick(V{0,.039f,0},.5f,8,row,.014f) && list.first(row,8)==1);
-    assert(list.tick(V{0,.039f,.02f},.5f,8,row,.014f));
+    assert(list.tick(V{0,.039f,.04f},.5f,8,row,.014f));
     for(int i=0;i<150;++i) list.tick({},.5f,8,row,.014f);
     assert(!list.moving && list.shift()==0 && list.first(row,8)>1);
     list.begin(1,0,7);
@@ -111,6 +111,32 @@ int main(){
     assert(list.tick(V{0,.04f,0},.5f,8,row,.014f) && row==12);
     list.clear();list.begin(0,0,8);
     assert(list.tick(V{0,.013f,.022f},.5f,8,row,.014f));
+    for(int hz:{60,72,90,120}) {
+        const float dt=1.f/hz;
+        row=6;
+        list.begin(0,0,4);
+        assert(!list.tick(V{0,.004f,0},.5f,51,row,dt));
+        assert(list.tick(V{0,.006f,0},.5f,51,row,dt));
+        for(int i=1;i<=hz/4;++i) {
+            float prev=list.position;
+            assert(list.tick(V{0,.006f+.078f*i/(hz/4),0},.5f,51,row,dt));
+            assert(list.position>=prev && list.position-prev<.21f);
+            assert(std::abs(list.first(row,51)+list.shift()/78-list.position)<.001f);
+        }
+        assert(std::abs(list.position-6)<.2f);
+        assert(list.tick(V{0,.084f,.046f},.5f,51,row,dt));
+        Scroll fling=list;
+        int selected=row;
+        for(int i=0;i<2*hz;i++) fling.tick({},.5f,51,selected,dt);
+        assert(!fling.moving && fling.first(selected,51)==7);
+        list.catchTouch(V{0,.04f,.04f},{},.5f);
+        list.catchTouch(V{0,.04f,0},{},.5f);
+        assert(list.owner==0 && list.velocity==0);
+        float stopped=list.position;
+        for(int i=0;i<hz/20;i++) assert(list.tick({},.5f,51,row,dt));
+        assert(list.tick(V{0,.06f,0},.5f,51,row,dt) && list.position==stopped);
+        assert(list.tick(V{0,.05f,0},.5f,51,row,dt) && list.position<stopped);
+    }
     Pointer p;
     V side{.22f,.07f,1.25f},card{0,.073f,0};
     V ray=side+(card-side)*.35f;

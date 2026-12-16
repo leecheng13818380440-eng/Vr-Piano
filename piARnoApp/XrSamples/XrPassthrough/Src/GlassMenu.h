@@ -26,9 +26,10 @@ struct MenuView {
     std::string switchTo;
     std::string lessonTag;
     float shift=0;
+    bool scrolling=false;
     bool operator==(const MenuView& v) const {
         return first==v.first && count==v.count && selected==v.selected &&
-            switchTo==v.switchTo && tier==v.tier && shift==v.shift && home==v.home && library==v.library && connected==v.connected &&
+            switchTo==v.switchTo && tier==v.tier && shift==v.shift && scrolling==v.scrolling && home==v.home && library==v.library && connected==v.connected &&
             title==v.title && status==v.status && lessonTag==v.lessonTag && rows==v.rows;
     }
 };
@@ -375,13 +376,18 @@ inline void librarySurface(Drawing& d,std::vector<Caption>& labels,const MenuVie
     }
     for(size_t i=0;i<menu.rows.size();i++) {
         auto& row=menu.rows[i];
-        const bool on=menu.first+int(i)==menu.selected;
+        const bool on=!menu.scrolling && menu.first+int(i)==menu.selected;
         const float y=(menu.rows.size()-1)*39.f-10.f-78.f*i+menu.shift;
         const float fade=std::clamp((194.f-std::abs(y+10))/38.f,0.f,1.f);
         if(fade<=0) continue;
         const size_t start=d.colors.size(),labelStart=labels.size();
         d.z=1;
-        d.glass(141,y,448,70,20,on?white:Ink{107,139,178,93},
+        if(menu.scrolling) {
+            // Continuous focus across row boundaries, without a flashing white selection.
+            const float weight=std::max(0.f,1.f-std::abs(y+10)/78.f);
+            d.card(141,y,448,70,20,{34,uint8_t(65+48*weight),uint8_t(102+46*weight),214});
+            d.card(-72,y,4,32,2,{64,239,229,uint8_t(245*weight)});
+        } else d.glass(141,y,448,70,20,on?white:Ink{107,139,178,93},
             on?Ink{182,225,255,255}:Ink{25,46,82,130},on?white:Ink{188,213,247,99},1.5f);
         text(row.title,-56,y+12,21,on?navy:white,false);
         text(row.subtitle,-56,y-15,16,on?Ink{38,74,113,255}:soft,false);

@@ -324,7 +324,7 @@ void Piarno::update() {
     handinput::Point midpoint;
     const int previousGrip=grip.mode;
     grip.nearby=false;
-    if(homeGesture && focused && window.valid && handsFree && gestures.quiet<=0 &&
+    if(homeGesture && !scroll.moving && focused && window.valid && handsFree && gestures.quiet<=0 &&
        menu.page!=PianoMenu::Page::History && !frame.reset && (frame.changes.empty() || homeTools.held==Bar::Move)) {
         float pinch[2][2];
         engine->hands.pinchDistances(scene->headPosition.y-.80f,pinch);
@@ -369,7 +369,7 @@ void Piarno::update() {
         else if(!previousGrip) engine->sound.button();
     }
     if(!homeGesture) scroll.clear();
-    const auto gesture=gestures.tick(!barBusy && !homeTools.near && focused && handsFree && !palmBusy && !midpoint && ((alignGesture && calibrationMethod!=CalibrationMethod::Corners) || (calibration==Calibration::Off &&
+    const auto gesture=gestures.tick(!scroll.moving && !barBusy && !homeTools.near && focused && handsFree && !palmBusy && !midpoint && ((alignGesture && calibrationMethod!=CalibrationMethod::Corners) || (calibration==Calibration::Off &&
         (homeGesture || replayGesture || basicGesture || playingGesture || freeGesture || fitGesture))),!frame.changes.empty() || frame.reset,
         homeGesture || replayGesture || alignGesture || fitGesture || freeGesture || pausedGesture ||
         (playingGesture && moonPractice.enabled && moonPractice.done()),
@@ -585,7 +585,8 @@ void Piarno::update() {
             const bool library=prevPage==PianoMenu::Page::Shows || prevPage==PianoMenu::Page::Songs;
             const int end=count-visible;
             const float factor=menuScale();
-            if(!library || confirm || pinching) scroll.clear();
+            if(!library || confirm)scroll.clear();
+            if(library)scroll.catchTouch(right,left,factor);
             const bool consumed=library && scroll.tick(scroll.owner==1?left:right,factor,end,menu.row,float(dt));
             int hit=-1;
             if(consumed) pointer.clear();
@@ -1732,6 +1733,7 @@ void Piarno::renderIntroHome() {
     }
     if(songsPage && realMenu() && menu.row>=20) view.title=recorded::unit(menu.row);
     view.shift=scroll.shift();
+    view.scrolling=view.library && scroll.moving;
     view.connected=online;
     view.status=online?"钢琴已连接":"钢琴未连接";
     view.first=first;view.selected=menu.row;view.count=count;

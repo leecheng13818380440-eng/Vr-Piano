@@ -217,53 +217,87 @@ struct Grip {
 };
 
 struct Scroll {
+    static constexpr float pitch=78.f;
     int owner=-1;
-    float origin=0,last=0,position=0,velocity=0;
+    float origin=0,last=0,position=0,velocity=0,goal=0,missing=0;
     bool moving=false;
+    int catchHand=-1;
     void clear() {*this={};}
     int first(int row,int end) const {
         return moving?std::clamp(int(std::round(position)),0,end):std::clamp(row-2,0,end);
     }
-    float shift() const {return moving?(position-std::round(position))*78:0;}
+    float shift() const {return moving?(position-std::round(position))*pitch:0;}
     void begin(int hand,float y,int start) {
-        owner=hand;origin=last=y;position=float(start);velocity=0;
+        clear();owner=hand;origin=last=y;position=goal=float(start);
     }
-    // Capture the pressed row before hit-testing the next one. Positive Y
-    // drags the sheet up, revealing later entries. All speeds are rows/s.
+    // Require a fresh approach before braking. The lift that starts a fling
+    // must not also stop it, or open a song under a moving finger.
+    void catchTouch(Point right,Point left,float scale) {
+        if(!moving || owner>=0)return;
+        auto over=[&](Point p){
+            return p && p->x>=-.083f*scale && p->x<=.365f*scale &&
+                std::abs(p->y+.01f*scale)<.195f*scale && p->z>-.07f && p->z<.105f;
+        };
+        bool l=over(left),r=over(right);
+        if(l==r){catchHand=-1;return;}
+        auto p=l?*left:*right;
+        if(p.z>.028f)catchHand=int(l);
+        if(catchHand==int(l) && p.z<=.013f){
+            owner=int(l);last=p.y*1000/scale;goal=position;
+            velocity=missing=0;catchHand=-1;
+        }
+    }
     bool tick(Point tip,float scale,int end,int& row,float dt) {
-        if(dt<=0 || dt>.08f || end<=0) {clear();return false;}
+        if(!(dt>0 && dt<=.08f && scale>0) || end<=0) {clear();return false;}
         if(owner>=0) {
             if(!tip || tip->z<-.08f || std::abs(tip->x)>.44f*scale) {
-                bool consumed=moving;clear();return consumed;
-            }
-            float y=tip->y*1000/scale;
-            if(tip->z>practice::TouchDepth::lift) {
+                if(!moving){clear();return false;}
+                missing+=dt;
+                velocity=0;
+                if(missing<.085f && position>0 && position<end)return true;
                 owner=-1;
-                if(!moving) return std::abs(y-origin)*scale>=10;
             } else {
-                if(!moving && std::abs(y-origin)*scale<10) return false;
-                moving=true;
-                float delta=(y-last)/78;
-                last=y;
-                velocity+=(std::clamp(delta/dt,-14.f,14.f)-velocity)*(1-std::exp(-25*dt));
-                position+=delta;
+                const float y=tip->y*1000/scale;
+                if(tip->z>(moving?.032f:practice::TouchDepth::lift)) {
+                    owner=-1;
+                    if(!moving)return std::abs(y-origin)*scale>=5;
+                } else {
+                    if(missing>0){last=y;missing=0;goal=position;}
+                    if(!moving){
+                        if(std::abs(y-origin)*scale<5)return false;
+                        moving=true;
+                        last=origin+std::copysign(4.f/scale,y-origin);
+                    }
+                    // Keep sub-millimetre noise out of both position and throw speed.
+                    float dy=y-last;
+                    if(std::abs(dy)*scale<.65f)dy=0;
+                    last+=dy;
+                    goal=std::clamp(goal+dy/pitch,0.f,float(end));
+                    float speed=std::clamp(dy/(pitch*dt),-20.f,20.f);
+                    velocity+=(speed-velocity)*(1-std::exp(-32*dt));
+                    float response=40.f+65.f*std::min(1.f,std::abs(goal-position)*2);
+                    position+=(goal-position)*(1-std::exp(-response*dt));
+                    if(goal<=0 || goal>=end){velocity=0;position=goal;}
+                }
             }
         }
-        if(!moving) return false;
+        if(!moving)return false;
         if(owner<0) {
-            if(std::abs(velocity)>.65f) {
-                position+=velocity*dt;
-                velocity*=std::exp(-7*dt);
+            // Integrate exponential friction exactly, including variable refresh rates.
+            if(std::abs(velocity)>.8f) {
+                float decay=std::exp(-5.8f*dt);
+                position+=velocity*(1-decay)/5.8f;
+                velocity*=decay;
             } else {
-                position+=(std::round(position)-position)*(1-std::exp(-28*dt));
-                if(std::abs(position-std::round(position))<.015f) moving=false;
+                float target=std::round(position);
+                position+=(target-position)*(1-std::exp(-22*dt));
+                if(std::abs(position-target)<.006f){position=target;moving=false;}
             }
         }
-        if(position<=0 || position>=end) velocity=0;
         position=std::clamp(position,0.f,float(end));
-        const int top=int(std::round(position));
-        // Keep the edge selection when the user pulls against a limit.
-        if(std::clamp(row-2,0,end)!=top) row=top+2;
+        if(position==0 || position==end)velocity=0;
+        int top=int(std::round(position));
+        if(std::clamp(row-2,0,end)!=top)row=top+2;
         return true;
     }
 };

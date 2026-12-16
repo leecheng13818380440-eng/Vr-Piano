@@ -65,6 +65,12 @@ int main(int argc,char** argv) {
     changed.status="断开";
     assert(cache.update(changed,scratch));
     assert(cache.update(songs,scratch));
+    const auto still=scratch.indices.size();
+    changed=songs;
+    changed.scrolling=true;
+    assert(cache.update(changed,scratch) && scratch.indices.size()<still);
+    assert(!cache.update(changed,scratch));
+    assert(cache.update(songs,scratch) && scratch.indices.size()==still);
     changed=songs;
     changed.rows.front().progress=.33f;
     assert(cache.update(changed,scratch));
