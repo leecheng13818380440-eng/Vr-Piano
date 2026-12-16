@@ -10,7 +10,7 @@ int main(int argc,char** argv) {
     PianoMenu menu;
     menu.works.assign(std::begin(repertoire::shelf),std::end(repertoire::shelf));
     const int works=int(menu.works.size());
-    assert(works==15 && menu.works.front()==repertoire::silenceIndex);
+    assert(works==16 && menu.works.front()==repertoire::weddingIndex);
     std::set<int> ids;
     for(int i:repertoire::shelf){
         assert(i>=0 && i<repertoire::count && ids.insert(repertoire::list[i].id).second);
@@ -42,8 +42,14 @@ int main(int argc,char** argv) {
         if(!i) continue;
         const auto& work=repertoire::list[i];
         PianoLeap clip,solo;
-        if(i==repertoire::silenceIndex) {
-            silence::build(clip);
+        if(repertoire::simulated(i)) {
+            if(i==repertoire::silenceIndex) silence::build(clip);
+            else {
+                std::ifstream file(std::string(argv[1])+"/mariage.bin",std::ios::binary);
+                std::string bytes((std::istreambuf_iterator<char>(file)),{});
+                assert(!repertoire::decode(clip,i,bytes.data(),bytes.size()-1));
+                assert(repertoire::decode(clip,i,bytes.data(),bytes.size()));
+            }
             assert(int(clip.frames.size())==work.frames);
             assert(clip.frames.front().keys.none() && clip.frames.back().keys.none());
             int attacks=0;
@@ -77,6 +83,8 @@ int main(int argc,char** argv) {
             MoonPractice p;
             p.start(part);
             assert(p.count());
+            if(i==repertoire::weddingIndex)
+                assert(p.count()==(mode==MoonParts::Both?791:mode==MoonParts::Left?510:650));
             std::cout<<" "<<p.count();
             for(size_t g=0;g<p.count();g++){
                 part.cursor=p.stop();

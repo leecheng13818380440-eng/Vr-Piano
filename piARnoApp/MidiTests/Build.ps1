@@ -28,7 +28,7 @@ jar uf "$d/base.apk" -C $stage classes.dex -C $stage lib -C $x assets
 # Store the optional performance uncompressed so Android can map it directly.
 # One pass avoids copying the entire APK again for each performance.
 $rawAssets = @()
-foreach ($asset in @('study105','moon81') + @(57,51,90,82,106,23,107,109,137,10,11,7,8,15,33,91,94,115 | ForEach-Object { "piece$_" })) {
+foreach ($asset in @('study105','moon81','mariage') + @(57,51,90,82,106,23,107,109,137,10,11,7,8,15,33,91,94,115 | ForEach-Object { "piece$_" })) {
   if (Test-Path "$d/assets/$asset.bin") {
     $rawAssets += @('-C', $d, "assets/$asset.bin")
   }

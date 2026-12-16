@@ -5,7 +5,7 @@
 // Rows give a new hand position in thumb-to-little order. Zero means hover.
 // A repeated pitch stays down unless its slot is explicitly rearticulated.
 namespace moon {
-struct Shape { int ms; int key[5]; unsigned repeat=0; };
+struct Shape { int ms; int key[5]; unsigned repeat=0; int release[5]{}; };
 inline constexpr Shape left[]={
     {0,{0,68,0,65,0}}, {4000,{0,69,0,66,0}}, {8500,{0,68,0,65,0}},
     {13000,{0,66,0,63,0}}, {17500,{0,63,0,61,0}}, {20500,{0,63,0,60,0},2},
@@ -80,12 +80,14 @@ inline void hand(PianoLeap::Frame& frame,int h,float t,const Shape (&seq)[N]) {
     for(int f=0;f<5;++f) {
         const int k=s.key[f];
         const bool held=k && k==next.key[f] && !(next.repeat&(1u<<f));
-        if(k && t>=s.ms && (held || until>95)) {
+        const bool released=s.release[f] && t>=s.release[f];
+        if(k && !released && t>=s.ms && (held || until>95)) {
             frame.keys.set(k);
             frame.finger[k]=1+5*h+f;
             frame.mask[h]|=1u<<f;
         }
         V tip=a.tips[f]+(b.tips[f]-a.tips[f])*move;
+        if(released) tip.y+=16*smooth((t-s.release[f])/50.f)*(1-move);
         tip.y+=rise*23+(held?0.f:lift*(k||next.key[f]?17.f:4.f));
         const int j=2+5*f;
         const float root[]={-33,-24,-5,14,30};

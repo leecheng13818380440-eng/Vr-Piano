@@ -21,6 +21,13 @@
 
 ## 接手进度
 
+### V1.79.0-Chinese（111）名曲研习加入《梦中的婚礼》
+
+- 2026-12-16。首项为《梦中的婚礼》全曲，约 3 分 18 秒。使用 [A5 音乐网第二版双谱表 MIDI](https://www.a5mic.com/piano/work/x__%E6%A2%A6%E4%B8%AD%E7%9A%84%E5%A9%9A%E7%A4%BC/)，按声部分手并估算指法。示范为模拟动作，未使用真人动捕。沿用分手、双手、重练和独立续练，原曲目存档路径不变。
+- 原始 MIDI 与生成的曲目文件只留本机。在安装 mido 的环境用 `python piARnoApp/MidiTests/BakeMariage.py D:/piARnoBuild/w1.mid D:/piARnoBuild/assets/mariage.bin` 生成。Build.ps1 按需打包，缺少资源时自动隐藏。
+- 修复四处跨手同键交接时的重复落键，RepertoireTest 验证 1354 次落键与指尖位置，双手 791 组、左手 510 组、右手 650 组模拟通过。MenuTest、GlassMenuTest 通过。
+- APK 签名及 CRC 验证通过，已覆盖安装并打开 Quest 2。启动日志确认 Mariage ready 1354 attacks、WiFi MIDI online，已加载 40 条历史记录。下一步实琴复核换手和八度指法。
+
 ### V1.78.1-Chinese（110）放宽双手接握
 
 - 2026-12-16。真人反馈 V1.78 边框误触改善，但难以双手拿起。单手仍需捏住 100 ms，边框内 4 mm 至外 30 mm 可起抓。主页、课程和名曲增加左右抓握条与 Menu grip mode 日志，1 左、2 右、3 双手、0 放开。

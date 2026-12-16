@@ -91,6 +91,12 @@ Engine::Engine(Scene *scene, AAssetManager* assets, const char* dataPath) : scen
     }
     for(int i=1;i<repertoire::count;i++){
         if(i==repertoire::silenceIndex) continue;
+        if(i==repertoire::weddingIndex){
+            Asset song{AAssetManager_open(assets,"mariage.bin",AASSET_MODE_BUFFER),&AAsset_close};
+            log(song && piarno.loadWork(i,AAsset_getBuffer(song.get()),AAsset_getLength(song.get()))
+                ? "Mariage ready 1354 attacks" : "Mariage unavailable");
+            continue;
+        }
         auto name="piece"+std::to_string(repertoire::list[i].id)+".bin";
         Asset asset{AAssetManager_open(assets,name.c_str(),AASSET_MODE_BUFFER),&AAsset_close};
         auto data=asset?static_cast<const uint8_t*>(AAsset_getBuffer(asset.get())):nullptr;
