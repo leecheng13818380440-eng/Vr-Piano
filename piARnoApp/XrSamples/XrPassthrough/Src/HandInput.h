@@ -356,7 +356,18 @@ struct Pointer {
         V p=l?*left:*right;
         visible=true;
         x=p.x*1000/scale;y=p.y*1000/scale;
+        // Keep the original contact through small excursions into a gutter.
+        // A neighbouring button must never receive the release.
+        const Box original=box;
         int hit=locate(home,library,first,rows,graded);
+        if(pressed && hit!=target) {
+            const float dx=std::max(0.f,std::abs(x-original.x)-original.w*.5f);
+            const float dy=std::max(0.f,std::abs(y-original.y)-original.h*.5f);
+            if(std::hypot(dx,dy)*scale<=9.f &&
+               (hit<0 || p.z<=practice::TouchDepth::lift)) {
+                hit=target;box=original;
+            }
+        }
         if(hit!=target || owner!=int(l)) {
             hover=0;armed=pressed=false;
         }
@@ -369,9 +380,9 @@ struct Pointer {
                std::hypot(x-contactX,y-contactY)*scale>20) {armed=pressed=false;return -1;}
             if(p.z>practice::TouchDepth::lift) {clear();return hit;}
         }
-        if(p.z>.022f) armed=true;
+        if(p.z>.020f) armed=true;
         pressure=armed?std::clamp((.024f-p.z)/.024f,0.f,1.f):0.f;
-        if(armed && !pressed && p.z<=.013f && hover>=.020) {
+        if(armed && !pressed && p.z<=.015f) {
             pressed=true;contactX=x;contactY=y;
         }
         if(pressed) pressure=1.f;

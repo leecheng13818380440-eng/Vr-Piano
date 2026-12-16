@@ -159,6 +159,25 @@ int main(){
         assert(frame(mm,.024f)==(mm<12?3:-1));
         assert(frame(mm,.04f)==-1);
     }
+    for(float zoom:{.49f,1.f,1.4f}) for(int hz:{60,72,90,120}) for(bool left:{false,true}) {
+        Pointer edge;
+        auto frame=[&](float y,float z,float x=141) {
+            V t{x*.001f*zoom,y*.001f*zoom,z};
+            return edge.tick(left?Point{}:t,left?t:Point{},false,true,1,5,1./hz,side,zoom);
+        };
+        // Short shallow tap at the top of row 3, lifting in the gutter.
+        assert(frame(23,.021f)==-1 && frame(23,.014f)==-1 && edge.pressed);
+        assert(frame(27,.009f)==-1 && frame(27,.024f)==3);
+        assert(frame(27,.03f)==-1);
+        // Releasing on a different row must never select either one.
+        assert(frame(23,.04f)==-1 && frame(23,.009f)==-1);
+        assert(frame(36,.04f)==-1);
+        edge.clear();
+        // Back button with a small outward drift.
+        assert(frame(-260,.03f,309)==-1 && frame(-260,.012f,309)==-1);
+        assert(frame(-265,.03f,309)==Pointer::Back);
+        assert(frame(-260,.012f,309)==-1 && !edge.pressed);
+    }
     V localEye{0,0,.54f};
     auto touch=[&](float z,float x=0,bool left=false) {
         V tip{x,.04f,z};

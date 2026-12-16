@@ -612,10 +612,18 @@ void Piarno::update() {
             }
             else {
                 int first=std::clamp(menu.row-2,0,end);
+                const auto& activeTip=pointer.owner==1?left:right;
+                const float downX=pointer.contactX*factor,downY=pointer.contactY*factor;
                 hit=pointer.tick(right,left,prevPage==PianoMenu::Page::Home,library,
                     first,visible,dt,inverse.Transform(head),factor,prevPage==PianoMenu::Page::Songs);
                 if(pressedRow<0 && pointer.pressed) log("Menu down target="+std::to_string(pointer.target)+" hand="+std::to_string(pointer.owner));
-                if(pressedRow>=0 && hit<0 && !pointer.pressed) log("Menu cancel target="+std::to_string(pressedRow));
+                if(pressedRow>=0 && hit<0 && !pointer.pressed) {
+                    log("Menu cancel target="+std::to_string(pressedRow)+
+                        " next="+std::to_string(pointer.target)+
+                        (activeTip ? " dxMm="+std::to_string(activeTip->x*1000-downX)+
+                         " dyMm="+std::to_string(activeTip->y*1000-downY)+
+                         " zMm="+std::to_string(activeTip->z*1000) : " tracking lost"));
+                }
                 if(library && end>0 && pointer.pressed && pointer.target>=0 && pointer.target<count) {
                     if(scroll.owner<0) scroll.begin(pointer.owner,pointer.contactY,first);
                 } else scroll.clear();
