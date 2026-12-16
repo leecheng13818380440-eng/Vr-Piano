@@ -114,6 +114,13 @@ std::optional<OVR::Vector3f> HandTracking::indexTip(bool left,bool pointing) con
     return p;
 }
 
+std::optional<OVR::Vector3f> HandTracking::wristCenter() const {
+    const auto& a=hands[0].joints[XR_HAND_JOINT_WRIST_EXT];
+    const auto& b=hands[1].joints[XR_HAND_JOINT_WRIST_EXT];
+    if(!hands[0].visible || !hands[1].visible || !tracked(a) || !tracked(b))return {};
+    return (position(a)+position(b))*.5f;
+}
+
 void HandTracking::pinchDistances(float minimumY,float (&out)[2][2]) const {
     for(int h=0;h<2;++h) {
         const auto& hand=hands[h];

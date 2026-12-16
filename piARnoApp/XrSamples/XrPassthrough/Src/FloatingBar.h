@@ -14,37 +14,34 @@ struct FloatingBar {
     // Only normalize the surface. Contact and pinch depths stay in real metres.
     V local(V tip) const {return {tip.x/edge.zoom,tip.y/edge.zoom,tip.z};}
     bool manipulate(const Point (&world)[2],const Point (&tips)[2],const float (&pinch)[2],
-                    V eye,V look,float dt) {
+                    V eye,V look,float dt,Point wrists={}) {
         Point fingers[2];
         bool on[2]{},inside[2]{};
         const int before=edge.mode;
         const float drop=grid?.027f*((count+3)/4):0;
         for(int i=0;i<2;i++) {
-            if(!world[i] || !tips[i] || !(pinch[i]>=0 && pinch[i]<((before&(1<<i))?.044f:.028f)))continue;
+            if(!world[i] || !tips[i] || !(pinch[i]>=0 && pinch[i]<((before&(1<<i))?.042f:.023f)))continue;
             fingers[i]=world[i];
             auto p=*tips[i];
-            if(p.z<-.055f || p.z>.085f)continue;
+            if(p.z<-.032f || p.z>.042f)continue;
             auto check=[&](Grip::Frame f,float cy) {
                 float d=f.distance(p.x*1000,(p.y-cy)*1000)*edge.zoom;
-                inside[i]|=d<=40;
-                on[i]|=d>=-13 && d<=35;
+                inside[i]|=d<-.5f;
+                on[i]|=d>=-.5f && d<=18;
             };
             if(region.x>0 && !grid)check(region,regionY);
             check({half()*1000,27+drop*1000,18},y-drop);
             if(dockVisible && !grid)check({243,66,25},dockY);
         }
         dockVisible=false;
-        if(!before && quiet>0)return false;
-        if(!before && !(inside[0] && inside[1])) {
-            if(held==Move)return false;
-            for(int i=0;i<2;i++)if(!on[i])fingers[i].reset();
-        }
+        if(!before && (quiet>0 || held!=None || layerHeld)){edge.release();return false;}
+        for(int i=0;i<2;i++)on[i]&=!inside[i];
         auto grab=edge.tick(fingers[0],fingers[1],on[0],on[1],dt);
         if(!before && !edge.mode)return false;
         if(!before){release();clearLayer();}
         if(before!=edge.mode)pose.drag=false;
         near=true;quiet=.20;
-        pose.update(eye,look,false,true,grab,0,0,dt,edge.mode!=3);
+        if(!edge.tablet(pose,wrists,dt))pose.update(eye,look,false,true,grab,0,0,dt,true);
         shift=pose.center-origin;
         return true;
     }

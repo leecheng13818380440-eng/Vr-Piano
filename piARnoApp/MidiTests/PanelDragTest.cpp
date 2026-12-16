@@ -69,11 +69,14 @@ int main(){
         pinch[1]=.06f;
         assert(!move(-.1f,.1f));
         V start=panel.pose.center;
+        for(int i=0;i<7;i++)assert(!move(-.243f,.1f));
         assert(move(-.243f,.1f) && panel.edge.mode==1);
         assert(move(-.20f,.1f) && panel.pose.center.x>start.x);
         pinch[1]=.02f;
-        assert(move(-.1f,.1f) && panel.edge.mode==3);
-        for(int i=0;i<40;i++)assert(move(-.2f,.2f));
+        for(int i=0;i<10;i++)assert(move(-.1f,.1f) && panel.edge.mode==1);
+        for(int i=0;i<8;i++)assert(move(-.10f,.245f));
+        assert(panel.edge.mode==3);
+        for(int i=0;i<40;i++)assert(move(-.29f,.29f));
         assert(panel.edge.zoom>1.44f && panel.edge.zoom<=1.45f);
         V hit=panel.local({.2f*panel.edge.zoom,.12f*panel.edge.zoom,.016f});
         assert(std::abs(hit.x-.2f)<1e-5f && std::abs(hit.y-.12f)<1e-5f && hit.z==.016f);

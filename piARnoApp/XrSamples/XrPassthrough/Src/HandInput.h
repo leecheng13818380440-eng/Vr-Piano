@@ -81,7 +81,7 @@ struct Window {
     bool valid=false,drag=false,returning=false;
     double away=0;
     V dragForward{0,0,-1},dragEye{0,0,0};
-    bool moved=false;
+    bool moved=false,oriented=false;
     float settle=0;
     // A touch moves in the original panel plane, even while the user looks
     // down or follows their hand with their head.
@@ -110,7 +110,7 @@ struct Window {
         V right{-forward.z,0,forward.x};
         const V target=eye+forward*distance+V{0,elevation,0};
         if(reset || !valid) {
-            center=goal=target;valid=true;drag=returning=moved=false;away=settle=0;
+            center=goal=target;oriented=false;valid=true;drag=returning=moved=false;away=settle=0;
             face(eye);
         }
         V d=center-eye;
@@ -138,7 +138,8 @@ struct Window {
             const float response=14.f+48.f*std::clamp((gap-.001f)/.017f,0.f,1.f);
             center+=(goal-center)*(1-std::exp(-response*std::clamp(dt,0.f,.05f)));
             moved=true;
-            if(drag) settle=.32f;
+            if(oriented) settle=0;
+            else if(drag) settle=.32f;
             else face(eye);
             away=0;returning=false;
             return true;
@@ -158,7 +159,8 @@ struct Window {
         bool far=range<.33f || range>1.8f || std::abs(d.y)>.65f ||
                  (horizontal>.60f && d.Dot(forward)<range*.63f);
         away=far?away+dt:0;
-        if(away>.9 && !returning) {goal=target;returning=true;}
+        if(oriented && range>=.25f && range<=1.8f && std::abs(d.y)<=.65f)return false;
+        if(away>.9 && !returning) {oriented=false;goal=target;returning=true;}
         if(returning) {
             if(std::hypot(goal.x-eye.x,goal.z-eye.z)<.39f) goal=target;
             // Swing around the viewer rather than cutting through their head.
@@ -195,29 +197,86 @@ struct Grip {
     }
     bool nearby=false;
     static bool over(V p,float factor,bool settings,bool library=false) {
-        if(!(factor>0) || !(p.z>-.055f && p.z<.085f)) return false;
+        if(!(factor>0) || !(p.z>-.032f && p.z<.042f)) return false;
         const float mm=.001f*factor;
         const float d=frame(settings,library).distance(p.x/mm,p.y/mm);
-        // Bias the target outwards so a pinch over the last row remains a tap.
-        if(d>=-17.f && d<=13.f+.027f/mm) return true;
-        return std::abs(p.x)<.124f*factor && std::abs(p.y-mm*bar(settings))<.032f*factor;
+        return d>=0 && d*factor<=18.f;
     }
-    void release() {mode=0;}
+    using Q=OVR::Quatf;
+    float dwell[2]{};
+    bool locked=false,anchored=false;
+    V axis{},offset{},mid{};
+    Point wristDir;
+    Q desired,filtered;
+    void release() {mode=0;anchored=false;dwell[0]=dwell[1]=0;}
     Point tick(Point l,Point r,bool onLeft,bool onRight,float dt) {
-        if(l && r) {
-            float width=l->Distance(*r);
-            if(mode!=3) {span=width;base=zoom;}
-            mode=3;
-            if(span>.09f) {
-                float ratio=std::abs(width-span)<.009f?1.f:width/span;
-                zoom+=(std::clamp(base*ratio,.75f,1.45f)-zoom)*(1-std::exp(-18*dt));
-            } else if(width>.09f) span=width;
-            return (*l+*r)*.5f;
+        if(locked) {
+            if(!l && !r)locked=false;
+            return {};
         }
-        if(mode==3) {release();return {};}
-        if(l && (mode==1 || (!mode && onLeft))) {mode=1;return l;}
-        if(r && (mode==2 || (!mode && onRight))) {mode=2;return r;}
-        release();return {};
+        if(mode==3 && (!l || !r || l->Distance(*r)<.075f)) {
+            release();locked=bool(l || r);return {};
+        }
+        if((mode==1 && !l) || (mode==2 && !r)){release();return {};}
+        // Brief brushes, closed hands in the content and crossing the rim
+        // during a scroll cannot initiate a grab.
+        dwell[0]=l && onLeft?dwell[0]+std::min(dt,.03f):0;
+        dwell[1]=r && onRight?dwell[1]+std::min(dt,.03f):0;
+        bool a=(mode&1) || dwell[0]>=.10f;
+        bool b=(mode&2) || dwell[1]>=.10f;
+        if(a && b && l && r) {
+            float width=l->Distance(*r);
+            if(mode!=3) {
+                if(width<.12f)return {};
+                span=width;base=zoom;anchored=false;
+            }
+            mode=3;
+            float delta=width-span;
+            float ratio=1+std::copysign(std::max(0.f,std::abs(delta)-.012f),delta)/span;
+            zoom+=(std::clamp(base*ratio,.75f,1.45f)-zoom)*(1-std::exp(-18*dt));
+            mid=(*l+*r)*.5f;
+            nextAxis=(*r-*l).Normalized();
+            return mid;
+        }
+        if(a && l){mode=1;return l;}
+        if(b && r){mode=2;return r;}
+        return {};
+    }
+    V nextAxis{};
+    // The pinch span gives two axes of rotation. The wrist-to-pinch
+    // direction projected across it resolves twist about that span.
+    bool tablet(Window& w,Point wrists,float dt) {
+        if(mode!=3)return false;
+        Point up;
+        if(wrists) {
+            V v=mid-*wrists;
+            v-=nextAxis*v.Dot(nextAxis);
+            if(v.Length()>.045f)up=v.Normalized();
+        }
+        if(!anchored) {
+            const V e=w.rotation;
+            filtered=desired=Q(OVR::Axis_Z,e.z)*Q(OVR::Axis_Y,e.y)*Q(OVR::Axis_X,e.x);
+            offset=desired.Inverted().Rotate(w.center-mid);
+            anchored=true;
+        } else {
+            Q delta(axis,nextAxis);
+            if(up && wristDir) {
+                V old=delta.Rotate(*wristDir);
+                float twist=std::atan2(nextAxis.Dot(old.Cross(*up)),old.Dot(*up));
+                if(std::abs(twist)<.65f)delta=Q(nextAxis,twist)*delta;
+            }
+            desired=(delta*desired).Normalized();
+        }
+        axis=nextAxis;wristDir=up;
+        float t=1-std::exp(-34*std::clamp(dt,0.f,.05f));
+        filtered=filtered.Slerp(desired,t).Normalized();
+        filtered.GetEulerAngles<OVR::Axis_Z,OVR::Axis_Y,OVR::Axis_X>(&w.rotation.z,&w.rotation.y,&w.rotation.x);
+        w.goal=mid+desired.Rotate(offset)*(zoom/base);
+        w.center+=(w.goal-w.center)*t;
+        w.drag=w.returning=false;
+        w.oriented=w.moved=true;
+        w.settle=w.away=0;
+        return true;
     }
 };
 

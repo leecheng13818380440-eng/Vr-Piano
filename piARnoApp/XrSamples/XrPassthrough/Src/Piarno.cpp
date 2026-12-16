@@ -324,12 +324,12 @@ void Piarno::update() {
     handinput::Point midpoint;
     const int previousGrip=grip.mode;
     grip.nearby=false;
-    if(homeGesture && !scroll.moving && focused && window.valid && handsFree && gestures.quiet<=0 &&
+    if(homeGesture && !scroll.moving && !pointer.pressed && focused && window.valid && handsFree && gestures.quiet<=0 &&
        menu.page!=PianoMenu::Page::History && !frame.reset && (frame.changes.empty() || homeTools.held==Bar::Move)) {
         float pinch[2][2];
         engine->hands.pinchDistances(scene->headPosition.y-.80f,pinch);
         auto held=[&](int h) -> handinput::Point {
-            float limit=(grip.mode & (1<<h))?.044f:.028f;
+            float limit=(grip.mode & (1<<h))?.042f:.023f;
             if(pinch[h][0]<0 || pinch[h][0]>=limit) return {};
             return engine->hands.indexTip(h==0,false);
         };
@@ -339,11 +339,6 @@ void Piarno::update() {
             return p && handinput::Grip::over(inverse.Transform(*p),menuScale(),menu.page==PianoMenu::Page::More,
                 menu.page==PianoMenu::Page::Songs || menu.page==PianoMenu::Page::Shows);
         };
-        // Both hands must be raised for a new two-hand gesture.
-        if(!grip.mode && l && r && (distances[0][0]<0 || distances[1][0]<0)) {
-            if(!over(l)) l.reset();
-            if(!over(r)) r.reset();
-        }
         grip.nearby=over(engine->hands.indexTip(true,false)) || over(engine->hands.indexTip(false,false));
         homeTools.setup(1+int(menu.page),0);
         homeTools.add(Bar::Older,"缩小");homeTools.add(Bar::Newer,"放大");
@@ -361,6 +356,7 @@ void Piarno::update() {
             midpoint=homeTools.dragPoint(tips,window,rotate(window.rotation));
         } else homeTools.release();
         if(homeTools.held!=Bar::Move && !homeTools.near)midpoint=grip.tick(l,r,over(l),over(r),float(dt));
+        else grip.release();
         if(midpoint) scroll.clear();
     } else {grip.release();homeTools.release();}
     if(previousGrip!=grip.mode) {
@@ -466,7 +462,7 @@ void Piarno::update() {
     bool windowMoving=false;
     if(focused && homeGesture && menu.page!=PianoMenu::Page::History) {
         if(homeGesture && menuEdge) {window=handinput::Window::menu();grip={};scroll.clear();}
-        windowMoving=window.update(head,scene->headViewForward,placementChanged,homeGesture,
+        windowMoving=(!placementChanged && grip.tablet(window,engine->hands.wristCenter(),float(dt))) || window.update(head,scene->headViewForward,placementChanged,homeGesture,
             midpoint,scene->leftStick.x,scene->leftStick.y,float(dt),grip.mode!=3);
         if(windowMoving || menuEdge || homeTools.near) pointer.clear();
     } else {
@@ -2657,7 +2653,7 @@ practice::PalmMenu::Action Piarno::updatePalm(bool active,bool midi,double dt) {
         world[i]=p;tips[i]=palmTools.local(inv.Transform(*p));
     }
     const bool gripping=palmTools.edge.mode!=0;
-    if(palmTools.manipulate(world,tips,pinch,eye,scene->headViewForward,float(dt))){
+    if(palmTools.manipulate(world,tips,pinch,eye,scene->headViewForward,float(dt),engine->hands.wristCenter())){
         if(!gripping && palmTools.edge.mode)engine->sound.button();
         palm.center=palmTools.pose.center;palm.rotation=palmTools.pose.rotation;
         palm.release();return Q::None;
@@ -3198,7 +3194,7 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
         world[i]=p;tips[i]=tools.local(inv.Transform(*p));
     }
     const int before=tools.edge.mode;
-    if(tools.manipulate(world,tips,pinch,eye,scene->headViewForward,dt)) {
+    if(tools.manipulate(world,tips,pinch,eye,scene->headViewForward,dt,engine->hands.wristCenter())) {
         if(!before && tools.edge.mode)engine->sound.button();
         if(before!=tools.edge.mode)log("Panel grip page="+std::to_string(page)+" mode="+std::to_string(tools.edge.mode)+" zoom="+std::to_string(tools.edge.zoom));
         return B::None;

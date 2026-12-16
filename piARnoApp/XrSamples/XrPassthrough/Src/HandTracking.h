@@ -40,6 +40,7 @@ public:
     bool leftPalmUp(OVR::Vector3f eye,float floor) const;
     bool visible(bool left) const {return hands[left?0:1].visible;}
     std::optional<OVR::Vector3f> indexTip(bool left,bool pointing) const;
+    std::optional<OVR::Vector3f> wristCenter() const;
     void pinchDistances(float minimumY,float (&out)[2][2]) const;
     void shutdown();
 

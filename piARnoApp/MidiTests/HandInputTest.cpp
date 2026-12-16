@@ -90,16 +90,51 @@ int main(){
     assert(Grip::over({0,-.148f,.02f},.5f,false));
     assert(!Grip::over({0,0,.02f},.5f,false));
     assert(!grip.tick(left,{},false,false,.01f));
-    assert(grip.tick(left,{},true,false,.01f) && grip.mode==1);
+    for(int i=0;i<40;i++)assert(!grip.tick(left,right,false,false,.01f));
+    for(int i=0;i<8;i++)assert(!grip.tick(left,{},true,false,.01f));
+    for(int i=0;i<4;i++)grip.tick(left,{},true,false,.01f);
+    assert(grip.mode==1);
     assert(grip.tick(left,{},false,false,.01f));
     assert(!grip.tick({},{},false,false,.01f));
-    assert(grip.tick({},right,false,true,.01f) && grip.mode==2);
-    grip.tick(left,right,false,false,.01f);
+    for(int i=0;i<12;i++)grip.tick({},right,false,true,.01f);
+    assert(grip.mode==2);
+    for(int i=0;i<15;i++)grip.tick(left,right,false,false,.01f);
+    assert(grip.mode==2);
+    for(int i=0;i<12;i++)grip.tick(left,right,true,false,.01f);
+    assert(grip.mode==3);
     for(int i=0;i<90;++i) grip.tick(left,V{.38f,0,-.45f},false,false,.01f);
     assert(grip.zoom>1.44f && grip.zoom<=1.45f);
     for(int i=0;i<90;++i) grip.tick(left,V{.02f,0,-.45f},false,false,.01f);
     assert(grip.zoom>=.75f && grip.zoom<.76f);
     assert(!grip.tick(left,{},true,false,.01f) && !grip.mode);
+    for(int hz:{60,72,90,120}){
+        Window tablet=Window::menu();
+        tablet.update(eye,ahead,true,true,{},0,0,.01f);
+        tablet.rotation={0,0,0};
+        Grip hold;
+        V pivot=tablet.center+V{0,.04f,0};
+        auto pose=[&](OVR::Quatf q,V center) {
+            V half=q.Rotate({.21f,0,0});
+            hold.tick(center-half,center+half,true,true,1.f/hz);
+            hold.tablet(tablet,center+q.Rotate({0,-.08f,.11f}),1.f/hz);
+        };
+        for(int j=0;j<hz/4;j++)pose(OVR::Quatf(),pivot);
+        assert(hold.mode==3);
+        auto turn=[](float t){return OVR::Quatf(OVR::Axis_Z,1.1f*t)*OVR::Quatf(OVR::Axis_Y,-1.8f*t)*OVR::Quatf(OVR::Axis_X,.95f*t);};
+        V end=pivot+V{.09f,.07f,.075f};
+        for(int j=0;j<=hz;j++)pose(turn(float(j)/hz),pivot+(end-pivot)*(float(j)/hz));
+        for(int j=0;j<hz/2;j++)pose(turn(1),end);
+        assert(std::abs(hold.zoom-1)<1e-5f);
+        assert(tablet.center.Distance(end+turn(1).Rotate({0,-.04f,0}))<.001f);
+        const V e=tablet.rotation;
+        auto got=OVR::Quatf(OVR::Axis_Z,e.z)*OVR::Quatf(OVR::Axis_Y,e.y)*OVR::Quatf(OVR::Axis_X,e.x);
+        for(V u:{V{1,0,0},V{0,1,0},V{0,0,1}})assert(got.Rotate(u).Distance(turn(1).Rotate(u))<.002f);
+        for(int j=0;j<hz;j++){
+            assert(!hold.tick(left,{},true,false,1.f/hz));
+            tablet.update(eye,ahead,false,true,{},0,0,1.f/hz);
+        }
+        assert(tablet.rotation.Distance(e)<1e-6f);
+    }
     Scroll list;
     int row=0;
     list.begin(0,0,0);
