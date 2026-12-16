@@ -44,14 +44,14 @@ int main() {
     };
     auto tap = [&]() { tick(true,8); tick(false,1); };
     tick(true,100); // stale held button on resume
-    assert(demo.skeleton && !demo.side);
+    assert(!demo.skeleton && !demo.side);
     tick(false,1);
+    tick(true,80);
+    tick(false,1);
+    assert(demo.skeleton && !demo.side);
     tick(true,80);
     tick(false,1);
     assert(!demo.skeleton && !demo.side);
-    tick(true,80);
-    tick(false,1);
-    assert(demo.skeleton && !demo.side);
     tick(true,5);
     tick(false,1,false);
     tick(false,1);

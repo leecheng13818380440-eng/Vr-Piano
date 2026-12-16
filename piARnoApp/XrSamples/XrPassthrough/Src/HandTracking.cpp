@@ -156,18 +156,23 @@ ghost::Tips HandTracking::lessonFingertips(bool left, const OVR::Matrix4f& piano
 
 void HandTracking::render(Geometry& cube, Geometry& mesh) {
     renderSurface(mesh);
-    if(!calibrating && !practiceBones && (recital || lesson)) return;
     // A panel must not push the other hand away from the real piano.
     int panelHands=0;
     for(int side=0;side<2;++side) {
         auto tip=indexTip(side==0,false);
         if(tip && contact.atPanel(*tip)) panelHands|=1<<side;
     }
-    if(!calibrating && !practiceBones && !demo.skeleton) { drawGloves(mesh,120,.88f); return; }
+    // Keep the stronger UI glove local to the hand touching the panel.
     if(panelHands) drawGloves(mesh,124,1.f,panelHands);
-    if(panelHands!=3) {
+    const int pianoHands=3 & ~panelHands;
+    if(!pianoHands) return;
+    if(calibrating || practiceBones || recital || lesson || !demo.skeleton) {
+        // Preserve passthrough at the keys even with the glove tint turned off.
+        const float tint=calibrating ? .30f : practiceBones ? blend.skeleton.mix(.48f,1.f) : .48f;
+        drawGloves(mesh,78,tint,pianoHands);
+    } else {
         glDepthRangef(0.f,.4f);
-        renderBones(cube,3 & ~panelHands);
+        renderBones(cube,pianoHands);
         glDepthRangef(0.f,1.f);
     }
 }
@@ -303,18 +308,16 @@ void HandTracking::renderSurface(Geometry& mesh) {
 
 void HandTracking::renderBones(Geometry& cube,int sides) const {
     static const std::vector<color_t> colors[] = {{39,221,255,255}, {255,173,46,255}};
-    static std::vector<color_t> faint[] = {{39,221,255,68}, {255,173,46,68}};
-    const bool soft=practiceBones && !calibrating;
+    // Only enabled by an explicit switch in normal mode.
     for (int i = 0; i < 2; ++i) {
         if (!(sides & (1<<i)) || !hands[i].visible) continue;
-        if(soft) faint[i][3]=color_t(blend.skeleton.bones());
-        cube.updateColors(soft?faint[i]:colors[i]);
+        cube.updateColors(colors[i]);
         const auto* joints = hands[i].joints;
         for (int j = 0; j < XR_HAND_JOINT_COUNT_EXT; ++j) {
             if (!valid(joints[j])) continue;
             const vec3 p = position(joints[j]);
             // Unit cube spans [-1,1]. Give fingertips a larger marker.
-            const float r = (j >= 5 && j % 5 == 0) ? (soft?.003f:.0045f) : (soft?.0015f:.0025f);
+            const float r = (j >= 5 && j % 5 == 0) ? .0045f : .0025f;
             cube.render(translate(p) * scale({r,r,r}));
             if (parent[j] < 0 || !valid(joints[parent[j]])) continue;
             const vec3 d = position(joints[parent[j]]) - p;
@@ -322,7 +325,7 @@ void HandTracking::renderBones(Geometry& cube,int sides) const {
             if (len < 0.0001f) continue;
             const float yaw = atan2f(d.x, d.z);
             const float pitch = -atan2f(d.y, hypotf(d.x, d.z));
-            const float width=soft?.0008f:.0015f;
+            const float width=.0015f;
             cube.render(translate(p + d * 0.5f) * mat4::RotationY(yaw) *
                         mat4::RotationX(pitch) * scale({width,width,len * 0.5f}));
         }

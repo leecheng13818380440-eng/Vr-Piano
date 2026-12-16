@@ -21,7 +21,7 @@ struct FingerDemo {
     int finger = 0; // thumb = 1
     float press = 0;
     float thumbReach = 0;
-    bool skeleton = true;
+    bool skeleton = false;
     double elapsed = 0;
     double held = 0;
     bool armed = false;
