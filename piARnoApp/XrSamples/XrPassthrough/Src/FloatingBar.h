@@ -5,7 +5,7 @@ namespace handinput {
 // The bar and the panel use the same world pose for both eyes and hit tests.
 struct FloatingBar {
     enum Action {None,Move,Back,Play,Alternate,Staff,Older,Newer,More,Align,Restart,Visibility,Help,Flip,Wait,Slow,Fast,ScrollDown,ScrollUp,
-                 PrevSong,NextSong,Rewind,Forward,Ghost,Side,Bones,ResetTime,Mark,Black,Close,NextLesson,Bridge};
+                 PrevSong,NextSong,Rewind,Forward,Ghost,Side,Bones,ResetTime,Mark,Black,Close,NextLesson,Bridge,Listen,Again};
     Window pose;
     Grip edge;
     Grip::Frame region{};
@@ -143,7 +143,7 @@ struct FloatingBar {
         count=0;
     }
     void add(Action id,const char* label) {
-        if(count<(grid?24:4)){ids[count]=id;labels[count++]=label;}
+        if(count<(grid?24:5)){ids[count]=id;labels[count++]=label;}
     }
     float half() const {return grid?.234f:.055f+.047f*count;}
     float handle() const {return grid?0.f:.055f-half();}

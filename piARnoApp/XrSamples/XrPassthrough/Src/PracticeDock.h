@@ -47,7 +47,7 @@ struct Dock {
         if(held && z>practice::TouchDepth::lift) {release();return true;}
         return false;
     }
-    Action tick(Tip left,Tip right) {
+    Action tick(Tip left,Tip right,bool trackOnly=false) {
         auto inside=[](Tip t){return t && std::abs(t->x)<.249f && std::abs(t->y)<.078f &&
             t->z>-.072f && t->z<.10f;};
         bool l=inside(left),r=inside(right);
@@ -58,7 +58,7 @@ struct Dock {
         x=p.x*1000;y=p.y*1000;
         int hit=None;
         if(std::abs(x)<230 && std::abs(y-13)<20) hit=Track;
-        if(std::abs(y+34)<22) for(int i=Previous;i<=Resume;i++)
+        if(!trackOnly && std::abs(y+34)<22) for(int i=Previous;i<=Resume;i++)
             if(std::abs(x-column(i))<31) hit=i;
         if(held==Track && std::abs(y-13)<40) hit=Track;
         if(held && held!=hit) {release();return None;}

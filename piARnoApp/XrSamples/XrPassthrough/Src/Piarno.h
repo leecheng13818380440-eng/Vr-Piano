@@ -215,6 +215,16 @@ private:
     int extraSongs() const {return menu.works.empty()?0:checkpoints[menu.piece()].rows();}
     void renderLeap();
     practice::Dock dock;
+    struct Audition {
+        practice::Dock savedDock;
+        std::optional<ghost::Lesson> lesson;
+        double cursor=0;
+        int rate=0;
+        bool paused=false, independent=false, ended=false;
+    };
+    std::optional<Audition> audition;
+    void startAudition();
+    void finishAudition();
     practice::PalmMenu palm;
     void renderPalm();
     practice::PalmMenu::Action updatePalm(bool active,bool midi,double dt);

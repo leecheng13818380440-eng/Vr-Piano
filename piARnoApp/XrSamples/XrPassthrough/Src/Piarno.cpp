@@ -311,7 +311,7 @@ void Piarno::update() {
     const bool barBusy=tools.grid || tools.near || tools.layerNear || tools.quiet>0;
     using Quick=practice::PalmMenu;
     const bool palmWasOpen=palm.open;
-    const bool canOpen=!barBusy && focused && handsFree && !helpOpen && calibration==Calibration::Off &&
+    const bool canOpen=!audition && !barBusy && focused && handsFree && !helpOpen && calibration==Calibration::Off &&
         scene->originChanges.empty() && picker.preview<0 && (basicGesture || replayGesture || playingGesture);
     auto quick=updatePalm(canOpen,!frame.changes.empty() || frame.reset,dt);
     if(barAction==Bar::Align && !freeGesture && !alignGesture)quick=Quick::Align;
@@ -369,7 +369,7 @@ void Piarno::update() {
         else if(!previousGrip) engine->sound.button();
     }
     if(!homeGesture) scroll.clear();
-    const auto gesture=gestures.tick(!scroll.moving && !barBusy && !homeTools.near && focused && handsFree && !palmBusy && !midpoint && ((alignGesture && calibrationMethod!=CalibrationMethod::Corners) || (calibration==Calibration::Off &&
+    const auto gesture=gestures.tick(!audition && !scroll.moving && !barBusy && !homeTools.near && focused && handsFree && !palmBusy && !midpoint && ((alignGesture && calibrationMethod!=CalibrationMethod::Corners) || (calibration==Calibration::Off &&
         (homeGesture || replayGesture || basicGesture || playingGesture || freeGesture || fitGesture))),!frame.changes.empty() || frame.reset,
         homeGesture || replayGesture || alignGesture || fitGesture || freeGesture || pausedGesture ||
         (playingGesture && moonPractice.enabled && moonPractice.done()),
@@ -529,12 +529,31 @@ void Piarno::update() {
             }
         }
     } else trimTouch={};
+    const bool leavingDemo=audition && (flipEdge || calibrationEdge || !keyboardAligned);
+    if(leavingDemo) {
+        finishAudition();
+        flipEdge=playEdge=yEdge=false;
+    } else if(barAction==Bar::Listen && keyboardAligned && !calibrationEdge) {
+        startAudition();
+    }
+    if(audition) {
+        auto& paused=basicGesture?lessonPaused:leap->paused;
+        if(barAction==Bar::Again || (playEdge && audition->ended)) {
+            seekDock(0);
+            paused=false;
+            playEdge=false;
+        }
+        if(basicGesture && yEdge) {
+            lessonRate=(lessonRate+1)%3;
+            yEdge=false;
+        }
+    }
     const bool panelInput=duet<0 && introPage==IntroPage::Leap && moonPractice.enabled && leap->paused &&
         !moonPractice.done() && placed && focused && calibration==Calibration::Off && !calibrationEdge;
     const int previousPreview=picker.preview;
     picker.move(scene->rightStick.x,scene->rightStick.y,int(part),panelInput);
     if(panelInput && picker.preview!=previousPreview)engine->sound.button();
-    if(!barBusy && pausedGesture && !palmBusy && (basicGesture || playingGesture) && focused && !placementChanged && !calibrationEdge && handsFree &&
+    if(!barBusy && (pausedGesture || audition) && !palmBusy && (basicGesture || playingGesture) && focused && !placementChanged && !calibrationEdge && handsFree &&
        calibration==Calibration::Off && !playEdge && !frame.reset && frame.changes.empty() &&
        gesture==G::None && !flipEdge && picker.preview<0 && gestures.quiet<=0 &&
        (basicGesture || !moonPractice.enabled || !moonPractice.done())) {
@@ -974,7 +993,7 @@ void Piarno::update() {
             " guide="+std::to_string(tracking.blend.guide.percent)+" bones="+std::to_string(tracking.blend.skeleton.percent));
     }
     tracking.piece=captured()?recorded::asset(recording().source):liveMoon()?menu.piece():0;
-    tracking.teacherMask=recall?0:captured()?recording().hands:duet<0 && moonPractice.enabled?MoonParts::mask(part):3;
+    tracking.teacherMask=recall?0:captured()?recording().hands:duet<0 && (moonPractice.enabled || audition)?MoonParts::mask(part):3;
     tracking.lesson=ghostLesson.active() && (introPage==IntroPage::Lesson || introPage==IntroPage::Free);
     tracking.practiceBones=tracking.lesson || ((moonPractice.enabled || duetWatch) && introPage==IntroPage::Leap);
     tracking.eye=scene->headPosition;
@@ -1007,7 +1026,11 @@ void Piarno::update() {
                         " remainingKeys="+std::to_string(moonPractice.missing().count())+
                         " wrong="+std::to_string(moonPractice.wrong));
             } else {
-                leap->advance(dt);
+                if(dock.held!=practice::Dock::Track) leap->advance(dt);
+                if(audition && leap->gap()) {
+                    leap->cursor=leap->frames.size()-1;
+                    audition->ended=leap->paused=true;
+                }
                 if(dock.looping() && !leap->paused && leap->cursor>=dock.b+1.) {
                     ++dock.rounds;
                     seekDock(dock.a);
@@ -1015,7 +1038,7 @@ void Piarno::update() {
                 }
             }
             // Scan every source frame crossed, including brief high-speed strikes.
-            if (!moonPractice.enabled && !leap->paused && !leap->gap()) {
+            if (!moonPractice.enabled && !leap->paused && !leap->gap() && dock.held!=practice::Dock::Track) {
                 const int first=leap->cursor<before ? (dock.looping()?dock.a:0) : int(before);
                 for(int i=first;i<=leap->index();++i) engine->sound.chord(leap->frames[i].keys);
             }
@@ -1059,10 +1082,12 @@ void Piarno::update() {
         }
     } else if (ghostLesson.active()) {
         const bool ready = keyboardAligned && scene->headValid && scene->practiceVisible && !aligning && !palm.open && !tools.grid;
-        const double speed=!ghostLesson.pulse() && (ghostLesson.phase()==ghost::Phase::Watch || ghostLesson.approaching()) ? (lessonRate==0?.25:lessonRate==1?.5:1.) : 1.;
+        const double speed=(audition || !ghostLesson.pulse()) && (ghostLesson.phase()==ghost::Phase::Watch || ghostLesson.approaching()) ? (lessonRate==0?.25:lessonRate==1?.5:1.) : 1.;
         if(lessonPaused) feedback=0;
         const bool timed=ghostLesson.timed();
-        updateGhost(nowSeconds,timed?frameSeconds:dt*speed,ready && !lessonPaused,
+        if(audition && ready && !lessonPaused && dock.held!=practice::Dock::Track &&
+           ghostLesson.advanceDemo(dt*speed)) audition->ended=lessonPaused=true;
+        updateGhost(nowSeconds,audition?0.:timed?frameSeconds:dt*speed,ready && !lessonPaused,
                     frame.reset || placementChanged || lessonPaused || (timed && frameSeconds>.2),frame.changes);
     } else {
         auto& hands = engine->hands;
@@ -1088,7 +1113,7 @@ void Piarno::update() {
     }
 
     auto& sound=engine->sound;
-    if (!focused || aligning || palm.open || tools.grid) sound.mute();
+    if (!focused || aligning || palm.open || tools.grid || (audition && dock.held==practice::Dock::Track)) sound.mute();
     else if (introPage==IntroPage::Leap) {
         if (moonPractice.enabled || !recitalReady() || aligning || leap->paused || leap->gap()) sound.mute();
     } else if (ghostLesson.active()) {
@@ -1217,6 +1242,7 @@ void Piarno::updateSongControls(const std::vector<Rigid>& controllers, bool play
 }
 
 void Piarno::showIntroHome() {
+    if(audition) finishAudition();
     pendingSpot=-1;
     palm.hide(false);
     dock={};
@@ -2369,6 +2395,10 @@ void Piarno::renderGhost() {
         const std::string mode=ghostLesson.timed()?"80 BPM":ghostLesson.reading()?"看谱":ghostLesson.drilling()?"错句练习":phase==ghost::Phase::Watch?(engine->hands.recital?"真人慢放":"动作适配"):ghostLesson.strict()?"严格跟弹":"跟弹";
         if(lessonPaused && ghostLesson.pulse()) status="已暂停    A 继续    跟弹重新数拍";
         const std::string help=guided && !(lessonPaused && ghostLesson.pulse())?(phase==ghost::Phase::Watch?"    Y 跳过示范    A 暂停":"    A 暂停"):"";
+        if(audition) {
+            renderScore(lessonScore,now,"示范    "+cue,"A 播放或暂停    B 返回跟练",true);
+            return;
+        }
         renderScore(lessonScore,now,mode+"    "+cue,status+help+"    B 返回",true,feedbackColor);
         return;
     }
@@ -2466,7 +2496,7 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     const auto& blend=layers.current();
     const bool showBlend=moonPractice.enabled && introPage==IntroPage::Leap;
     const bool basic=introPage==IntroPage::Lesson;
-    const bool controls=(basic && lessonPaused && !ghostLesson.pulse()) || (showBlend && leap->paused && !moonPractice.done());
+    const bool controls=!audition && ((basic && lessonPaused && !ghostLesson.pulse()) || (showBlend && leap->paused && !moonPractice.done()));
     using B=handinput::FloatingBar;
     const bool local=tools.pose.valid;
     const float factor=local?B::layerScale*tools.edge.zoom:1.f;
@@ -2692,8 +2722,58 @@ void Piarno::renderPalm() {
         Q::x(i),Q::y(i),.016f,{248,252,255,255});
 }
 
+void Piarno::startAudition() {
+    if(audition) return;
+    const bool basic=introPage==IntroPage::Lesson;
+    if(basic ? ghostLesson.phase()!=ghost::Phase::Follow :
+        (!moonPractice.enabled || moonPractice.done() || leap->frames.empty())) return;
+    auto& state=audition.emplace();
+    dock.release();
+    state.savedDock=dock;
+    dock={};
+    state.independent=recall;
+    recall=false;
+    state.rate=basic?lessonRate:leap->rate;
+    state.paused=basic?lessonPaused:leap->paused;
+    if(basic) {
+        ghostLesson.clearPendingKeys();
+        state.lesson=ghostLesson;
+        ghostLesson.seekPractice(ghostLesson.step(),ghost::Phase::Watch);
+        lessonPaused=false;
+    } else {
+        state.cursor=leap->cursor;
+        moonPractice.enabled=false;
+        leap->cursor=std::max(0,moonPractice.stop()-12);
+        leap->paused=false;
+    }
+    feedback=0;
+    log("Audition start index="+std::to_string(dockIndex()));
+}
+
+void Piarno::finishAudition() {
+    auto& state=*audition;
+    if(state.lesson) {
+        ghostLesson=std::move(*state.lesson);
+        lessonPaused=state.paused;
+        lessonRate=state.rate;
+    } else {
+        leap->cursor=state.cursor;
+        leap->paused=state.paused;
+        leap->rate=state.rate;
+        moonPractice.enabled=true;
+        moonPractice.resetInput();
+    }
+    recall=state.independent;
+    dock=state.savedDock;
+    audition.reset();
+    feedback=0;lastKey=-1;
+    engine->sound.mute();
+    gestures.quiet=.3;
+    log("Audition resume index="+std::to_string(dockIndex()));
+}
+
 int Piarno::dockCount() const {
-    if(introPage==IntroPage::Lesson) return ghostLesson.pulse()?0:int(ghostLesson.noteCount());
+    if(introPage==IntroPage::Lesson) return !audition && ghostLesson.pulse()?0:int(ghostLesson.noteCount());
     if(!moonPractice.enabled) return int(leap->frames.size());
     return int(moonPractice.count())/(duet==2?2:1);
 }
@@ -2704,6 +2784,13 @@ int Piarno::dockIndex() const {
 }
 void Piarno::seekDock(int index) {
     if(dockCount()<=0) return;
+    if(audition) {
+        audition->ended=false;
+        if(audition->lesson) ghostLesson.seekPractice(index,ghost::Phase::Watch);
+        else leap->cursor=index;
+        engine->sound.mute();
+        return;
+    }
     index=dock.seekIndex(index,dockCount());
     feedback=0;lastKey=-1;
     if(introPage==IntroPage::Lesson) {
@@ -2717,16 +2804,16 @@ mat4 Piarno::dockPose() const {
     return translate(tools.pose.center)*rotate(tools.pose.rotation)*translate({0,handinput::FloatingBar::dockY*tools.edge.zoom,0});
 }
 bool Piarno::touchDock() {
-    if(!tools.pose.valid || (introPage==IntroPage::Lesson && ghostLesson.pulse())) return false;
+    if(!tools.pose.valid || (!audition && introPage==IntroPage::Lesson && ghostLesson.pulse())) return false;
     using D=practice::Dock;
     auto inverse=dockPose().InvertedHomogeneousTransform();
     auto tip=[&](bool left) -> D::Tip {
-        auto t=engine->hands.indexTip(left,!(introPage==IntroPage::Lesson?lessonPaused:leap->paused));
+        auto t=engine->hands.indexTip(left,!audition && !(introPage==IntroPage::Lesson?lessonPaused:leap->paused));
         if(t) t=tools.local(inverse.Transform(*t));
         return t;
     };
     const bool dragging=dock.held==D::Track;
-    const auto action=dock.tick(tip(true),tip(false));
+    const auto action=dock.tick(tip(true),tip(false),bool(audition));
     if(action==D::None) return false;
     const int i=dockIndex(),n=dockCount();
     if(n<1 || i>=n) return false;
@@ -2735,7 +2822,8 @@ bool Piarno::touchDock() {
     if(action==D::Track) {
         if(!dragging)engine->sound.button();
         int dest=dock.selection(n);
-        if(i!=dest) seekDock(dest);
+        if(i!=dest || (audition && !dragging)) seekDock(dest);
+        if(audition && dragging && !dock.held) log("Audition seek index="+std::to_string(dest));
         return false;
     }
     engine->sound.button();
@@ -2773,7 +2861,7 @@ void Piarno::renderDock() {
         return std::to_string(t/600)+":"+(t/10%60<10?"0":"")+std::to_string(t/10%60)+"."+std::to_string(t%10);
     };
     drawing.clear();
-    if(!(basic?lessonPaused:leap->paused) || (basic && ghostLesson.pulse()))return;
+    if(!audition && (!(basic?lessonPaused:leap->paused) || (basic && ghostLesson.pulse())))return;
     engine->hands.contact.set(board,.243f,.066f,.005f);
     tools.dockVisible=true;
     drawing.slate(486,132,25);
@@ -2789,7 +2877,7 @@ void Piarno::renderDock() {
     }
     drawing.z=3;
     drawing.oval(cursor,13,dock.hover==D::Track?12:9,dock.hover==D::Track?12:9,{246,254,255,255});
-    for(int j=D::Previous;j<=D::Resume;++j) {
+    if(!audition) for(int j=D::Previous;j<=D::Resume;++j) {
         bool selected=(j==D::Start && dock.a>=0) || (j==D::End && dock.looping());
         drawing.card(D::column(j),-34,dock.held==j?55:61,41,14,
             dock.hover==j?scoreview::Ink{49,135,167,255}:selected || j==D::Resume?
@@ -2801,6 +2889,12 @@ void Piarno::renderDock() {
     }
     drawGlass(board);
     label(point(i)+" / "+point(n-1),-152,44,.015f,white);
+    if(audition) {
+        label(audition->ended?"示范结束":dock.held==D::Track?"定位中":(basic?lessonPaused:leap->paused)?"已暂停":"示范中",0,44,.015f,mint);
+        label(rate==0?"0.25x":rate==1?"0.5x":"1x",181,44,.015f,white);
+        label("拖动进度条回看或预习    返回跟练接着弹",0,-31,.016f,white);
+        return;
+    }
     std::string tip=dock.looping()?"循环 "+point(dock.a)+" - "+point(dock.b):
         dock.a>=0?(i<dock.a?"终点需在起点后":"选终点 "+point(dock.a)):demo?"拖动定位":basic?"按音定位":duet==2?"按双手组合定位":"按组定位";
     label(tip,23,44,.014f,mint);
@@ -2926,7 +3020,7 @@ void Piarno::renderLeap() {
                     moonPractice.wrong>=0?color{255,190,108,255}:color{135,242,220,255});
         return;
     }
-    const std::string title=duetWatch?std::string(duetTitle())+(captured()?"    真人慢放":"    动作适配示范"):
+    const std::string title=(duetWatch || (audition && duet>=0))?std::string(duetTitle())+(captured()?"    真人慢放":"    动作适配示范"):
         leap==&studyClip?std::string("真人    ")+coordination::studies[menu.studyRow]:liveMoon()?std::string(currentWork().title)+"    真人双手":moonActive?"月光    模拟指法":"肖邦    真人双手";
     auto clock=[](int seconds) {
         return std::to_string(seconds/60)+(seconds%60<10?":0":":")+std::to_string(seconds%60);
@@ -2935,6 +3029,10 @@ void Piarno::renderLeap() {
     const std::string time=clock(int(now))+" / "+clock(int(recitalScore.length+.5));
     const std::string play=leap->gap() && !duetWatch?"A 重播":leap->paused?"A 继续":"A 暂停";
     const std::string guide=duetWatch?(captured()?std::string(duetGoal())+"    看完跟弹":"看完自动跟弹"):leap==&studyClip?coordination::look[menu.studyRow]:leap==&chopinClip && leap->jump()?"看左腕移动，再看手指落键":"粉色左手    青色右手";
+    if(audition) {
+        renderScore(recitalScore,now,title+"    示范    "+speed,"A 播放或暂停    B 返回跟练",true);
+        return;
+    }
     renderScore(recitalScore,now,title+"      "+time+"      "+speed,
                 guide+"      "+play+"    右摇杆变速    B 返回");
 }
@@ -2964,8 +3062,8 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
         tools.origin=window.center;
     }
     int page=historyPage?1:trim?2:align?3:helpOpen?4:done?5:lesson?6:performance?7:8;
-    const bool grid=tools.page==page && tools.expanded && page>=6 && !fit;
-    const bool layers=!grid && !recall && page>=6 && paused && !fit && ((lesson && !ghostLesson.pulse()) ||
+    const bool grid=!audition && tools.page==page && tools.expanded && page>=6 && !fit;
+    const bool layers=!audition && !grid && !recall && page>=6 && paused && !fit && ((lesson && !ghostLesson.pulse()) ||
         (performance && moonPractice.enabled));
     tools.setup(page,grid?.145f:trim?(trimExpanded?.172f:.123f):helpOpen?.244f:page<=5?.155f:
         (fit || (performance && (recall || !recitalReady())))?.155f:B::barY);
@@ -3017,15 +3115,22 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
         }
         if(lesson && !ghostLesson.pulse() && (!dock.segment || ghostLesson.drilling()) &&
            (ghostLesson.troubleSpot() || ghostLesson.drilling())) tools.add(B::Alternate,"练错句");
+    } else if(audition) {
+        tools.add(B::Play,audition->ended?"重播":paused?"继续":"暂停");
+        tools.add(B::Again,"从头看");
+        tools.add(B::Alternate,"变速");
+        tools.add(B::Back,"返回跟练");
     } else if(fit) tools.add(B::Play,"跳过");
     else {
+        if(keyboardAligned && ((lesson && ghostLesson.phase()==ghost::Phase::Follow) ||
+           (performance && moonPractice.enabled && picker.preview<0))) tools.add(B::Listen,"看示范");
         tools.add(B::Play,page==8 && ghostLesson.active()?"重播":performance && picker.preview>=0?"切换跟弹":performance && leap->gap()?"重播":paused?"继续":"暂停");
         if(lesson && !paused && ghostLesson.phase()==ghost::Phase::Watch) tools.add(B::Alternate,"跳过示范");
         else if(performance && !moonPractice.enabled) tools.add(B::Alternate,"变速");
         else if(lesson || (performance && moonPractice.enabled)) tools.add(B::Staff,showStaff?"收起谱面":"展开谱面");
         tools.add(B::More,"更多");
     }
-    if(!trim && !grid)tools.add(B::Back,performance && picker.preview>=0?"取消":"返回");
+    if(!audition && !trim && !grid)tools.add(B::Back,performance && picker.preview>=0?"取消":"返回");
     auto& w=tools.pose;
     const auto eye=scene->headPosition;
     if(!w.valid) {

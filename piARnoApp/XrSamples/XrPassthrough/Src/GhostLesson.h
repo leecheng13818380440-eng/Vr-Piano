@@ -341,6 +341,20 @@ public:
         clearInput();
     }
 
+    void clearPendingKeys() { clearInput(); }
+    // Audition the score without advancing into a scored attempt.
+    bool advanceDemo(double delta) {
+        elapsed_+=delta;
+        while(elapsed_>=duration()) {
+            if(step_+1>=noteCount()) {
+                elapsed_=std::max(0.,duration()-.001);
+                return true;
+            }
+            elapsed_-=duration();
+            ++step_;
+        }
+        return false;
+    }
     void seekPractice(size_t index,Phase mode,bool restart=false) {
         if(fit || index>=noteCount() || (mode!=Phase::Watch && mode!=Phase::Follow)) return;
         clearInput();
@@ -494,13 +508,7 @@ public:
         }
         elapsed_ += input.delta;
         if (phase_ == Phase::Watch) {
-            while (elapsed_ >= duration()) {
-                elapsed_ -= duration();
-                if (++step_ == noteCount()) {
-                    skipWatch();
-                    break;
-                }
-            }
+            if(advanceDemo(0)) skipWatch();
             return {};
         }
 

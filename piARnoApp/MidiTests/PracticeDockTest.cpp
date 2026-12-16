@@ -77,5 +77,20 @@ int main(){
     lesson.seekPractice(1,ghost::Phase::Follow);
     assert(lesson.step()==1 && lesson.target() && !lesson.checkingFinger());
     lesson.seekPractice(1000,ghost::Phase::Follow);assert(lesson.step()==1);
+    const auto saved=lesson;
+    lesson.seekPractice(0,ghost::Phase::Watch);
+    assert(!lesson.advanceDemo(lesson.duration()+.01) && lesson.step()==1);
+    assert(lesson.advanceDemo(100) && lesson.step()==lesson.noteCount()-1);
+    assert(lesson.phase()==ghost::Phase::Watch && lesson.scoreElapsed()<lesson.duration());
+    lesson=saved;
+    assert(lesson.phase()==ghost::Phase::Follow && lesson.step()==1);
+    d={};
+    auto scrub=[&](float x,float y,float z){return d.tick(V{x,y,z},{},true);};
+    assert(scrub(0,-.034f,.04f)==D::None);
+    assert(scrub(0,-.034f,0)==D::None && !d.held);
+    assert(scrub(-.22f,.013f,.04f)==D::None);
+    assert(scrub(-.22f,.013f,0)==D::Track && d.selection(100)==0);
+    assert(scrub(.22f,.013f,0)==D::Track && d.selection(100)==99);
+    assert(scrub(.22f,.013f,.04f)==D::Track && !d.held);
     std::cout<<"PASS dock touch, seek, markers, chord reset, bass pairs, basic course"<<std::endl;
 }
