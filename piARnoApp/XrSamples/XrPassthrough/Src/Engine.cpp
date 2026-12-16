@@ -90,6 +90,7 @@ Engine::Engine(Scene *scene, AAssetManager* assets, const char* dataPath) : scen
             && piarno.loadStudy(data,length) ? "Study105 ready 951 frames 185 attacks" : "Study105 unavailable");
     }
     for(int i=1;i<repertoire::count;i++){
+        if(i==repertoire::silenceIndex) continue;
         auto name="piece"+std::to_string(repertoire::list[i].id)+".bin";
         Asset asset{AAssetManager_open(assets,name.c_str(),AASSET_MODE_BUFFER),&AAsset_close};
         auto data=asset?static_cast<const uint8_t*>(AAsset_getBuffer(asset.get())):nullptr;

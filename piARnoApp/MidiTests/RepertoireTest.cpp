@@ -10,7 +10,7 @@ int main(int argc,char** argv) {
     PianoMenu menu;
     menu.works.assign(std::begin(repertoire::shelf),std::end(repertoire::shelf));
     const int works=int(menu.works.size());
-    assert(works==14);
+    assert(works==15 && menu.works.front()==repertoire::silenceIndex);
     std::set<int> ids;
     for(int i:repertoire::shelf){
         assert(i>=0 && i<repertoire::count && ids.insert(repertoire::list[i].id).second);
@@ -41,14 +41,34 @@ int main(int argc,char** argv) {
             assert(paths.insert(repertoire::suffix(i,p)).second);
         if(!i) continue;
         const auto& work=repertoire::list[i];
-        std::ifstream f(std::string(argv[1])+"/piece"+std::to_string(work.id)+".bin",std::ios::binary);
-        std::string bytes(repertoire::header(i),0);
-        assert(f.read(bytes.data(),bytes.size()));
         PianoLeap clip,solo;
-        assert(!repertoire::decode(clip,i,bytes.data(),bytes.size()-1));
-        assert(repertoire::decode(clip,i,bytes.data(),bytes.size()));
-        f.seekg(0,std::ios::end);
-        assert(size_t(f.tellg())==bytes.size()+4*(4742*3+repertoire::samples(i)*2380*3));
+        if(i==repertoire::silenceIndex) {
+            silence::build(clip);
+            assert(int(clip.frames.size())==work.frames);
+            assert(clip.frames.front().keys.none() && clip.frames.back().keys.none());
+            int attacks=0;
+            practice::Keys previous;
+            for(const auto& frame:clip.frames) {
+                attacks+=int((frame.keys & ~previous).count());
+                previous=frame.keys;
+                for(int k=0;k<128;k++) if(frame.keys[k]) {
+                    int digit=frame.finger[k]-1;
+                    assert(k>=28 && k<=100 && digit>=0 && digit<10);
+                    assert(frame.mask[digit/5] & (1u<<(digit%5)));
+                    auto tip=frame.hand[digit/5][5+5*(digit%5)];
+                    assert(std::abs(tip.x*1000-moon::x(k))<.1f);
+                }
+            }
+            assert(attacks==work.attacks);
+        } else {
+            std::ifstream f(std::string(argv[1])+"/piece"+std::to_string(work.id)+".bin",std::ios::binary);
+            std::string bytes(repertoire::header(i),0);
+            assert(f.read(bytes.data(),bytes.size()));
+            assert(!repertoire::decode(clip,i,bytes.data(),bytes.size()-1));
+            assert(repertoire::decode(clip,i,bytes.data(),bytes.size()));
+            f.seekg(0,std::ios::end);
+            assert(size_t(f.tellg())==bytes.size()+4*(4742*3+repertoire::samples(i)*2380*3));
+        }
         std::cout<<work.id;
         int balance=0;
         for(auto mode:{MoonParts::Both,MoonParts::Left,MoonParts::Right}){

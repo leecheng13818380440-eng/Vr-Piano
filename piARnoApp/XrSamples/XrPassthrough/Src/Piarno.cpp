@@ -1056,7 +1056,7 @@ void Piarno::update() {
                     return model.Transform(v);
                 };
                 tracking.eye=scene->headPosition;
-                tracking.simulated=moonActive || (duet>=0 && !captured());
+                tracking.simulated=moonActive || (liveMoon() && menu.piece()==repertoire::silenceIndex) || (duet>=0 && !captured());
                 tracking.study105=captured()?recording().source==recorded::Study105:leap==&studyClip;
                 tracking.liveMoon=captured()?recording().source==recorded::Moon81:liveMoon();
                 tracking.skinTime=leap->cursor+(captured()?recorded::offset(recording()):tracking.study105?PianoLeap::cuts[menu.studyRow]:0);
@@ -1533,6 +1533,8 @@ void Piarno::openMoonProgress(const char* folder) {
     moonPath=folder?folder:"";
     menu.home();
     menu.works.clear();
+    silence::build(works[repertoire::silenceIndex]);
+    log("Call of Silence simulated frames="+std::to_string(silence::frames));
     for(int i:repertoire::shelf) {
         auto& source=i?works[i]:liveClip;
         if(source.frames.empty()) continue;
@@ -1845,7 +1847,7 @@ void Piarno::renderIntroHome() {
         } else if(shows && menu.work>=0) {
             cover=repertoire::cover(menu.piece());
             if(!i){
-                name="真人示范";
+                name=menu.piece()==repertoire::silenceIndex?"模拟指法示范":"真人示范";
                 detail=currentWork().detail;
                 verb=recitalReady()?"观看":"对齐";
             } else {
@@ -2909,7 +2911,7 @@ void Piarno::renderDock() {
 
 void Piarno::renderLeap() {
     if (!recitalReady()) {
-        renderPanel("真人双手示范",{"需要重新对齐琴键"},"A 对齐    B 返回首页");
+        renderPanel("幽灵手示范",{"需要重新对齐琴键"},"A 对齐    B 返回首页");
         return;
     }
     mat4 model=translate(pianoScene.pos)*rotate(pianoScene.rot)*scale(pianoScene.scl);
@@ -3024,7 +3026,7 @@ void Piarno::renderLeap() {
         return;
     }
     const std::string title=(duetWatch || (audition && duet>=0))?std::string(duetTitle())+(captured()?"    真人慢放":"    动作适配示范"):
-        leap==&studyClip?std::string("真人    ")+coordination::studies[menu.studyRow]:liveMoon()?std::string(currentWork().title)+"    真人双手":moonActive?"月光    模拟指法":"肖邦    真人双手";
+        leap==&studyClip?std::string("真人    ")+coordination::studies[menu.studyRow]:liveMoon()?std::string(currentWork().title)+(menu.piece()==repertoire::silenceIndex?"    模拟指法":"    真人双手"):moonActive?"月光    模拟指法":"肖邦    真人双手";
     auto clock=[](int seconds) {
         return std::to_string(seconds/60)+(seconds%60<10?":0":":")+std::to_string(seconds%60);
     };

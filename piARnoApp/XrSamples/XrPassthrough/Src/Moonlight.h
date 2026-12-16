@@ -69,7 +69,7 @@ inline void hand(PianoLeap::Frame& frame,int h,float t,const Shape (&seq)[N]) {
     const float move=smooth(1-until/95.f);
     const float lift=4*move*(1-move);
     const float opening=1-smooth(1+(t-seq[0].ms)/240.f);
-    const float ending=smooth((t-25000)/320.f);
+    const float ending=smooth((t-seq[N-1].ms)/320.f);
     const float rise=opening+ending;
     const float lead=smooth(1-until/300.f);
     const float center=a.center+(b.center-a.center)*lead;
