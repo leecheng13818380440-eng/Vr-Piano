@@ -16,7 +16,9 @@ inline constexpr Work list[]={
     // Cropped, full-rate studies. They belong in courses only.
     {106,"哈农","五指回转",110,28},
     {23,"音阶","黑键换指",553,30},
-    {107,"车尔尼","琶音接力",106,17}
+    {107,"车尔尼","琶音接力",106,17},
+    {109,"舒曼","童年情景    旋律与伴奏",216,16},
+    {137,"巴赫","英国组曲    双手交替",315,43}
 };
 inline constexpr int count=int(std::size(list));
 inline size_t header(int i){return 12+400*list[i].frames;}

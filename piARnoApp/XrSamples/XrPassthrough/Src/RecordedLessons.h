@@ -5,7 +5,7 @@
 // dataset timeline. 'first' and 'last' are inclusive attack bounds.
 // Hands use the same bits as MoonParts. Finger labels are contact estimates.
 namespace recorded {
-enum Source { Study105, Moon81, Chopin100, Hanon=5, Scale=6, Czerny=7 };
+enum Source { Study105, Moon81, Chopin100, Hanon=5, Scale=6, Czerny=7, Schumann=8, Bach=9 };
 struct Lesson {
     const char *title,*goal;
     Source source;
@@ -48,14 +48,26 @@ inline constexpr Lesson list[]={
     {"右手和弦两步","小指留在 C 其他指换键",Study105,2,735,769,42},
     {"右手和弦四步","慢看第三组的四个音",Study105,2,735,846,43},
     {"和弦连接","先找共同音 再换和弦",Study105,3,735,846,14},
-    {"车尔尼右手四音","中央 C 起 小指到高音 C",Czerny,2,16,35,32},
-    {"车尔尼右手接力","小指落下后 拇指回到 E",Czerny,2,16,61,33},
-    {"车尔尼和弦起步","左手和弦与右手首音一起",Czerny,3,16,61,34},
-    {"肖邦左手落点","左小指弹 E3 再移向升 C4",Chopin100,1,59,80,35},
-    {"肖邦左手","先看落点 再移动手腕",Chopin100,1,59,146,15},
-    {"肖邦右手","听高声部的和弦变化",Chopin100,2,29,99,23},
-    {"肖邦合手","分辨齐奏和交替落键",Chopin100,3,29,99,16},
-    {"肖邦乐句","先默唱 再连起整句",Chopin100,3,59,166,17},
+    {"右手四音上行","中央 C 起 小指到高音 C",Czerny,2,16,35,32},
+    {"小指换拇指","小指落下后 拇指回到 E",Czerny,2,16,61,33},
+    {"左手和弦起步","左手和弦与右手首音一起",Czerny,3,16,61,34},
+    {"右手八度跳进","B 回到 G 再跳到高音 G",Schumann,2,16,131,44},
+    {"左手双音接单音","先同时弹 G 和 B 再接 D",Schumann,1,16,131,45},
+    {"双手轮流接音","一起开始 左手接 D 右手接 G",Schumann,3,16,131,46},
+    {"旋律接下一句","高音 G 到升 F 听左手换位",Schumann,3,16,205,47},
+    {"左手上行五音","G D G 再接降 B 和 C",Bach,1,17,100,48},
+    {"右手邻音回转","降 B 到 A 再回降 B",Bach,2,17,100,49},
+    {"双手对齐首音","左手上行 右手多弹两音",Bach,3,17,100,50},
+    {"双手接到降 E","左手到 D 两手再一起落键",Bach,3,17,139,51},
+    {"左手六音下行","F 降 E D C 降 B A",Bach,1,151,200,52},
+    {"右手两音回应","先弹降 E 再回到 C",Bach,2,151,200,53},
+    {"双手错开进入","左手先弹三音 右手再进",Bach,3,151,200,54},
+    {"双手交替收尾","左手接上 C 右手跳到 D",Bach,3,151,251,55},
+    {"低音跳到黑键","左小指弹 E3 再移向升 C4",Chopin100,1,59,80,35},
+    {"左手连续跳进","先看落点 再移动手腕",Chopin100,1,59,146,15},
+    {"右手和弦旋律","听高声部的和弦变化",Chopin100,2,29,99,23},
+    {"双手齐奏与交替","分辨齐奏和交替落键",Chopin100,3,29,99,16},
+    {"连起完整乐句","先默唱 再连起整句",Chopin100,3,59,166,17},
 };
 inline constexpr int count=int(std::size(list));
 inline int tier(int i){return i<12?0:i<28?1:2;}
@@ -81,29 +93,46 @@ inline int bridge(int i){
         case 34:return 33;
         case 35:return 32;
         case 37:case 38:return 36;
-        case 40:return 39;
-        case 42:return 40;
-        case 43:return 42;
+        case 41:return 39;
+        case 42:return 41;
+        case 45:return 43;
+        case 46:return 45;
+        case 49:return 47;
+        case 50:return 49;
+        case 52:return 51;
+        case 54:return 52;
+        case 55:return 54;
         default:return -1;
     }
 }
 inline int asset(Source s){return s>=Hanon?int(s):0;}
 inline int recordingId(Source s){
-    constexpr int ids[]={105,81,100,0,0,106,23,107};
+    constexpr int ids[]={105,81,100,0,0,106,23,107,109,137};
     return ids[int(s)];
+}
+// Keep review groups aligned with the musical phrase.
+inline int unitEnd(int i){
+    if(i<36)return (i/4+1)*4;
+    if(i<39)return 39;
+    if(i<51)return 43+(i-39)/4*4;
+    return count;
+}
+inline const char* unit(int i){
+    return i<32?"琶音折返":i<36?"和弦换位":i<39?"车尔尼接力":
+        i<43?"舒曼旋律":i<47?"巴赫上行":i<51?"巴赫交替":"肖邦跳进";
 }
 template<class Scores> int suggest(const Scores& best,int base){
     // Revisit the weakest phrase within this unit before adding a new skill.
-    for(int start=0;start<count;start+=4){
-        for(int i=start;i<start+4;i++) if(best[base+slot(i)]<0) return i;
+    for(int start=0;start<count;start=unitEnd(start)){
+        for(int i=start;i<unitEnd(start);i++) if(best[base+slot(i)]<0) return i;
         int weak=-1;
-        for(int i=start;i<start+4;i++)
+        for(int i=start;i<unitEnd(start);i++)
             if(best[base+slot(i,true)]<80 && (weak<0 || best[base+slot(i,true)]<best[base+slot(weak,true)])) weak=i;
         if(weak>=0) return weak;
     }
     return 0;
 }
-inline const char* sourceName(Source s){return s==Hanon?"哈农":s==Scale?"音阶":s==Czerny?"车尔尼":s==Study105?"技巧 105":s==Moon81?"月光":"肖邦";}
+inline const char* sourceName(Source s){return s==Schumann?"舒曼":s==Bach?"巴赫":s==Hanon?"哈农":s==Scale?"音阶":s==Czerny?"车尔尼":s==Study105?"技巧 105":s==Moon81?"月光":"肖邦";}
 inline int rate(int row){return list[row].source==Moon81 || list[row].source==Scale?1:0;}
 inline int offset(const Lesson& l){return std::max(0,l.first-4);}
 inline bool extract(PianoLeap& clip,const PianoLeap& source,const Lesson& l){

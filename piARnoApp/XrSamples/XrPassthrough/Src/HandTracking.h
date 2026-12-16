@@ -20,7 +20,7 @@ public:
     FingerDemo demo;
     bool recital=false, simulated=false, practiceBones=false, lesson=false;
     RecitalSkin skin, moonSkin, studySkin;
-    RecitalSkin pieces[7];
+    RecitalSkin pieces[9];
     int piece=0;
     bool study105=false;
     bool liveMoon=false;

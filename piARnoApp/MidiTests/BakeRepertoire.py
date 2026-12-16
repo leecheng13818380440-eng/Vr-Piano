@@ -16,7 +16,8 @@ def blocks(path):
 
 
 # Pad each lesson with real approach and release frames.
-STUDIES = {106: (3180, 3290), 23: (42, 595), 107: (4854, 4960)}
+STUDIES = {106: (3180, 3290), 23: (42, 595), 107: (4854, 4960),
+           109: (230, 446), 137: (30, 345)}
 
 
 def convert(root, piece):

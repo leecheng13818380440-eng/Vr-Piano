@@ -1722,6 +1722,7 @@ void Piarno::renderIntroHome() {
         view.tier=realMenu()?recorded::tier(menu.row):coordination::level(int(lessons.size()),menu.row);
         if(catalogReady()) view.switchTo=realMenu()?"切换到适配课":"切换到真人课";
     }
+    if(songsPage && realMenu() && view.tier==2) view.title=recorded::unit(menu.row);
     view.shift=scroll.shift();
     view.connected=online;
     view.status=online?"钢琴已连接":"钢琴未连接";
@@ -1740,6 +1741,8 @@ void Piarno::renderIntroHome() {
             int best=duetBest[coordination::count+recorded::slot(n)];
             int solo=duetBest[coordination::count+recorded::slot(n,true)];
             cover=l.source==recorded::Study105?4:l.source==recorded::Moon81?0:1;
+            if(l.source==recorded::Schumann)cover=2;
+            if(l.source==recorded::Bach)cover=3;
             name=(home?std::string():study::number(n)+"  ")+l.title;
             detail=std::string(solo>=0?"独立 "+std::to_string(solo)+" 分":best>=0?"待独立弹":recorded::sourceName(l.source))+"   "+l.goal;
             if(home) {
