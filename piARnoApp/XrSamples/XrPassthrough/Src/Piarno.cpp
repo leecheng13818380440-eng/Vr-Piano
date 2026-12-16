@@ -278,6 +278,7 @@ void Piarno::update() {
     double dt=std::min(.05,frameSeconds);
     const double nowSeconds = std::chrono::duration<double>(now.time_since_epoch()).count();
     lastFrame = now;
+    engine->sound.uiFrame();
     const bool a=engine->isButtonPressed(IO::aButton);
     const bool b=engine->isButtonPressed(IO::bButton);
     const bool x=engine->isButtonPressed(IO::xButton);
@@ -396,6 +397,9 @@ void Piarno::update() {
             xArmed = false;
         }
     }
+    if(focused && (playEdge || flipEdge || yEdge || menuEdge || shortX || calibrationEdge ||
+        gesture!=G::None || (rightTriggerEdge && (alignGesture || helpOpen))))
+        engine->sound.button();
     if(alignGesture && barAction==Bar::Align)startCalibration(CalibrationMethod::Corners);
     if(barAction==Bar::Black)startCalibration(CalibrationMethod::BlackKeys);
     if(barAction==Bar::Visibility){keyVisibility=(keyVisibility+1)%3;saveDisplaySettings();}
@@ -527,7 +531,9 @@ void Piarno::update() {
     } else trimTouch={};
     const bool panelInput=duet<0 && introPage==IntroPage::Leap && moonPractice.enabled && leap->paused &&
         !moonPractice.done() && placed && focused && calibration==Calibration::Off && !calibrationEdge;
+    const int previousPreview=picker.preview;
     picker.move(scene->rightStick.x,scene->rightStick.y,int(part),panelInput);
+    if(panelInput && picker.preview!=previousPreview)engine->sound.button();
     if(!barBusy && pausedGesture && !palmBusy && (basicGesture || playingGesture) && focused && !placementChanged && !calibrationEdge && handsFree &&
        calibration==Calibration::Off && !playEdge && !frame.reset && frame.changes.empty() &&
        gesture==G::None && !flipEdge && picker.preview<0 && gestures.quiet<=0 &&
@@ -614,6 +620,7 @@ void Piarno::update() {
         auto action=menu.update(move,focused && playEdge,focused && flipEdge,
                                       librarySize(),int(history.rows().size()),progressForWork().recent(),extraSongs(),
                                       shelfSuggestion(),studies());
+        if(move && focused && menu.row!=prevRow)engine->sound.button();
         if(menu.work!=previousWork) {scroll.clear();pointer.clear();}
         if(focused && !move && !flipEdge && !playEdge && yEdge && !realMenu() && prevPage==PianoMenu::Page::Songs) {
             const int idx=menu.row;
@@ -858,6 +865,7 @@ void Piarno::update() {
         const bool sideways=panelInput && std::abs(scene->rightStick.x)>std::abs(scene->rightStick.y);
         const int speedStep=menu.vertical(scene->rightStick.y,focused && !sideways);
         if (focused && (yEdge || speedStep)) {
+            if(speedStep)engine->sound.button();
             leap->rate=yEdge ? (leap->rate+1)%3 : std::clamp(int(leap->rate)-speedStep,0,2);
             log((duet>=0?"Duet speed=":leap==&studyClip?"Study105 speed=":liveMoon()?"Moon81 speed=":moonActive?"Moonlight speed=":"Chopin speed=")+std::to_string(leap->speed()));
         }
@@ -2598,7 +2606,9 @@ practice::PalmMenu::Action Piarno::updatePalm(bool active,bool midi,double dt) {
     for(int i=0;i<2;i++)if(auto p=engine->hands.indexTip(i==0,false)){
         world[i]=p;tips[i]=palmTools.local(inv.Transform(*p));
     }
+    const bool gripping=palmTools.edge.mode!=0;
     if(palmTools.manipulate(world,tips,pinch,eye,scene->headViewForward,float(dt))){
+        if(!gripping && palmTools.edge.mode)engine->sound.button();
         palm.center=palmTools.pose.center;palm.rotation=palmTools.pose.rotation;
         palm.release();return Q::None;
     }
@@ -2713,6 +2723,7 @@ bool Piarno::touchDock() {
         if(t) t=tools.local(inverse.Transform(*t));
         return t;
     };
+    const bool dragging=dock.held==D::Track;
     const auto action=dock.tick(tip(true),tip(false));
     if(action==D::None) return false;
     const int i=dockIndex(),n=dockCount();
@@ -2720,6 +2731,7 @@ bool Piarno::touchDock() {
     const bool basic=introPage==IntroPage::Lesson;
     const int stride=basic || moonPractice.enabled?1:30;
     if(action==D::Track) {
+        if(!dragging)engine->sound.button();
         int dest=dock.selection(n);
         if(i!=dest) seekDock(dest);
         return false;
@@ -3032,6 +3044,7 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
     }
     const int before=tools.edge.mode;
     if(tools.manipulate(world,tips,pinch,eye,scene->headViewForward,dt)) {
+        if(!before && tools.edge.mode)engine->sound.button();
         if(before!=tools.edge.mode)log("Panel grip page="+std::to_string(page)+" mode="+std::to_string(tools.edge.mode)+" zoom="+std::to_string(tools.edge.zoom));
         return B::None;
     }
@@ -3041,7 +3054,7 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
         const int hit=tools.touchLayer(tips,performance && duet<0);
         if(hit && !prior) {
             log("Panel setting="+std::to_string(hit));
-            if(hit<20)engine->sound.button();
+            engine->sound.button();
         }
         if(hit>=1 && hit<=4) {
             auto& blend=engine->hands.blend;
