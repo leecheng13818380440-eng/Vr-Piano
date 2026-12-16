@@ -39,6 +39,16 @@ int main(){
     Window win;
     V eye{0,0,0}, ahead{0,0,-1};
     win.update(eye,ahead,false,true,{},0,0,.01f);
+    Window homePanel=Window::menu();
+    homePanel.update(eye,ahead,false,true,{},0,0,.01f);
+    assert(std::abs(homePanel.center.z+.46f)<1e-5f);
+    assert(std::abs(homePanel.center.y+.11f)<1e-5f);
+    assert(Pointer::size(homePanel.distance)==Pointer::size(.54f));
+    assert(Pointer::size(.43f)==Pointer::size(.54f));
+    for(int i=0;i<300;i++)homePanel.update(eye,{0,0,1},false,true,{},0,0,.01f);
+    assert(!homePanel.returning && std::abs(homePanel.center.z-.46f)<.005f);
+    homePanel.update(eye,ahead,true,true,{},0,0,.01f);
+    assert(std::abs(homePanel.center.z+.46f)<1e-5f);
     V start=win.center;
     for(int i=0;i<150;i++) win.update(eye,{.3f,0,-.954f},false,true,{},0,0,.01f);
     assert(win.center.Distance(start)<1e-6f);
@@ -159,7 +169,7 @@ int main(){
         assert(frame(mm,.024f)==(mm<12?3:-1));
         assert(frame(mm,.04f)==-1);
     }
-    for(float zoom:{.49f,1.f,1.4f}) for(int hz:{60,72,90,120}) for(bool left:{false,true}) {
+    for(float zoom:{.49f,Pointer::size(homePanel.distance),1.f,1.4f}) for(int hz:{60,72,90,120}) for(bool left:{false,true}) {
         Pointer edge;
         auto frame=[&](float y,float z,float x=141) {
             V t{x*.001f*zoom,y*.001f*zoom,z};

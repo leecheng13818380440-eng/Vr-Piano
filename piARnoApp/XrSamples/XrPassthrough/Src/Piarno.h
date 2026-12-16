@@ -278,7 +278,7 @@ private:
     alignkeys::Keyboard trimStart{};
     bool trimExpanded=false,trimReady=false;
     void renderTrimPanel(const std::string& title,std::initializer_list<std::string> lines);
-    handinput::Window window;
+    handinput::Window window=handinput::Window::menu();
     handinput::Pointer pointer;
     handinput::Grip grip;
     handinput::Scroll scroll;

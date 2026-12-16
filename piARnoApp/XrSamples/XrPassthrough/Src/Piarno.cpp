@@ -465,7 +465,7 @@ void Piarno::update() {
     }
     bool windowMoving=false;
     if(focused && homeGesture && menu.page!=PianoMenu::Page::History) {
-        if(homeGesture && menuEdge) {window={};grip={};scroll.clear();}
+        if(homeGesture && menuEdge) {window=handinput::Window::menu();grip={};scroll.clear();}
         windowMoving=window.update(head,scene->headViewForward,placementChanged,homeGesture,
             midpoint,scene->leftStick.x,scene->leftStick.y,float(dt),grip.mode!=3);
         if(windowMoving || menuEdge || homeTools.near) pointer.clear();

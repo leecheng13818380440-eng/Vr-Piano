@@ -92,6 +92,11 @@ struct Window {
         away=0;
     }
     float distance=.54f, elevation=-.11f;
+    static Window menu() {
+        Window w;
+        w.distance=.46f;
+        return w;
+    }
     void face(V eye) {
         V d=center-eye;
         rotation={std::atan2(d.y,std::hypot(d.x,d.z)),std::atan2(-d.x,-d.z),0};
@@ -314,7 +319,10 @@ struct Pointer {
     double hover=0,grace=0;
     float contactX=0,contactY=0;
     void clear() { *this={}; }
-    static float size(float distance) {return std::clamp(distance / .96f,.49f,1.f);}
+    static float size(float distance) {
+        // Preserve the previous physical button width at arm's reach.
+        return std::clamp(distance / .96f,.54f/.96f,1.f);
+    }
     int locate(bool home,bool library,int first,int rows,bool graded=false) {
         auto inside=[&](Box b) {
             if(std::abs(x-b.x)>b.w*.5f || std::abs(y-b.y)>b.h*.5f) return false;
