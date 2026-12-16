@@ -7,7 +7,11 @@ int main() {
     PracticeBlend b;
     assert(b.percent==40 && b.bones()==68 && b.throughHand()==36);
     assert(std::abs(b.teacher(false)-.48f)<1e-6f && std::abs(b.teacher(true)-.78f)<1e-6f);
-    assert(b.teacher(false,false)==.63f && b.teacher(true,false)==.96f);
+    assert(b.demoAlpha(0)==0);
+    assert(int(b.demoAlpha(84))==151 && int(b.demoAlpha(116))==170);
+    assert(int(b.demoAlpha(252))==int(252*.96f));
+    for(int a=1;a<=255;++a)
+        assert(b.demoAlpha(a)>=b.demoAlpha(a-1) && b.demoAlpha(a)<=255);
     for(int i=0;i<=100;i+=5) {
         PracticeBlend guide;
         guide.restore(i);

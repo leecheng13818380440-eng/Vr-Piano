@@ -272,16 +272,17 @@ void HandTracking::renderSurface(Geometry& mesh) {
         }
     }
     if (surface.indices.empty()) return;
-    {
-        const float resting=blend.guide.teacher(false,practiceBones);
-        const float pressed=blend.guide.teacher(true,practiceBones);
+    if (!practiceBones) {
         for(size_t i=3;i<surface.colors.size();i+=4)
-            {
-                // Continuous opacity as the highlight moves across the fingertip.
-                float w=std::clamp((surface.colors[i]-180.f)/68.f,0.f,1.f);
-                float gain=resting*(1-w)+pressed*w;
-                surface.colors[i]=uint8_t(surface.colors[i]*gain);
-            }
+            surface.colors[i]=uint8_t(PracticeBlend::demoAlpha(surface.colors[i]));
+    } else {
+        const float resting=blend.guide.teacher(false);
+        const float pressed=blend.guide.teacher(true);
+        for(size_t i=3;i<surface.colors.size();i+=4) {
+            float w=std::clamp((surface.colors[i]-180.f)/68.f,0.f,1.f);
+            float gain=resting*(1-w)+pressed*w;
+            surface.colors[i]=uint8_t(surface.colors[i]*gain);
+        }
     }
     mesh.updateVertices(surface.vertices);
     mesh.updateColors(surface.colors);

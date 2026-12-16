@@ -39,9 +39,12 @@ struct PracticeBlend {
     }
     int bones() const {return int(std::lround(mix(68,230)));}
     int throughHand() const {return int(std::lround(mix(36,255)));}
-    float teacher(bool pressed, bool practice=true) const {
-        // Standalone playback has no practice slider. Keep its fingertips prominent.
-        if(!practice) return pressed?.96f:.63f;
+    // Standalone demo only. Lift thin palm and finger surfaces while
+    // retaining the wrist fade and the original peak fingertip opacity.
+    static float demoAlpha(float alpha) {
+        return std::min(1.8f*alpha, 110.f+.52f*alpha);
+    }
+    float teacher(bool pressed) const {
         return mix(pressed?.78f:.48f,1.f);
     }
 };
