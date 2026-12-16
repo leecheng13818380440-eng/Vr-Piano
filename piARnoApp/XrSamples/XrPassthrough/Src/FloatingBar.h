@@ -18,16 +18,20 @@ struct FloatingBar {
         Point fingers[2];
         bool on[2]{},inside[2]{};
         const int before=edge.mode;
+        bool paired=tips[0] && tips[1] && region.x>0 && !grid &&
+            Grip::pair(region,edge.zoom,*tips[0],*tips[1],regionY);
+        bool lost=(!world[0] || !world[1] || pinch[0]<0 || pinch[1]<0) &&
+            pinch[0]<.052f && pinch[1]<.052f;
         const float drop=grid?.027f*((count+3)/4):0;
         for(int i=0;i<2;i++) {
-            if(!world[i] || !tips[i] || !(pinch[i]>=0 && pinch[i]<((before&(1<<i))?.042f:.023f)))continue;
+            if(!world[i] || !tips[i] || !Grip::pinched(pinch[i],before&(1<<i),paired))continue;
             fingers[i]=world[i];
             auto p=*tips[i];
-            if(p.z<-.032f || p.z>.042f)continue;
+            if(p.z<-.045f || p.z>.060f)continue;
             auto check=[&](Grip::Frame f,float cy) {
                 float d=f.distance(p.x*1000,(p.y-cy)*1000)*edge.zoom;
-                inside[i]|=d<-.5f;
-                on[i]|=d>=-.5f && d<=18;
+                inside[i]|=d<-4.f;
+                on[i]|=d>=-4.f && d<=30;
             };
             if(region.x>0 && !grid)check(region,regionY);
             check({half()*1000,27+drop*1000,18},y-drop);
@@ -36,7 +40,7 @@ struct FloatingBar {
         dockVisible=false;
         if(!before && (quiet>0 || held!=None || layerHeld)){edge.release();return false;}
         for(int i=0;i<2;i++)on[i]&=!inside[i];
-        auto grab=edge.tick(fingers[0],fingers[1],on[0],on[1],dt);
+        auto grab=edge.tick(fingers[0],fingers[1],on[0],on[1],dt,paired,lost);
         if(!before && !edge.mode)return false;
         if(!before){release();clearLayer();}
         if(before!=edge.mode)pose.drag=false;

@@ -324,17 +324,25 @@ void Piarno::update() {
     handinput::Point midpoint;
     const int previousGrip=grip.mode;
     grip.nearby=false;
-    if(homeGesture && !scroll.moving && !pointer.pressed && focused && window.valid && handsFree && gestures.quiet<=0 &&
+    if(homeGesture && !scroll.moving && focused && window.valid && handsFree && gestures.quiet<=0 &&
        menu.page!=PianoMenu::Page::History && !frame.reset && (frame.changes.empty() || homeTools.held==Bar::Move)) {
         float pinch[2][2];
         engine->hands.pinchDistances(scene->headPosition.y-.80f,pinch);
-        auto held=[&](int h) -> handinput::Point {
-            float limit=(grip.mode & (1<<h))?.042f:.023f;
-            if(pinch[h][0]<0 || pinch[h][0]>=limit) return {};
-            return engine->hands.indexTip(h==0,false);
-        };
-        auto l=held(0),r=held(1);
         const auto inverse=(translate(window.center)*rotate(window.rotation)).InvertedHomogeneousTransform();
+        auto l=engine->hands.indexTip(true,false),r=engine->hands.indexTip(false,false);
+        auto frameSize=handinput::Grip::frame(menu.page==PianoMenu::Page::More,
+            menu.page==PianoMenu::Page::Songs || menu.page==PianoMenu::Page::Shows);
+        const float scale=menuScale();
+        auto localTip=[&](vec3 p){
+            auto v=inverse.Transform(p);
+            return vec3{v.x/scale,v.y/scale,v.z};
+        };
+        bool paired=l && r && handinput::Grip::pair(frameSize,scale,localTip(*l),localTip(*r));
+        bool lost=(!l || pinch[0][0]<0 || !r || pinch[1][0]<0) &&
+            pinch[0][0]<.052f && pinch[1][0]<.052f;
+        if(!handinput::Grip::pinched(pinch[0][0],grip.mode&1,paired))l.reset();
+        if(!handinput::Grip::pinched(pinch[1][0],grip.mode&2,paired))r.reset();
+        paired=paired && l && r;
         auto over=[&](handinput::Point p) {
             return p && handinput::Grip::over(inverse.Transform(*p),menuScale(),menu.page==PianoMenu::Page::More,
                 menu.page==PianoMenu::Page::Songs || menu.page==PianoMenu::Page::Shows);
@@ -347,7 +355,7 @@ void Piarno::update() {
         for(int i=0;i<2;i++)if(auto p=engine->hands.indexTip(i==0,false))
             tips[i]=inverse.Transform(*p)-vec3{0,base,0};
         const float open[2]={-1,-1};
-        if(!grip.mode) {
+        if(!grip.mode && !paired) {
             auto hit=homeTools.tick(tips,open,float(dt));
             if(hit!=Bar::None)engine->sound.button();
             if(hit==Bar::Older || hit==Bar::Newer)
@@ -355,14 +363,16 @@ void Piarno::update() {
             if(hit==Bar::Move) log("Drag home start");
             midpoint=homeTools.dragPoint(tips,window,rotate(window.rotation));
         } else homeTools.release();
-        if(homeTools.held!=Bar::Move && !homeTools.near)midpoint=grip.tick(l,r,over(l),over(r),float(dt));
+        if(homeTools.held!=Bar::Move && !homeTools.near && (!pointer.pressed || paired))
+            midpoint=grip.tick(l,r,over(l),over(r),float(dt),paired,lost);
         else grip.release();
-        if(midpoint) scroll.clear();
+        if(midpoint || paired) {scroll.clear();pointer.clear();}
     } else {grip.release();homeTools.release();}
     if(previousGrip!=grip.mode) {
+        log("Menu grip mode="+std::to_string(grip.mode));
         window.drag=false;
         if(!grip.mode) gestures.quiet=.25;
-        else if(!previousGrip) engine->sound.button();
+        else if(!previousGrip || grip.mode==3) engine->sound.button();
     }
     if(!homeGesture) scroll.clear();
     const auto gesture=gestures.tick(!homeGesture && !audition && !scroll.moving && !barBusy && !homeTools.near && focused && handsFree && !palmBusy && !midpoint && ((alignGesture && calibrationMethod!=CalibrationMethod::Corners) || (calibration==Calibration::Off &&
@@ -1943,6 +1953,11 @@ void Piarno::renderIntroHome() {
     drawing.z=6;
     rim(11,grip.mode?5:3,grip.mode?scoreview::Ink{167,255,246,255}:grip.nearby?
         scoreview::Ink{234,252,255,247}:scoreview::Ink{221,239,255,155});
+    for(int side:{-1,1}) {
+        bool held=grip.mode & (side<0?1:2);
+        drawing.card(side*(frame.x+10),0,held?12:9,96,5,
+            held?scoreview::Ink{75,255,214,255}:scoreview::Ink{212,240,255,214});
+    }
     drawing.z=8;
     const float toolScale=1.f/menuScale();
     const float baseY=handleY-20*toolScale;

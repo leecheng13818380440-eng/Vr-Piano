@@ -135,6 +135,35 @@ int main(){
         }
         assert(tablet.rotation.Distance(e)<1e-6f);
     }
+    for(int hz:{60,72,90,120}) {
+        const float dt=1.f/hz;
+        auto f=Grip::frame(false,true);
+        V a{-.34f,.05f,.067f}, b{.44f,-.02f,-.054f};
+        assert(Grip::pair(f,.5625f,a,b));
+        assert(!Grip::pair(f,.5625f,a,a));
+        assert(!Grip::pair(f,.5625f,V{0,0,0},b));
+        assert(Grip::pinched(.034f,false,true) && !Grip::pinched(.034f,false,false));
+        Grip g;
+        for(int j=0;j<hz/6;j++)g.tick(left,{},true,false,dt);
+        assert(g.mode==1);
+        for(int j=0;j<hz/12;j++)g.tick(left,right,false,false,dt,true);
+        assert(g.mode==3);
+        Window w=Window::menu();
+        w.update(eye,ahead,true,true,{},0,0,dt);
+        assert(g.tablet(w,{},dt));
+        V before=w.center;
+        for(int j=0;j<hz/10;j++) {
+            assert(g.tick(left,{},false,false,dt,false,true));
+            assert(g.tablet(w,{},dt) && w.center.Distance(before)<1e-5f);
+        }
+        assert(g.tick(left,right+V{.05f,0,0},false,false,dt,true));
+        assert(g.tablet(w,{},dt) && w.center.Distance(before)<1e-5f);
+        assert(std::abs(g.zoom-1.f)<1e-5f);
+        assert(!g.tick(left,{},true,false,dt));
+        for(int j=0;j<hz/5;j++)assert(!g.tick(left,{},true,false,dt));
+        for(int j=0;j<hz/12;j++)g.tick(left,right,false,false,dt,true);
+        assert(g.mode==3);
+    }
     Scroll list;
     int row=0;
     list.begin(0,0,0);

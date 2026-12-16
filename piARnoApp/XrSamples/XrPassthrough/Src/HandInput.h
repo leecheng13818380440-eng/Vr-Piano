@@ -197,22 +197,43 @@ struct Grip {
     }
     bool nearby=false;
     static bool over(V p,float factor,bool settings,bool library=false) {
-        if(!(factor>0) || !(p.z>-.032f && p.z<.042f)) return false;
+        if(!(factor>0) || !(p.z>-.045f && p.z<.060f)) return false;
         const float mm=.001f*factor;
         const float d=frame(settings,library).distance(p.x/mm,p.y/mm);
-        return d>=0 && d*factor<=18.f;
+        return d*factor>=-4.f && d*factor<=30.f;
+    }
+    // Only opposing pinches qualify for the wider two-hand capture band.
+    static bool pair(Frame f,float scale,V a,V b,float cy=0) {
+        auto near=[&](V p) {
+            float d=f.distance(p.x*1000,(p.y-cy)*1000)*scale;
+            return d>=-40 && d<=65 && p.z>-.085f && p.z<.10f;
+        };
+        if(!near(a) || !near(b))return false;
+        auto opposite=[&](float u,float v,float half) {
+            return u*v<0 && std::min(std::abs(u),std::abs(v))>=half*.60f;
+        };
+        return opposite(a.x,b.x,f.x*.001f) || opposite(a.y-cy,b.y-cy,f.y*.001f);
+    }
+    static bool pinched(float meters,bool active,bool paired) {
+        return meters>=0 && meters<(active?.052f:paired?.036f:.027f);
     }
     using Q=OVR::Quatf;
     float dwell[2]{};
     bool locked=false,anchored=false;
+    float pairedTime=0,lost=0;
     V axis{},offset{},mid{};
     Point wristDir;
     Q desired,filtered;
-    void release() {mode=0;anchored=false;dwell[0]=dwell[1]=0;}
-    Point tick(Point l,Point r,bool onLeft,bool onRight,float dt) {
+    void release() {mode=0;anchored=false;pairedTime=lost=dwell[0]=dwell[1]=0;}
+    Point tick(Point l,Point r,bool onLeft,bool onRight,float dt,bool paired=false,bool occluded=false) {
+        if(mode==3 && occluded && (!l || !r) && (lost+=dt)<.14f)return mid;
+        if(lost>0 && l && r && mode==3) {
+            anchored=false;span=l->Distance(*r);base=zoom;
+        }
+        lost=0;
         if(locked) {
-            if(!l && !r)locked=false;
-            return {};
+            if((!l && !r) || (paired && l && r))locked=false;
+            else return {};
         }
         if(mode==3 && (!l || !r || l->Distance(*r)<.075f)) {
             release();locked=bool(l || r);return {};
@@ -222,8 +243,10 @@ struct Grip {
         // during a scroll cannot initiate a grab.
         dwell[0]=l && onLeft?dwell[0]+std::min(dt,.03f):0;
         dwell[1]=r && onRight?dwell[1]+std::min(dt,.03f):0;
-        bool a=(mode&1) || dwell[0]>=.10f;
-        bool b=(mode&2) || dwell[1]>=.10f;
+        pairedTime=paired && l && r?pairedTime+std::min(dt,.03f):0;
+        bool ready=pairedTime>=.04f;
+        bool a=ready || (mode&1) || dwell[0]>=.10f;
+        bool b=ready || (mode&2) || dwell[1]>=.10f;
         if(a && b && l && r) {
             float width=l->Distance(*r);
             if(mode!=3) {
@@ -247,6 +270,7 @@ struct Grip {
     // direction projected across it resolves twist about that span.
     bool tablet(Window& w,Point wrists,float dt) {
         if(mode!=3)return false;
+        if(lost>0)return true;
         Point up;
         if(wrists) {
             V v=mid-*wrists;
