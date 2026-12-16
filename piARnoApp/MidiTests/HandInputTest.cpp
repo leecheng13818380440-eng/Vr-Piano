@@ -116,15 +116,16 @@ int main(){
         row=6;
         list.begin(0,0,4);
         assert(!list.tick(V{0,.004f,0},.5f,51,row,dt));
-        assert(list.tick(V{0,.006f,0},.5f,51,row,dt));
+        assert(!list.tick(V{0,.011f,0},.5f,51,row,dt));
+        assert(list.tick(V{0,.013f,0},.5f,51,row,dt));
         for(int i=1;i<=hz/4;++i) {
             float prev=list.position;
-            assert(list.tick(V{0,.006f+.078f*i/(hz/4),0},.5f,51,row,dt));
+            assert(list.tick(V{0,.013f+.078f*i/(hz/4),0},.5f,51,row,dt));
             assert(list.position>=prev && list.position-prev<.21f);
             assert(std::abs(list.first(row,51)+list.shift()/78-list.position)<.001f);
         }
         assert(std::abs(list.position-6)<.2f);
-        assert(list.tick(V{0,.084f,.046f},.5f,51,row,dt));
+        assert(list.tick(V{0,.091f,.046f},.5f,51,row,dt));
         Scroll fling=list;
         int selected=row;
         for(int i=0;i<2*hz;i++) fling.tick({},.5f,51,selected,dt);
@@ -141,10 +142,23 @@ int main(){
     V side{.22f,.07f,1.25f},card{0,.073f,0};
     V ray=side+(card-side)*.35f;
     for(int i=0;i<200;i++) assert(p.tick(ray,{},true,false,0,0,.01,side,1)==-1);
-    assert(std::abs(p.x)<.01f && std::abs(p.y-73)<.01f && p.target==0);
-    for(int i=0;i<32;i++) assert(p.tick({},{},true,false,0,0,.01,side,1,true)==-1);
-    assert(p.tick({},{},true,false,0,0,.01,side,1,true,true)==0);
-    assert(p.tick({},{},true,false,0,0,.01,side,1,true,true)==-1);
+    assert(!p.visible && p.target==-1); // Distant pointing cannot confirm.
+    for(float scale:{.49f,1.f,1.4f}) for(int mm:{0,4,6,9,11,13,20}) {
+        Pointer tap;
+        Scroll scroll;
+        int selected=3;
+        auto frame=[&](float y,float z) {
+            Point t=V{.141f*scale,(-10*scale+y)*.001f,z};
+            if(scroll.tick(t,scale,14,selected,.014f)){tap.clear();return -1;}
+            int hit=tap.tick(t,{},false,true,1,5,.014,side,scale);
+            if(tap.pressed && scroll.owner<0)scroll.begin(tap.owner,tap.contactY,1);
+            return hit;
+        };
+        assert(frame(0,.035f)==-1 && frame(0,.009f)==-1 && tap.pressure==1);
+        assert(frame(mm,.005f)==-1);
+        assert(frame(mm,.024f)==(mm<12?3:-1));
+        assert(frame(mm,.04f)==-1);
+    }
     V localEye{0,0,.54f};
     auto touch=[&](float z,float x=0,bool left=false) {
         V tip{x,.04f,z};
@@ -161,7 +175,10 @@ int main(){
     assert(touch(.002f,.032f)==-1 && touch(.023f,.032f)==-1);
     for(float z:{.06f,.03f,.01f,0.f}) assert(touch(z)==-1);
     assert(p.tick({},{},true,false,0,0,.014,localEye,.56f)==-1);
-    assert(touch(.022f)==-1);
+    assert(touch(.022f)==0); // one missing sample, then a real lift
+    assert(touch(.04f)==-1 && touch(.009f)==-1 && p.pressed);
+    for(int i=0;i<7;i++)assert(p.tick({},{},true,false,0,0,.014,localEye,.56f)==-1);
+    assert(!p.pressed && touch(.022f)==-1);
     assert(p.tick(card,card,true,false,0,0,.014,localEye,.56f)==-1 && !p.visible);
     p.x=141;p.y=-10;assert(p.locate(false,true,4,3)==5);
     p.x=309;p.y=-238;assert(p.locate(false,true,4,3)==Pointer::Back);

@@ -218,6 +218,8 @@ struct Grip {
 
 struct Scroll {
     static constexpr float pitch=78.f;
+    // Physical millimetres, independent of panel zoom.
+    static constexpr float dragMm=12.f;
     int owner=-1;
     float origin=0,last=0,position=0,velocity=0,goal=0,missing=0;
     bool moving=false;
@@ -260,13 +262,13 @@ struct Scroll {
                 const float y=tip->y*1000/scale;
                 if(tip->z>(moving?.032f:practice::TouchDepth::lift)) {
                     owner=-1;
-                    if(!moving)return std::abs(y-origin)*scale>=5;
+                    if(!moving)return std::abs(y-origin)*scale>=dragMm;
                 } else {
                     if(missing>0){last=y;missing=0;goal=position;}
                     if(!moving){
-                        if(std::abs(y-origin)*scale<5)return false;
+                        if(std::abs(y-origin)*scale<dragMm)return false;
                         moving=true;
-                        last=origin+std::copysign(4.f/scale,y-origin);
+                        last=origin+std::copysign((dragMm-1)/scale,y-origin);
                     }
                     // Keep sub-millimetre noise out of both position and throw speed.
                     float dy=y-last;
@@ -337,40 +339,34 @@ struct Pointer {
     }
     // All distances are physical metres. UI layout is in unscaled millimetres.
     int tick(Point right,Point left,bool home,bool library,int first,int rows,double dt,V eye,float scale,
-             bool pinching=false,bool accept=false,bool graded=false) {
+             bool graded=false) {
         if(dt<=0 || dt>.08 || eye.z<.18f) {clear();return -1;}
         auto nearPanel=[&](Point p) {return p && p->z<.105f && p->z>-.07f &&
             std::abs(p->x)<.41f*scale && std::abs(p->y)<.28f*scale;};
-        bool l=nearPanel(left),r=nearPanel(right);
-        if(l && r) {clear();return -1;}
-        if(!l && !r && (pinching || accept) && !nearby && target>=0 && hover>=.07) {
-            grace+=dt;
-            if(grace>.52) {clear();return -1;}
-            pressure=std::min(1.f,float(grace*4));
-            if(accept) {int result=target;clear();return result;}
-            return -1;
+        // Never fire on loss. Only the pressing hand can finish the tap.
+        if(pressed) {
+            const Point& active=owner?left:right;
+            if(!active && (grace+=dt)<=.070) return -1;
+            if(!nearPanel(active)) {clear();return -1;}
         }
-        if((!l && !r && (pinching || accept || !right))) {clear();return -1;}
+        bool l=nearPanel(left),r=nearPanel(right);
+        if(pressed) {l=owner==1;r=!l;}
+        if(l==r) {clear();return -1;}
         grace=0;
         V p=l?*left:*right;
-        const bool direct=l || r;
-        if(!direct) {
-            if(p.z<.105f || eye.z-p.z<.15f || eye.z-p.z>.85f) {clear();return -1;}
-            p=eye+(p-eye)*(eye.z/(eye.z-p.z));
-        }
         visible=true;
         x=p.x*1000/scale;y=p.y*1000/scale;
         int hit=locate(home,library,first,rows,graded);
-        if(hit!=target || direct!=nearby || owner!=int(l)) {
+        if(hit!=target || owner!=int(l)) {
             hover=0;armed=pressed=false;
         }
-        target=hit;nearby=direct;owner=int(l);
+        target=hit;nearby=true;owner=int(l);
         pressure=0;
         if(hit<0) return -1;
         hover+=dt;
-        if(!direct) return -1;
         if(pressed) {
-            if(std::hypot(x-contactX,y-contactY)*scale>20) {armed=pressed=false;return -1;}
+            if((library && target<Back && std::abs(y-contactY)*scale>=Scroll::dragMm) ||
+               std::hypot(x-contactX,y-contactY)*scale>20) {armed=pressed=false;return -1;}
             if(p.z>practice::TouchDepth::lift) {clear();return hit;}
         }
         if(p.z>.022f) armed=true;
@@ -378,6 +374,7 @@ struct Pointer {
         if(armed && !pressed && p.z<=.013f && hover>=.020) {
             pressed=true;contactX=x;contactY=y;
         }
+        if(pressed) pressure=1.f;
         return -1;
     }
 };

@@ -369,7 +369,7 @@ void Piarno::update() {
         else if(!previousGrip) engine->sound.button();
     }
     if(!homeGesture) scroll.clear();
-    const auto gesture=gestures.tick(!audition && !scroll.moving && !barBusy && !homeTools.near && focused && handsFree && !palmBusy && !midpoint && ((alignGesture && calibrationMethod!=CalibrationMethod::Corners) || (calibration==Calibration::Off &&
+    const auto gesture=gestures.tick(!homeGesture && !audition && !scroll.moving && !barBusy && !homeTools.near && focused && handsFree && !palmBusy && !midpoint && ((alignGesture && calibrationMethod!=CalibrationMethod::Corners) || (calibration==Calibration::Off &&
         (homeGesture || replayGesture || basicGesture || playingGesture || freeGesture || fitGesture))),!frame.changes.empty() || frame.reset,
         homeGesture || replayGesture || alignGesture || fitGesture || freeGesture || pausedGesture ||
         (playingGesture && moonPractice.enabled && moonPractice.done()),
@@ -586,33 +586,36 @@ void Piarno::update() {
         const auto prevPage=menu.page;
         const int prevRow=menu.row;
         const int move=barAction==Bar::Older?-1:barAction==Bar::Newer?1:gesture==G::Next?1:gesture==G::Previous?-1:menu.navigate(scene->rightStick.x,scene->rightStick.y,focused);
-        const bool confirm=gesture==G::Accept;
         if(focused && !homeTools.near && homeTools.quiet<=0 && !windowMoving && window.valid && handsFree && !move && !flipEdge && !playEdge &&
-           (gesture==G::None || confirm) && (gestures.quiet<=0 || confirm) && prevPage!=PianoMenu::Page::History) {
+           gesture==G::None && gestures.quiet<=0 && prevPage!=PianoMenu::Page::History) {
             const auto inverse=(translate(window.center)*rotate(window.rotation)).InvertedHomogeneousTransform();
             auto tip=[&](bool left) -> handinput::Point {
                 auto p=engine->hands.indexTip(left,false);
                 if(!p) return {};
                 auto q=inverse.Transform(*p);
-                if(q.z>.105f && (left || !engine->hands.indexTip(false,true))) return {};
                 return q;
             };
             const int count=menu.size(librarySize(),0,extraSongs(),studies());
             const int visible=std::min(count,5);
-            bool pinching=distances[1][0]>=0 && distances[1][0]<.044f;
             auto right=tip(false),left=tip(true);
             const bool library=prevPage==PianoMenu::Page::Shows || prevPage==PianoMenu::Page::Songs;
             const int end=count-visible;
             const float factor=menuScale();
-            if(!library || confirm)scroll.clear();
+            if(!library)scroll.clear();
             if(library)scroll.catchTouch(right,left,factor);
             const bool consumed=library && scroll.tick(scroll.owner==1?left:right,factor,end,menu.row,float(dt));
             int hit=-1;
-            if(consumed) pointer.clear();
+            const int pressedRow=pointer.pressed?pointer.target:-1;
+            if(consumed) {
+                if(pressedRow>=0) log("Menu drag from="+std::to_string(pressedRow));
+                pointer.clear();
+            }
             else {
                 int first=std::clamp(menu.row-2,0,end);
                 hit=pointer.tick(right,left,prevPage==PianoMenu::Page::Home,library,
-                    first,visible,dt,inverse.Transform(head),factor,pinching,confirm,prevPage==PianoMenu::Page::Songs);
+                    first,visible,dt,inverse.Transform(head),factor,prevPage==PianoMenu::Page::Songs);
+                if(pressedRow<0 && pointer.pressed) log("Menu down target="+std::to_string(pointer.target)+" hand="+std::to_string(pointer.owner));
+                if(pressedRow>=0 && hit<0 && !pointer.pressed) log("Menu cancel target="+std::to_string(pressedRow));
                 if(library && end>0 && pointer.pressed && pointer.target>=0 && pointer.target<count) {
                     if(scroll.owner<0) scroll.begin(pointer.owner,pointer.contactY,first);
                 } else scroll.clear();
@@ -633,7 +636,7 @@ void Piarno::update() {
                 else if(hit<count) {menu.row=hit;playEdge=true;}
                 gestures.quiet=.35;
                 engine->sound.button();
-                log(std::string(confirm?"Menu pinch ":"Menu touch ")+std::to_string(hit));
+                log("Menu touch "+std::to_string(hit));
             }
         } else {pointer.clear();scroll.clear();}
         int previousWork=menu.work;
