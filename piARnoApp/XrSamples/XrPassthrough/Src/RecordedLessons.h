@@ -32,14 +32,14 @@ inline constexpr Lesson list[]={
     {"左手黑键换指","左手 4 3 2 1 接 3",Scale,1,17,172,29},
     {"双手黑键上行","两手拇指同时落在 E",Scale,3,15,172,30},
     {"双手黑键回程","从升 F 回到 B",Scale,3,394,536,31},
-    {"月光问答","先听两组双音 左问右答",Moon81,3,55,91,5},
-    {"月光低声部","单听左手两组双音",Moon81,1,1219,1353,21},
-    {"月光高声部","先唱旋律 再弹右手",Moon81,2,1219,1353,22},
-    {"月光合手","听左手第二次进入",Moon81,3,1219,1353,10},
-    {"旋律接续","唱出最高音后的回落",Moon81,2,1279,1369,9},
-    {"月光左手延伸","左手四次进入 听低音",Moon81,1,1219,1436,36},
-    {"月光右手延伸","接上旋律最后五音",Moon81,2,1219,1436,37},
-    {"月光双声部","轻弹左手 听清右手",Moon81,3,1219,1436,13},
+    {"右手从高音下行","从 B 下行 小指起 拇指落在 E",Scale,2,285,432,56},
+    {"左手拇指起步","从 B 下行 依次用 1 2 3 4 1",Scale,1,285,432,57},
+    {"双手下行五音","从高音 B 到 E 两手拇指同落",Scale,3,285,432,58},
+    {"双手下行八度","到 E 接上回程 弹到低音 B",Scale,3,285,536,59},
+    {"右手跳进再上行","食指弹 E 中指接 F",Hanon,2,50,80,60},
+    {"左手跳进再上行","小指从 C 起 无名指落在 E",Hanon,1,50,80,61},
+    {"双手同步跳进","两手一起跳到 E 再弹 F G A",Hanon,3,50,80,62},
+    {"回转接跳进","回到 C 再跳到 E 时换指",Hanon,3,22,80,63},
     {"右手找到顶音","右手 C6 起 到小指停住",Study105,2,552,575,38},
     {"右手折返","右手小指到顶 原路返回",Study105,2,552,598,39},
     {"左手折返","左手低八度 同一走向",Study105,1,551,599,40},
@@ -69,6 +69,8 @@ inline constexpr Lesson list[]={
     {"双手齐奏与交替","分辨齐奏和交替落键",Chopin100,3,29,99,16},
     {"连起完整乐句","先默唱 再连起整句",Chopin100,3,59,166,17},
 };
+// Preserve all previous guided and recall scores, including retired Moon clips.
+inline constexpr int scoreCount=128;
 inline constexpr int count=int(std::size(list));
 inline int tier(int i){return i<12?0:i<28?1:2;}
 inline int firstRow(int t){return t==0?0:t==1?12:t==2?28:count;}
@@ -86,8 +88,10 @@ inline int bridge(int i){
         case 13:return 12;
         case 15:return 14;
         case 18:case 19:return 16;
-        case 23:return 21;
-        case 27:return 25;
+        case 22:return 20;
+        case 23:return 22;
+        case 26:return 24;
+        case 27:return 26;
         case 29:return 28;
         case 31:return 29;
         case 34:return 33;
@@ -118,7 +122,7 @@ inline int unitEnd(int i){
     return count;
 }
 inline const char* unit(int i){
-    return i<32?"琶音折返":i<36?"和弦换位":i<39?"车尔尼接力":
+    return i<24?"音阶下行":i<28?"哈农跳进":i<32?"琶音折返":i<36?"和弦换位":i<39?"车尔尼接力":
         i<43?"舒曼旋律":i<47?"巴赫上行":i<51?"巴赫交替":"肖邦跳进";
 }
 template<class Scores> int suggest(const Scores& best,int base){

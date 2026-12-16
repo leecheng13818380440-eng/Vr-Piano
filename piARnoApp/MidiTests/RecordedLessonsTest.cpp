@@ -32,14 +32,21 @@ int main(int argc,char** argv){
     assert(ptr.locate(false,true,0,5,false)==-1);
     using namespace recorded;
     static_assert(recorded::count==56);
-    constexpr int groups[]={3,3,3,3,5,5,5,9,3,3,4,4,6,8,7,10,5,5,5,5,2,2,6,6,6,4,11,11,4,7,7,7,4,2,4,4,4,8,8,4,4,7,12,5,7,7,10,6,2,6,11,4,12,7,12,16};
-    std::array<int,2*recorded::count+3> scores;
+    constexpr int groups[]={3,3,3,3,5,5,5,9,3,3,4,4,6,8,7,10,5,5,5,5,5,5,5,8,5,5,5,9,4,7,7,7,4,2,4,4,4,8,8,4,4,7,12,5,7,7,10,6,2,6,11,4,12,7,12,16};
+    std::array<int,recorded::scoreCount+3> scores;
     scores.fill(-1);
     assert(suggest(scores,3)==0);
     assert(slot(8)==0 && slot(1)==1 && slot(55)==17 && slot(55,true)==41);
     static_assert(std::size(groups)==recorded::count);
     // A weak recall score should hold the suggestion inside this unit,
     // without borrowing an unplayed lesson from the next work.
+    auto old=scores;
+    std::fill_n(old.begin()+3,112,100);
+    assert(suggest(old,3)==20);
+    for(int i=20;i<28;++i){
+        assert(slot(i)==112+2*(i-20) && slot(i,true)==slot(i)+1);
+        assert(list[i].source==(i<24?Scale:Hanon));
+    }
     auto review=scores;
     for(int i=0;i<recorded::count;){
         const int end=unitEnd(i);
@@ -60,7 +67,7 @@ int main(int argc,char** argv){
         if(bridge(i)>=0) assert(list[bridge(i)].source==list[i].source);
     }
     assert(slot(51)==70 && slot(52)==15 && slot(53)==23 && slot(54)==16);
-    std::bitset<2*recorded::count> slots;
+    std::bitset<recorded::scoreCount> slots;
     for(int i=0;i<recorded::count;++i){
         assert(!slots.test(slot(i)) && !slots.test(slot(i,true)));
         slots.set(slot(i)); slots.set(slot(i,true));
@@ -83,8 +90,8 @@ int main(int argc,char** argv){
         assert(extract(clip,src,l));
         // The warm-ups must reconstruct the actual combined phrase without
         // changing even one note, including the offset between the hands.
-        for(auto pair: {std::array<int,3>{0,1,2},{4,5,6},{16,17,18},{21,22,23},
-                        {25,26,27},{29,30,31},{32,34,35},{39,40,41},{43,44,45},{47,48,49}}){
+        for(auto pair: {std::array<int,3>{0,1,2},{4,5,6},{16,17,18},{20,21,22},
+                        {24,25,26},{29,30,31},{32,34,35},{39,40,41},{43,44,45},{47,48,49}}){
             if(i!=pair[2]) continue;
             PianoLeap hands[2];
             for(int h=0;h<2;h++) assert(extract(hands[h],src,list[pair[h]]));

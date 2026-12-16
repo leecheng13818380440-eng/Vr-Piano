@@ -1730,7 +1730,7 @@ void Piarno::renderIntroHome() {
         view.tier=realMenu()?recorded::tier(menu.row):coordination::level(int(lessons.size()),menu.row);
         if(catalogReady()) view.switchTo=realMenu()?"切换到适配课":"切换到真人课";
     }
-    if(songsPage && realMenu() && view.tier==2) view.title=recorded::unit(menu.row);
+    if(songsPage && realMenu() && menu.row>=20) view.title=recorded::unit(menu.row);
     view.shift=scroll.shift();
     view.connected=online;
     view.status=online?"钢琴已连接":"钢琴未连接";

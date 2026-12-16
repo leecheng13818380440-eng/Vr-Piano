@@ -185,8 +185,8 @@ private:
     const char* duetGoal() const {return captured()?recording().goal:coordination::pieces[duet].goal;}
     bool duetWatch=false, recall=false;
     std::string duetPath;
-    std::array<int,coordination::count+2*recorded::count> duetBest=[]{
-        std::array<int,coordination::count+2*recorded::count> scores{};
+    std::array<int,coordination::count+recorded::scoreCount> duetBest=[]{
+        std::array<int,coordination::count+recorded::scoreCount> scores{};
         scores.fill(-1);
         return scores;
     }();
