@@ -11,7 +11,7 @@ $d=(Resolve-Path $BuildDir).Path
 if (!$SkipNative) {
   Push-Location "$x/Projects/Android"
   try {
-    & "$Ndk/ndk-build.cmd" -j6 APP_ABI=arm64-v8a APP_PLATFORM=android-26 APP_STL=c++_static "APP_CPPFLAGS=-fexceptions -DPIARNO_INPUT_TEST" "NDK_MODULE_PATH=$root" "NDK_OUT=$d/obj" "NDK_LIBS_OUT=$d/libs"
+    & "$Ndk/ndk-build.cmd" -B -j4 APP_ABI=arm64-v8a APP_PLATFORM=android-26 APP_STL=c++_static "APP_CPPFLAGS=-fexceptions -DPIARNO_INPUT_TEST" "NDK_MODULE_PATH=$root" "NDK_OUT=$d/obj" "NDK_LIBS_OUT=$d/libs"
   } finally { Pop-Location }
 }
 $stage="$d/stage"
@@ -26,17 +26,14 @@ jar cf "$d/app.jar" -C "$d/classes" .
 Copy-Item "$d/libs/arm64-v8a/*.so" "$stage/lib/arm64-v8a" -Force
 jar uf "$d/base.apk" -C $stage classes.dex -C $stage lib -C $x assets
 # Store the optional performance uncompressed so Android can map it directly.
-if (Test-Path "$d/assets/study105.bin") {
-  jar u0f "$d/base.apk" -C $d assets/study105.bin
-}
-if (Test-Path "$d/assets/moon81.bin") {
-  jar u0f "$d/base.apk" -C $d assets/moon81.bin
-}
-foreach ($id in 57,51,90,82,106,23,107,109,137,10,11,7,8) {
-  if (Test-Path "$d/assets/piece$id.bin") {
-    jar u0f "$d/base.apk" -C $d "assets/piece$id.bin"
+# One pass avoids copying the entire APK again for each performance.
+$rawAssets = @()
+foreach ($asset in @('study105','moon81') + @(57,51,90,82,106,23,107,109,137,10,11,7,8,15,33,91,94,115 | ForEach-Object { "piece$_" })) {
+  if (Test-Path "$d/assets/$asset.bin") {
+    $rawAssets += @('-C', $d, "assets/$asset.bin")
   }
 }
+if ($rawAssets.Count) { jar u0f "$d/base.apk" @rawAssets }
 & "$bt/zipalign.exe" -f -p 4 "$d/base.apk" "$d/aligned.apk"
 if (!(Test-Path "$d/debug.jks")) {
   keytool -genkeypair -keystore "$d/debug.jks" -storepass android -keypass android -alias debug -keyalg RSA -keysize 2048 -validity 3650 -dname "CN=piARno local debug"

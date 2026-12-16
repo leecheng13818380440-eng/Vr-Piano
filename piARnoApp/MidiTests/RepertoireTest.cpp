@@ -10,7 +10,13 @@ int main(int argc,char** argv) {
     PianoMenu menu;
     menu.works.assign(std::begin(repertoire::shelf),std::end(repertoire::shelf));
     const int works=int(menu.works.size());
-    assert(works==9);
+    assert(works==14);
+    std::set<int> ids;
+    for(int i:repertoire::shelf){
+        assert(i>=0 && i<repertoire::count && ids.insert(repertoire::list[i].id).second);
+        assert(repertoire::cover(i)>=0 && repertoire::cover(i)<6);
+    }
+    for(int id:{15,33,91,94,115}) assert(ids.count(id));
     menu.page=PianoMenu::Page::Shows;
     auto press=[&](bool back=false){return menu.update(0,!back,back,24,0,-1,6,0,3);};
     using A=PianoMenu::Action;

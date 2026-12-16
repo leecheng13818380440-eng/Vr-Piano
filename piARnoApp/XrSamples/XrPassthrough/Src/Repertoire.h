@@ -22,15 +22,20 @@ inline constexpr Work list[]={
     {10,"Bewitched","爵士抒情    真人选段",6660,588},
     {11,"何谓爱情","爵士    真人选段",6033,823},
     {7,"All Blues","蓝调    真人选段",6973,1309},
-    {8,"慢船去中国","摇摆    真人选段",6541,1339}
+    {8,"慢船去中国","摇摆    真人选段",6541,1339},
+    {15,"小星星变奏曲","莫扎特    K.265    主题与变奏",31446,4214},
+    {33,"幻想即兴曲","肖邦    Op.66    双手交错",20766,2999},
+    {91,"雨滴前奏曲","肖邦    Op.28 No.15    旋律与伴奏",17726,1518},
+    {94,"离别练习曲","肖邦    Op.10 No.3    声部控制",14578,1867},
+    {115,"梦幻曲","舒曼    童年情景    歌唱性",12496,456}
 };
 inline constexpr int count=int(std::size(list));
 inline size_t header(int i){return 12+400*list[i].frames;}
 inline constexpr int firstStudy=5;
 inline constexpr int firstJazz=10;
-inline constexpr int shelf[]={10,11,12,13,1,2,3,4,0};
+inline constexpr int shelf[]={14,15,16,17,18,10,11,12,13,1,2,3,4,0};
 inline bool study(int i){return i>=firstStudy && i<firstJazz;}
-inline int cover(int i){return i==0?0:i==3?4:i>=firstJazz?2+i-firstJazz:1;}
+inline int cover(int i){return i==0?0:i==3?4:i>=14?(i==14?2:i==18?3:1):i>=firstJazz?2+i-firstJazz:1;}
 inline int samples(int i){return study(i)?list[i].frames:(list[i].frames+2)/3;}
 inline bool decode(PianoLeap& clip,int i,const void* data,size_t length){
     if(i<=0 || i>=count || !data || length<header(i)) return false;

@@ -89,7 +89,6 @@ Engine::Engine(Scene *scene, AAssetManager* assets, const char* dataPath) : scen
         log(length>header && hands.studySkin.load(data+header,length-header,PianoLeap::studyFrames)
             && piarno.loadStudy(data,length) ? "Study105 ready 951 frames 185 attacks" : "Study105 unavailable");
     }
-    static_assert(repertoire::count==14);
     for(int i=1;i<repertoire::count;i++){
         auto name="piece"+std::to_string(repertoire::list[i].id)+".bin";
         Asset asset{AAssetManager_open(assets,name.c_str(),AASSET_MODE_BUFFER),&AAsset_close};

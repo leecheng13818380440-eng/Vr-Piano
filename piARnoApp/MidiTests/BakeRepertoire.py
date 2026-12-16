@@ -11,8 +11,11 @@ from ExtractLeap import landmarks
 
 
 def blocks(path):
-    return [value for op, value, _ in pickletools.genops(path.read_bytes())
-            if op.name == 'BINBYTES' and len(value) > 1000]
+    # Keep only file offsets for large arrays. Never deserialize executable pickle objects.
+    with path.open('rb') as stream:
+        return [np.memmap(path, 'u1', 'r', offset=pos+5, shape=(len(value),))
+                for op, value, pos in pickletools.genops(stream)
+                if op.name == 'BINBYTES' and len(value) > 1000]
 
 
 # Pad each lesson with real approach and release frames.
@@ -26,7 +29,11 @@ SONG_WINDOWS = {7: (0, 6973), 8: (1623, 8164), 10: (0, 6660), 11: (0, 6033)}
 
 def convert(root, piece):
     keys, = blocks(root / f'keys{piece}.bin')
-    keys = np.frombuffer(keys, '<f4' if piece in (82, 90, 107) else '<f8').reshape(-1, 88)
+    keys = np.frombuffer(keys, '<f4' if piece in (33, 82, 90, 91, 94, 107) else '<f8').reshape(-1, 88)
+    if piece == 91:
+        # The extra key sample is a held note beyond the final motion frame.
+        assert np.array_equal(keys[-1], keys[-2])
+        keys = keys[:-1]
     clip = slice(*STUDIES.get(piece, SONG_WINDOWS.get(piece, (0, len(keys)))))
     stride = 1 if piece in STUDIES else 3
     keys = keys[clip]
@@ -34,7 +41,7 @@ def convert(root, piece):
         assert not keys[0].any() and not keys[-1].any()
         assert not keys[:, :7].any() and not keys[:, 80:].any()
     n = len(keys)
-    assert 0 < n < 30000 and np.isin(keys, [0, 1]).all()
+    assert 0 < n < 36000 and np.isin(keys, [0, 1]).all()
     motion = blocks(root / f'motion{piece}.bin')
     assert len(motion) == 10
     faces = json.loads((root / '81faces.json').read_text())
@@ -50,10 +57,18 @@ def convert(root, piece):
             v[:, :, 1] += .000823
             z = v[:, :, 2] - .069981
             v[:, :, 2] = z - np.clip(z / .0775, -1, 1) * .0095
-            v[1:-1] = .2*v[:-2] + .6*v[1:-1] + .2*v[2:]
+            # Smooth in bounded batches, carrying the unfiltered boundary.
+            for start in range(1, len(v)-1, 900):
+                end = min(len(v)-1, start+900)
+                chunk = v[start-1:end+1].copy()
+                if start > 1:
+                    chunk[0] = previous
+                previous = chunk[-2].copy()
+                v[start:end] = .2*chunk[:-2] + .6*chunk[1:-1] + .2*chunk[2:]
             # Estimate neighbourhoods from diverse poses, then retain only the verified window.
             poses[:, side] = landmarks(v, topology)[clip]
             v = v[clip]
+            assert len(v) == n
             assert np.isfinite(v).all() and abs(v).max() < 1
             # Retain full-rate contacts. Interpolate the heavier mesh at runtime.
             for start in range(0, n, 900):

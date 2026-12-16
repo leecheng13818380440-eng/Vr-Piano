@@ -5,6 +5,7 @@
 #include "HandContact.h"
 #include "PracticeBlend.h"
 #include "RecitalSkin.h"
+#include "Repertoire.h"
 #include "FingerDemo.h"
 #include "GhostLesson.h"
 struct Geometry;
@@ -20,7 +21,7 @@ public:
     FingerDemo demo;
     bool recital=false, simulated=false, practiceBones=false, lesson=false;
     RecitalSkin skin, moonSkin, studySkin;
-    RecitalSkin pieces[13];
+    RecitalSkin pieces[repertoire::count-1];
     int piece=0;
     bool study105=false;
     bool liveMoon=false;

@@ -58,3 +58,13 @@ V1.71 jazz standards, same attribution and CC BY-NC 4.0 data terms.
 #008 Slow Boat to China [1623,8164)
 Piano-relative motion and key events only, cropped at rests for 73 keys.
 Finger contacts estimated. Mesh sampled every third frame. No original audio.
+
+V1.74 classical performances, same attribution and CC BY-NC 4.0 terms.
+#015 Mozart, Ah, vous dirai-je, maman Variations K.265
+#033 Chopin, Fantaisie-Impromptu Op.66
+#091 Chopin, Raindrop Prelude Op.28 No.15
+#094 Chopin, Etude Op.10 No.3
+#115 Schumann, Kinderszenen Op.15 No.7, Traumerei
+Full motion tracks, key events with estimated finger contacts, no original audio.
+#091 omits one duplicate held-key sample beyond the end of motion.
+Mesh sampled every third frame, with interpolated playback.
