@@ -6,7 +6,13 @@
 int main() {
     PracticeBlend b;
     assert(b.percent==40 && b.bones()==68 && b.throughHand()==36);
-    assert(b.teacher(false)==.60f && b.teacher(true)==.82f);
+    assert(std::abs(b.teacher(false)-.48f)<1e-6f && std::abs(b.teacher(true)-.78f)<1e-6f);
+    assert(b.teacher(false,false)==.84f && b.teacher(true,false)==.96f);
+    for(int i=0;i<=100;i+=5) {
+        PracticeBlend guide;
+        guide.restore(i);
+        assert(guide.teacher(false)<=guide.teacher(true) && guide.teacher(true)<=1.f);
+    }
     const double dt=1./72.;
     for(int i=0;i<100;++i) assert(!b.update(.2f,false,dt));
     assert(b.percent==40);
