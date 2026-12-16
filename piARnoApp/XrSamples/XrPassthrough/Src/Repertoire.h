@@ -18,12 +18,20 @@ inline constexpr Work list[]={
     {23,"音阶","黑键换指",553,30},
     {107,"车尔尼","琶音接力",106,17},
     {109,"舒曼","童年情景    旋律与伴奏",216,16},
-    {137,"巴赫","英国组曲    双手交替",315,43}
+    {137,"巴赫","英国组曲    双手交替",315,43},
+    {10,"Bewitched","爵士抒情    真人选段",6660,588},
+    {11,"何谓爱情","爵士    真人选段",6033,823},
+    {7,"All Blues","蓝调    真人选段",6973,1309},
+    {8,"慢船去中国","摇摆    真人选段",6541,1339}
 };
 inline constexpr int count=int(std::size(list));
 inline size_t header(int i){return 12+400*list[i].frames;}
 inline constexpr int firstStudy=5;
-inline int samples(int i){return i>=firstStudy?list[i].frames:(list[i].frames+2)/3;}
+inline constexpr int firstJazz=10;
+inline constexpr int shelf[]={10,11,12,13,1,2,3,4,0};
+inline bool study(int i){return i>=firstStudy && i<firstJazz;}
+inline int cover(int i){return i==0?0:i==3?4:i>=firstJazz?2+i-firstJazz:1;}
+inline int samples(int i){return study(i)?list[i].frames:(list[i].frames+2)/3;}
 inline bool decode(PianoLeap& clip,int i,const void* data,size_t length){
     if(i<=0 || i>=count || !data || length<header(i)) return false;
     auto p=static_cast<const unsigned char*>(data);

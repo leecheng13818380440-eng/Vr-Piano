@@ -15,7 +15,7 @@ std::string read(const char* name,size_t bytes){
 int main(int argc,char** argv){
     assert(argc==5);
     PianoLeap studies[repertoire::count];
-    for(int i=repertoire::firstStudy;i<repertoire::count;i++){
+    for(int i=repertoire::firstStudy;i<repertoire::firstJazz;i++){
         auto path=std::string(argv[4])+"/piece"+std::to_string(repertoire::list[i].id)+".bin";
         auto data=read(path.c_str(),repertoire::header(i));
         assert(repertoire::decode(studies[i],i,data.data(),data.size()));

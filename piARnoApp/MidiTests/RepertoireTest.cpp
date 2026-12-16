@@ -8,13 +8,15 @@
 int main(int argc,char** argv) {
     assert(argc==2);
     PianoMenu menu;
-    menu.works={1,2,3,4,0};
+    menu.works.assign(std::begin(repertoire::shelf),std::end(repertoire::shelf));
+    const int works=int(menu.works.size());
+    assert(works==9);
     menu.page=PianoMenu::Page::Shows;
     auto press=[&](bool back=false){return menu.update(0,!back,back,24,0,-1,6,0,3);};
     using A=PianoMenu::Action;
-    assert(menu.size(24,0,6,3)==10);
+    assert(menu.size(24,0,6,3)==works+5);
     std::set<std::string> paths;
-    for(int row=0;row<5;row++){
+    for(int row=0;row<works;row++){
         menu.row=row;
         assert(press()==A::None && menu.work==row && menu.row==0);
         assert(press()==A::LiveMoon && menu.size(24,0,6,3)==7);
@@ -24,10 +26,11 @@ int main(int argc,char** argv) {
         }
         assert(press(true)==A::None && menu.work==-1 && menu.row==row);
     }
-    menu.row=5;assert(press()==A::Demo);
-    menu.row=6;assert(press()==A::Moon);
-    for(int i=0;i<3;i++){menu.row=7+i;assert(press()==A::Study && menu.studyRow==i);}
-    for(int i=0;i<repertoire::firstStudy;i++){
+    menu.row=works;assert(press()==A::Demo);
+    menu.row=works+1;assert(press()==A::Moon);
+    for(int i=0;i<3;i++){menu.row=works+2+i;assert(press()==A::Study && menu.studyRow==i);}
+    for(int i:repertoire::shelf){
+        assert(!repertoire::study(i));
         for(auto p:{MoonParts::Both,MoonParts::Left,MoonParts::Right})
             assert(paths.insert(repertoire::suffix(i,p)).second);
         if(!i) continue;
@@ -53,6 +56,7 @@ int main(int argc,char** argv) {
                 part.cursor=p.stop();
                 std::vector<practice::Change> keys;
                 for(int k=28;k<=100;k++) if(p.target()[k]) keys.push_back({k,true});
+                assert(keys.size()==p.target().count());
                 balance+=(mode==MoonParts::Both?1:-1)*int(keys.size());
                 p.update(part,.01,true,false,keys);
                 assert(p.completed()==g+1);

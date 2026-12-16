@@ -20,12 +20,19 @@ STUDIES = {106: (3180, 3290), 23: (42, 595), 107: (4854, 4960),
            109: (230, 446), 137: (30, 345)}
 
 
+# Continuous performance sections between rests, inside P-121 range.
+SONG_WINDOWS = {7: (0, 6973), 8: (1623, 8164), 10: (0, 6660), 11: (0, 6033)}
+
+
 def convert(root, piece):
     keys, = blocks(root / f'keys{piece}.bin')
     keys = np.frombuffer(keys, '<f4' if piece in (82, 90, 107) else '<f8').reshape(-1, 88)
-    clip = slice(*STUDIES.get(piece, (0, len(keys))))
+    clip = slice(*STUDIES.get(piece, SONG_WINDOWS.get(piece, (0, len(keys)))))
     stride = 1 if piece in STUDIES else 3
     keys = keys[clip]
+    if piece in SONG_WINDOWS:
+        assert not keys[0].any() and not keys[-1].any()
+        assert not keys[:, :7].any() and not keys[:, 80:].any()
     n = len(keys)
     assert 0 < n < 30000 and np.isin(keys, [0, 1]).all()
     motion = blocks(root / f'motion{piece}.bin')

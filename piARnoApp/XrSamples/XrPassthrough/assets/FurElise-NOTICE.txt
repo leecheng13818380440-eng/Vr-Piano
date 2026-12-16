@@ -50,3 +50,11 @@ V1.66 full-rate study windows (same attribution and CC BY-NC 4.0):
 #107 Czerny School of Velocity Nos. 1-3, frames 4854-4959
 Piano-relative smoothed hand surfaces and estimated finger contacts.
 The menu presents selected attacks within these captured windows.
+
+V1.71 jazz standards, same attribution and CC BY-NC 4.0 data terms.
+#010 Bewitched, Bothered and Bewildered [0,6660)
+#011 What Is This Thing Called Love? [0,6033)
+#007 All Blues [0,6973)
+#008 Slow Boat to China [1623,8164)
+Piano-relative motion and key events only, cropped at rests for 73 keys.
+Finger contacts estimated. Mesh sampled every third frame. No original audio.

@@ -32,7 +32,7 @@ if (Test-Path "$d/assets/study105.bin") {
 if (Test-Path "$d/assets/moon81.bin") {
   jar u0f "$d/base.apk" -C $d assets/moon81.bin
 }
-foreach ($id in 57,51,90,82,106,23,107,109,137) {
+foreach ($id in 57,51,90,82,106,23,107,109,137,10,11,7,8) {
   if (Test-Path "$d/assets/piece$id.bin") {
     jar u0f "$d/base.apk" -C $d "assets/piece$id.bin"
   }

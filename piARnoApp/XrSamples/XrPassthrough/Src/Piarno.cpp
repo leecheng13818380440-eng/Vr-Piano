@@ -1503,7 +1503,7 @@ void Piarno::openMoonProgress(const char* folder) {
     moonPath=folder?folder:"";
     menu.home();
     menu.works.clear();
-    for(int i:{1,2,3,4,0}) {
+    for(int i:repertoire::shelf) {
         auto& source=i?works[i]:liveClip;
         if(source.frames.empty()) continue;
         menu.works.push_back(i);
@@ -1802,7 +1802,7 @@ void Piarno::renderIntroHome() {
                 name=piece.title;
                 detail=std::string(piece.detail)+"    "+std::to_string(int(piece.frames/PianoLeap::fps+.5))+" 秒";
                 verb="选择";
-                cover=id==0?0:id==3?4:1;
+                cover=repertoire::cover(id);
                 int recent=checkpoints[id].recent();
                 if(recent>=0) progress=float(checkpoints[id].saved[recent])/totals[id][recent];
             } else {
@@ -1812,7 +1812,7 @@ void Piarno::renderIntroHome() {
                 verb=recitalReady()?"观看":"对齐";
             }
         } else if(shows && menu.work>=0) {
-            cover=menu.piece()==0?0:menu.piece()==3?4:1;
+            cover=repertoire::cover(menu.piece());
             if(!i){
                 name="真人示范";
                 detail=currentWork().detail;
