@@ -41,7 +41,7 @@ struct PracticeBlend {
     int throughHand() const {return int(std::lround(mix(36,255)));}
     float teacher(bool pressed, bool practice=true) const {
         // Standalone playback has no practice slider. Keep its fingertips prominent.
-        if(!practice) return pressed?.96f:.84f;
+        if(!practice) return pressed?.96f:.63f;
         return mix(pressed?.78f:.48f,1.f);
     }
 };

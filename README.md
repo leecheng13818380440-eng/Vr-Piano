@@ -21,6 +21,12 @@
 
 ## 接手进度
 
+### V1.76.1-Chinese（103）演示手透明度
+
+- 独立演示手非高亮区域的 alpha 系数从 0.84 降到 0.63，落键高亮仍为 0.96。跟练滑杆和存档不变。
+- PracticeBlendTest 通过，APK 签名和 CRC 通过，Quest 2 已覆盖安装并启动。待在《Call of Silence》里目视确认键面可见度与指尖对比度。
+
+
 ### V1.76.0-Chinese（102）《Call of Silence》试奏
 
 - 「名曲研习」首项可看模拟指法示范、分手或双手跟弹，进度单独保存。按用户所给 Zacky The Pianist 编配谱图近似简化开头，约 26 秒。FürElise 的 153 条记录中未找到此曲。Silence.h 手工安排音符和指法，复用 Moonlight.h 生成关节轨迹，未经真人动捕或原谱逐音核对。
