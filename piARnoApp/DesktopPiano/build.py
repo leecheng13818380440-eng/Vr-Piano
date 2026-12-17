@@ -10,7 +10,7 @@ assert clip[:4]==b'M81A' and len(clip)==6523604
 encode=lambda b:base64.b64encode(b).decode('ascii')
 read=lambda p:p.read_text(encoding='utf-8-sig')
 html=read(root/'index.html')
-for tag,name in [('CORE','core.js'),('APP','app.js')]:
+for tag,name in [('CORE','core.js'),('CHEST','chest.js'),('APP','app.js')]:
     html=html.replace('/*'+tag+'*/',read(root/name))
 html=html.replace('/*DATA*/',encode(clip)).replace('/*PCM*/',encode((assets/'grand.pcm').read_bytes()))
 import html as escape

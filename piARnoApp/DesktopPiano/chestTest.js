@@ -1,0 +1,26 @@
+const fs=require('node:fs'),assert=require('node:assert/strict');
+const {Chest,projector}=new Function(['core.js','chest.js'].map(f=>fs.readFileSync(__dirname+'/'+f,'utf8')).join('\n')+';return {Chest,projector}')();
+const width=640,height=360;
+for(const count of [15,22,43]){
+ const plane=[[60,100],[580,100],[580,230],[60,230]].map(([x,y])=>[x/width,y/height]);
+ function scene(dx,dy,angle=0,zoom=1,cover=0){
+  const g=new Uint8Array(width*height);
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+   const u=(x-320-dx+(y-165-dy)*angle)/zoom+320,v=(y-165-dy-(x-320-dx)*angle)/zoom+165;
+   const key=(u-60)*count/520,b=Math.round(key);
+   const dark=(b%7!==0&&b%7!==3&&Math.abs(b-key)<.27&&v<184);
+   g[y*width+x]=Math.abs(x-320)<cover?118:key<0||key>count||v<100||v>=230?35:dark?22:Math.abs(b-key)<.035?69:224;
+  }
+  return g;
+ }
+ const ref=scene(0,0),t=new Chest(ref,width,height,plane,count);
+ for(const [x,y,a,z,c] of [[0,0,0,1,0],[9,-4,.007,1.006,0],[17,3,.016,1.012,44],[21,8,.024,1.018,0]]){
+  const result=t.update(scene(x,y,a,z,c));assert(result,'lost at '+count+' '+x);
+  const p=projector(result.plane)(.5,.5);
+  const err=Math.hypot(p[0]*width-320-x,p[1]*height-165-y);
+  console.log(count,x,result.score,err.toFixed(2));assert(err<3);
+ }
+ assert(!t.update(new Uint8Array(width*height).fill(127)));
+ for(let k=0;k<8;k++)assert(!t.update(scene(0,0,0,1,300)));
+ assert(t.update(ref));
+}
