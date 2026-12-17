@@ -72,7 +72,7 @@ int main(int argc,char** argv) {
     fixed.prepare(.3,fixed.targets);
     d.landing(fixed,lane);
     validate(d);
-    assert(d.indices.size()>both/2);
+    assert(d.indices.size()==both/2);
     fixed.intensity=0;
     d.landing(fixed,lane);
     assert(d.indices.empty());
@@ -97,6 +97,41 @@ int main(int argc,char** argv) {
         assert(!quick.secondStrength());
         quick.intensity=0;
         assert(!quick.strength() && !quick.secondStrength());
+    }
+    // Repeated D#: the waiting arrow owns the lane until the MIDI strike.
+    for(double speed:{.2,.5,1.}){
+        Cues repeat;
+        repeat.rate=speed;
+        repeat.targets.set(63);
+        repeat.prepare(.42*speed,repeat.targets);
+        assert(repeat.previewKeys().none());
+        d.landing(repeat,lane);validate(d);
+        auto waitingShape=d.vertices;
+        repeat.count=0;
+        d.landing(repeat,lane);
+        assert(d.vertices==waitingShape);
+        repeat.prepare(.42*speed,repeat.targets);
+        repeat.targets.reset();
+        assert(repeat.previewKeys()[63]);
+        d.landing(repeat,lane);validate(d);
+        const auto ring=d.vertices;
+        const auto ink=d.colors;
+        for(double sec:{.21,.08,.01,.001}){
+            repeat.upcoming[0].ahead=sec*speed;
+            d.landing(repeat,lane);
+            assert(d.vertices==ring && d.colors==ink);
+        }
+        repeat.upcoming[0].keys.set(66);
+        repeat.partial.set(63);
+        assert(repeat.previewKeys().count()==1 && repeat.previewKeys()[66]);
+        repeat.partial.reset();
+        repeat.upcoming[0].keys.reset(66);
+        Timeline blank;
+        d.waterfall(blank,0,lane,[](const Note&,float,float,float,bool){},&hits);
+        auto base=d.vertices.size();
+        repeat.upcoming[0].ahead=.42*speed;
+        d.waterfall(blank,0,lane,[](const Note&,float,float,float,bool){},&hits,repeat);
+        assert(d.vertices.size()==base+12); // one lane strip, no moving dot
     }
     Cues preview;
     preview.prepare(2.05,std::bitset<128>{}.set(60));

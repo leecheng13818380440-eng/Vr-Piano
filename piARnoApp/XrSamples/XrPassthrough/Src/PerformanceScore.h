@@ -132,6 +132,11 @@ struct Cues {
         }
     }
     double seconds(size_t i) const {return upcoming[i].ahead/std::max(.01,rate);}
+    // While an attack is waiting for MIDI, a repeat on that lane must
+    // not add a second instruction to the existing press or hold signal.
+    std::bitset<128> previewKeys() const {
+        return count ? upcoming[0].keys & ~(targets|partial) : std::bitset<128>{};
+    }
     float strength() const {
         if(!count) return 0;
         const double lead=upcoming[0].keys.count()>1?2.3:2.;
@@ -524,25 +529,16 @@ struct Drawing {
                 prev=k;
             }
         }
-        // A short guide ends at a matching dot on the leading edge.
-        // Draw behind the bars so a repeated note cannot hide an earlier label.
-        if(float t=cues.strength();t>0) {
-            const auto& a=cues.upcoming[0];
-            const float y=float(a.ahead)*runway/horizon;
-            if(y>12 && y<runway) {
-                Ink ink=cues.previewInk();
-                z=.36f;
-                for(int k=28;k<=100;++k) if(a.keys[k]) {
-                    const float x=keyX(k);
-                    ink[3]=uint8_t(125*t);
-                    line(x,0,x,y-5,2.6f,ink);
-                    z=.37f;oval(x,y-5,5.6f,5.6f,{4,13,27,uint8_t(252*t)});
-                    ink[3]=uint8_t(255*t);
-                    z=.38f;oval(x,y-5,4.2f,4.2f,ink);
-                    z=.39f;oval(x,y-5,1.85f,1.85f,{255,255,255,uint8_t(255*t)});
-                    z=.36f;
-                }
-            }
+        // An in-lane wash points to the key. Nothing travels ahead of the
+        // note's actual leading edge, even on slow playback and repeated notes.
+        const auto preview=cues.previewKeys();
+        if(float t=cues.strength();t>0 && preview.any()) {
+            const float y=float(cues.upcoming[0].ahead)*runway/horizon;
+            Ink ink=cues.previewInk();
+            ink[3]=uint8_t(82*t);
+            z=.36f;
+            for(int k=28;k<=100;++k) if(preview[k])
+                fadeStrip(keyX(k),0,sharp(k)?5.f:7.f,y,ink,{ink[0],ink[1],ink[2],0});
         }
         z=.4f;
         box(mid,0,right-left,4,{12,22,40,177});
@@ -647,19 +643,20 @@ struct Drawing {
         }
         float t=cues.strength();
         if(t<=0)return;
-        const auto& keys=cues.upcoming[0].keys;
+        const auto keys=cues.previewKeys();
         // Only the imminent group gets a large ring. In fast passages preview
         // a second, smaller row towards the ramp, never duplicating a lane.
         if(float faint=cues.secondStrength();faint>0){
-            const auto later=cues.upcoming[1].keys & ~keys;
+            const auto later=cues.upcoming[1].keys & ~(cues.upcoming[0].keys|cues.partial);
             for(int k=28;k<=100;++k)if(later[k]){
                 const float x=keyX(k);
                 z=.1f;oval(x,11,4.8f,4.8f,{5,14,31,uint8_t(250*faint)});
-                z=.2f;oval(x,11,3.25f,3.25f,{201,230,255,uint8_t(255*faint)});
+                z=.2f;oval(x,11,3.6f,3.6f,{201,230,255,uint8_t(225*faint)});
+                z=.3f;oval(x,11,2.1f,2.1f,{5,14,31,uint8_t(255*faint)});
             }
         }
         Ink rim=cues.previewInk();
-        rim[3]=uint8_t(255*t);
+        rim[3]=uint8_t(202*t);
         Ink backing{4,12,25,uint8_t(254*t)};
         z=0;
         int prev=-1;
@@ -677,12 +674,10 @@ struct Drawing {
             float radius=sharp(k)?6.6f:8.4f;
             for(int j:{k-1,k+1}) if(j>=28 && j<=100 && keys[j])
                 radius=std::min(radius,std::max(3.6f,std::abs(keyX(j)-x)*.5f-.8f));
-            const float hole=radius*.56f;
+            const float hole=radius*.68f;
             z=.2f;oval(x,0,radius+1.45f,radius+1.45f,backing);
             z=.4f;oval(x,0,radius,radius,rim);
             z=.6f;oval(x,0,hole,hole,backing);
-            const float fill=hole*float(std::clamp(1-cues.seconds(0)/.65,0.,1.));
-            if(fill>.2f){z=.8f;oval(x,0,fill,fill,{255,255,255,uint8_t(255*t)});}
         }
     }
     template<class KeyX> void waterfall(const Timeline& song,double now,KeyX keyX) {
