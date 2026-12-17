@@ -2,6 +2,67 @@ const layer=document.createElement('canvas'),brush=layer.getContext('2d');
 const $=id=>document.getElementById(id), cv=$('c'), ctx=cv.getContext('2d'), video=$('video');
 const data=new DataView(bytes.buffer), groups=groupNotes(bytes), judge=new Judge();
 const segment=new Segment(), bars=waterfallData(bytes,groups);
+let audit=null,reading=null,nextCheck=0,corrections=0;
+function clearReading(){
+ reading=null;$('accuracy').textContent='';
+}
+function endAudit(){
+ audit=null;
+ $('verify').textContent='核对八度';$('sweep').textContent='逐键核对';
+}
+function beginAudit(full){
+ if(audit){endAudit();msg('已退出核对。');return}
+ if(!port||!verified||!corners)return msg('请先连接钢琴，等镜头识别到琴键。');
+ setPlay(false);
+ const [lo,hi]=bounds(),mid=12*Math.round((lo+hi)/24);
+ const targets=full?notes.filter(n=>n>=lo&&n<=hi):[mid,mid+4,mid-3];
+ audit={targets,played:[],full,warning:''};
+ $(full?'sweep':'verify').textContent='结束核对';
+ msg('请按蓝色标记正下方的实体键，每次只按一个，松开后再继续。');
+}
+$('verify').onclick=()=>beginAudit(false);
+$('sweep').onclick=()=>beginAudit(true);
+function auditNote(n){
+ if(!verified||tracker?.lost||!corners||judge.held.size!==1)return;
+ const {targets,played,full}=audit,expected=targets[played.length];
+ if(full&&n!==expected){
+  audit.warning='收到 '+pitch(n)+'，预期 '+pitch(expected)+' · 请重试';return;
+ }
+ played.push(n);audit.warning='';
+ if(played.length!==targets.length)return;
+ const [lo,hi]=bounds(),delta=octaveCheck(targets,played,lo,hi);
+ endAudit();
+ if(full)return msg('当前范围 '+played.length+' 键 MIDI 核对完成。画面偏差请查看上方复测值。');
+ if(delta===null)return msg('三键结果不一致或超出琴键范围，保留原设置。请按蓝色标记重试。');
+ if(delta){shift+=delta;clearReading();mapPlane();refresh()}
+ msg((delta?'已修正 '+delta/12+' 个八度':'三键音高一致')+' · 当前 '+bounds().map(pitch).join(' – '));
+}
+function recheck(t,gray,stable){
+ if(!stable||judge.held.size){
+  nextCheck=t+320;
+  reading=null;
+  $('accuracy').textContent='等待露出键缝';
+  return;
+ }
+ if(t<nextCheck)return;
+ nextCheck=t+820;
+ const [lo,hi]=bounds(),w=sample.width,h=sample.height;
+ const fresh=findKeyboard(gray,w,h,lo,hi);
+ const current=checkGeometry(reference,corners,fresh,w,h,lo,hi);
+ if(!current){
+  clearReading();$('accuracy').textContent='键缝不足 · 暂无复测值';return;
+ }
+ const prior=reading;
+ reading=current;
+ const fmt=v=>Math.round(v*100)+'%';
+ $('accuracy').textContent='复测 '+current.errors.size+'/'+(hi-lo+1)+' 键 · 偏差中位/最大 '+fmt(current.median)+' / '+fmt(current.max)+' 白键宽';
+ if(audit||fresh.keys.size<hi-lo+1-(whites.indexOf(hi)-whites.indexOf(lo)+1)||!correctionReady(prior,current,hi-lo+1))return;
+ const next=new Chest(gray,w,h,fresh,whites.indexOf(hi)-whites.indexOf(lo)+1);
+ if(next.quality(gray,next.origin)!==6)return;
+ next.lastGood=t;reference=corners=fresh;tracker=chest()?next:null;
+ mapPlane();reading=null;nextCheck=t+2000;
+ $('accuracy').textContent='已自动纠偏 '+(++corrections)+' 次 · 等待复测';
+}
 let rotated=false, strikes=0, loopingUntil=0;
 function refresh(){
  for(const [id,on,label] of [
@@ -10,6 +71,8 @@ function refresh(){
   ['portState',!!port,port?'3　'+port.name:'3　等待钢琴']]){
    $(id).textContent=label;$(id).classList.toggle('ok',on);
  }
+ $('verify').hidden=$('sweep').hidden=!corners||simulated;
+ if(!corners||!port)endAudit();
  $('rotate').hidden=!stream||simulated;$('lower').hidden=$('higher').hidden=!corners||!chest();
  const [low,high]=bounds();
  $('lower').disabled=low-12<28;$('higher').disabled=high+12>100;
@@ -74,6 +137,7 @@ function sound(i){
  }
 }
 function setPlay(on){
+ if(on&&audit)endAudit();
  if(on&&stream&&!corners){msg('请等待自动识别，或关闭摄像头使用虚拟键盘。');return}
 
  if(on&&tracker&&!verified)return msg('请先恢复追踪。');
@@ -103,7 +167,9 @@ function listen({data:[s,n,v],timeStamp:t}){
  if(op!==144&&op!==128)return;
  if(op===144&&v>0)$('lastNote').textContent='收到 '+pitch(n)+'　力度 '+v+'　共 '+(++strikes)+' 次';
  const current=groups[group], armed=!loopingUntil&&playing&&practice&&current&&frame>=current.stop;
+ const repeated=judge.held.has(n);
  const state=judge.input(n,op===144&&v>0,t,armed?current.keys:null);
+ if(audit){if(!repeated&&op===144&&v>0)auditNote(n);return}
  if(state==='ok'){
   group++;correct++;error=null;
   if(segment.b!==null&&group>segment.b){loopingUntil=performance.now()+600;msg('本段完成，准备再弹一次。')}
@@ -147,6 +213,7 @@ function capture(){
  return gray;
 }
 function resetTrack(){
+ endAudit();clearReading();corrections=0;
  reference=null;tracker=null;verified=false;candidate=null;shift=0;lastVideo=-1;checkAt=0;
  $('span').hidden=!chest();$('simulate').hidden=!chest();
  status(chest()?'镜头朝下，中央 C 居中，低音在左。':'固定机位 · 请拍全 73 键');
@@ -174,14 +241,22 @@ function track(t){
   try{scan(t)}catch(e){candidate=null;status('正在重试 · '+e.message,true)}
   return;
  }
- if(!tracker||t-checkAt<32)return;
+ if(!tracker){
+  if(t>=nextCheck&&video.currentTime!==lastVideo){
+   lastVideo=video.currentTime;
+   try{recheck(t,capture(),true)}catch{clearReading()}
+  }
+  return;
+ }
+ if(t-checkAt<32)return;
  if(video.currentTime===lastVideo){
-  if(t-checkAt>350&&verified){verified=false;setPlay(false);status('摄像头画面停顿，已暂停',true)}
+  if(t-checkAt>350&&verified){clearReading();verified=false;setPlay(false);status('摄像头画面停顿，已暂停',true)}
   return;
  }
  checkAt=t;lastVideo=video.currentTime;
- const result=tracker.update(capture());
+ const gray=capture(),result=tracker.update(gray);
  if(!result){
+  clearReading();
   if(verified&&tracker.lost<=3&&t-tracker.lastGood<160){
    status('短暂遮挡 · 保持上次位置',true);return;
   }
@@ -195,6 +270,7 @@ function track(t){
   tracker.lastGood=t;
   const recovered=!verified&&tracker.wasLost;
   verified=true;corners=result.plane;mapPlane();
+  try{recheck(t,gray,!result.partial&&result.score===6)}catch{clearReading()}
   if(recovered)msg('已找回琴键。确认绿色按键位置后，再点击播放。');
   status(result.partial?'局部遮挡 · 可见琴键追踪中':(simulated?'模拟 · ':'')+(reference.seams?'键缝追踪　':'追踪中　')+result.score+'/6 区匹配　·　按中央 C 检查绿色高亮');
  }
@@ -243,7 +319,7 @@ $('rotate').onclick=()=>{
  loadPlane();
 };
 for(const [id,step] of [['lower',-12],['higher',12]]){
- $(id).onclick=()=>{shift+=step;mapPlane();refresh();showRange()};
+ $(id).onclick=()=>{endAudit();clearReading();shift+=step;mapPlane();refresh();showRange()};
 }
 $('mountMode').onchange=$('span').onchange=()=>{
  setPlay(false);if(stream)loadPlane();else resetTrack();
@@ -395,12 +471,12 @@ function draw(i){
  const expected=target?.keys||active;
  if(expected.some(n=>n<lo||n>hi))$('message').textContent+='　'+(expected.some(n=>n<lo)?'← 低音在框外 ':'')+(expected.some(n=>n>hi)?'高音在框外 →':'');
  ctx.save();ctx.beginPath();ctx.rect(rect.x,rect.y,rect.W,rect.H);ctx.clip();
- if($('falls').checked)waterfall();
+ if(!audit&&$('falls').checked)waterfall();
  const pt=(x,y)=>project(x/43,y);
  for(const n of [...whites,...notes.filter(black)]){
   if(n<lo||n>hi)continue;
   const b=black(n),x=center(n),dx=b?.225:.482,depth=b?.66:1;
-  const f=finger(n,i),on=active.includes(n),wrong=practice&&error?.n===n&&performance.now()-error.t<450;
+  const f=finger(n,i),on=!audit&&active.includes(n),wrong=practice&&error?.n===n&&performance.now()-error.t<450;
   const ink=wrong?'#ff473b':judge.held.has(n)?'#52ebad':on?f>10||!f?'#ffcd56':colors[f>5?1:0]:stream?(b?'#07182f44':'#dbf3ff17'):(b?'#142034':'#dee7f1');
   if(stream)ctx.globalAlpha=(wrong||judge.held.has(n)||on) ? .64 : .55;
   path(layout?.outline(x-whites.indexOf(lo),b)??[pt(x-dx,0),pt(x+dx,0),pt(x+dx,depth),pt(x-dx,depth)],ink,stream?'#8de4f787':'#091522',1);
@@ -413,6 +489,17 @@ function draw(i){
   const [x,y]=notePoint(n,0),r=Math.max(4,Math.min(scale*.18,14));
   ctx.beginPath();ctx.arc(x,y-r-3,r,0,Math.PI*2);
   ctx.fillStyle='#52ebad';ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#093e38';ctx.stroke();
+ }
+ if(audit){
+  const {targets,played,warning}=audit,n=targets[played.length];
+  const [x,y]=notePoint(n,0),size=Math.max(12,Math.min(38,scale*.4));
+  path([[x-size,y-size*2],[x+size,y-size*2],[x,y-2]],'#00cfff','#fff',2);
+  const poly=layout.outline(center(n)-whites.indexOf(lo),black(n));
+  if(poly)path(poly,'#00cfff66','#00cfff',3);
+  const e=reading?.errors.get(n);
+  $('message').textContent=(played.length+1)+' / '+targets.length+'　'+(warning||'按蓝色标记下的琴键')+
+   (e!=null?' · 复测偏差 '+Math.round(e*100)+'% 白键宽':'');
+  ctx.restore();return;
  }
  for(const n of active){
   if(n<lo||n>hi)continue;

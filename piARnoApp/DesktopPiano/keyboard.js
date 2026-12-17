@@ -125,6 +125,7 @@ function findKeyboard(gray,w,h,low,high){
     });
     if(positions.every((x,i)=>x>=0&&x<=1&&(!i||Math.abs((x-positions[i-1])*w-gap)<gap*.32))){
      plane[3][0]=positions[0];plane[2][0]=positions[count];
+     plane.observed=new Map(good.map(p=>[p.u,p.x/w]));
      plane.seams=positions.map(x=>(x-positions[0])/(positions[count]-positions[0]));
     }
    }
@@ -173,4 +174,48 @@ function keyboardProjection(ref,screen,count){
    ...(left?[point(l,.66),left[2]]:[])];
  }
  return {point,keyPoint,outline};
+}
+
+// Residuals in white-key widths. Only measured seams count, never imputed ones.
+function checkGeometry(ref,pose,fresh,w,h,lo,hi){
+ if(!fresh?.observed)return null;
+ const start=whites.indexOf(lo),count=whites.indexOf(hi)-start+1;
+ const screen=p=>p.map(([x,y])=>[x*w,y*h]);
+ const old=keyboardProjection(ref,screen(pose),count),now=keyboardProjection(fresh,screen(fresh),count);
+ const gap=w*(fresh[2][0]-fresh[3][0])/count;
+ const errors=new Map(),change=new Map();
+ for(let n=lo;n<=hi;n++){
+  const x=center(n)-start,i=Math.floor(x);
+  let a,b;
+  if(black(n)){
+   if(!fresh.keys.has(Math.round(x)))continue;
+   a=old.keyPoint(x,.66);b=now.keyPoint(x,.66);
+  }else{
+   if(!fresh.observed.has(i)||!fresh.observed.has(i+1))continue;
+   a=old.point(x,1);b=now.point(x,1);
+   b[0]=w*(fresh.observed.get(i)+fresh.observed.get(i+1))/2;
+  }
+  const dx=(b[0]-a[0])/gap,dy=(b[1]-a[1])/gap;
+  errors.set(n,Math.hypot(dx,dy));change.set(n,[dx,dy]);
+ }
+ if(!change.size)return null;
+ const sorted=[...errors.values()].sort((a,b)=>a-b);
+ return {errors,median:sorted[sorted.length>>1],max:sorted.at(-1),change};
+}
+function correctionReady(prev,reading,total){
+ if(!prev||!reading||reading.errors.size<total*.8||prev.errors.size<total*.8)return false;
+ if(reading.max>.45||prev.max>.45||reading.median<.075||prev.median<.075)return false;
+ let agree=0;
+ for(const [n,e] of reading.errors){
+  if(!prev.change.has(n)||e<.05)continue;
+  const [x,y]=reading.change.get(n),p=prev.change.get(n);
+  if(Math.hypot(x-p[0],y-p[1])<.07)agree++;
+ }
+ return agree>=total*.55;
+}
+// Follow the displayed keys, irrespective of their assumed octave.
+function octaveCheck(targets,played,lo,hi){
+ const delta=played[0]-targets[0];
+ if(delta%12||lo+delta<28||hi+delta>100||played.some((n,i)=>n-targets[i]!==delta))return null;
+ return delta;
 }

@@ -1,5 +1,5 @@
 const fs=require('node:fs'),assert=require('node:assert/strict');
-const {Chest,projector,findKeyboard,keyboardProjection}=new Function(['core.js','chest.js','keyboard.js'].map(f=>fs.readFileSync(__dirname+'/'+f,'utf8')).join('\n')+';return {Chest,projector,findKeyboard,keyboardProjection}')();
+const {Chest,projector,findKeyboard,keyboardProjection,checkGeometry,correctionReady,octaveCheck}=new Function(['core.js','chest.js','keyboard.js'].map(f=>fs.readFileSync(__dirname+'/'+f,'utf8')).join('\n')+';return {Chest,projector,findKeyboard,keyboardProjection,checkGeometry,correctionReady,octaveCheck}')();
 const width=640,height=360;
 for(const count of [15,22,29,43]){
  const plane=[[60,100],[580,100],[580,230],[60,230]].map(([x,y])=>[x/width,y/height]);
@@ -37,6 +37,13 @@ for(const count of [15,22,29,43]){
  image.fill(120,end*width,(end+8)*width);
  const keyed=findKeyboard(image,width,height,lo,hi);
  assert(keyed?.seams&&Math.abs(keyed[3][1]*height-end)<3);
+ const drift=keyed.map(([x,y])=>[x+gap*.12/width,y]);
+ const stable=checkGeometry(keyed,keyed,keyed,width,height,lo,hi);
+ const shifted=checkGeometry(keyed,drift,keyed,width,height,lo,hi);
+ assert(stable.max<.04&&shifted.median>.10);
+ assert(!correctionReady(stable,shifted,hi-lo+1));
+ assert(correctionReady(shifted,shifted,hi-lo+1));
+ assert(!checkGeometry(keyed,drift,null,width,height,lo,hi));
  const screen=keyed.map(([x,y])=>[x*width+11,y*height-5]);
  const layout=keyboardProjection(keyed,screen,count);
  for(let j=0;j<=count;j++)assert(Math.abs(layout.point(j,1)[0]-(71+j*gap))<2);
@@ -68,3 +75,9 @@ for(const count of [15,22,29,43]){
  for(let k=0;k<8;k++)assert(!t.update(scene(0,0,0,1,300)));
  assert(t.update(ref));
 }
+
+const target=[60,64,57];
+assert.equal(octaveCheck(target,target,48,72),0);
+assert.equal(octaveCheck(target,[72,76,69],48,72),12);
+assert.equal(octaveCheck(target,[72,76,68],48,72),null);
+assert.equal(octaveCheck(target,[72,76,69],28,100),null);
