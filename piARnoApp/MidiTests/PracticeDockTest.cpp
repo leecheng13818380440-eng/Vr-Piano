@@ -7,11 +7,38 @@ using D=practice::Dock;
 using V=OVR::Vector3f;
 int main(){
     D d;
-    for(float x:{.06f,.194f}) {
-        auto tempo=[&](float z,bool enable){return d.tick(V{x,.049f,z},{},false,enable);};
-        assert(tempo(.04f,false)==D::None && tempo(0,false)==D::None && tempo(.03f,false)==D::None);
-        assert(tempo(.04f,true)==D::None && tempo(0,true)==D::None);
-        assert(tempo(.03f,true)==(x<.1f?D::Slower:D::Faster));
+    for(bool demo:{false,true}){
+        auto tempo=[&](float x,float z){return d.tick(V{x,D::speedY*.001f,z},{},demo,true);};
+        assert(tempo(0,0)==D::None);
+        assert(tempo(0,.04f)==D::None && tempo(0,0)==D::Speed);
+        for(int percent=20;percent<=100;percent++){
+            float x=D::pos(percent-20,81)*.001f;
+            assert(tempo(x,0)==D::Speed && d.percent()==percent);
+        }
+        assert(tempo(.18f,0)==D::Speed && d.percent()==100);
+        assert(tempo(-.18f,.04f)==D::Speed && d.percent()==20 && !d.held);
+    }
+    for(int total:{1,2,650,791,2799})for(int i=0;i<total;i++){
+        d.x=D::pos(i,total);
+        assert(d.selection(total)==i);
+    }
+    // Verify the preview readouts and a sweep outside A-B before lifting inside.
+    for(bool audition:{false,true}) {
+        D rail;
+        rail.mark(D::Start,190);
+        rail.mark(D::End,220);
+        auto drag=[&](int index,float z,float dy=0.f) {
+            return rail.tick({},V{D::pos(index,650)*.001f,(D::progressY+dy)*.001f,z},audition,true,true);
+        };
+        assert(drag(198,.04f)==D::None && drag(198,0)==D::Track);
+        assert(rail.selection(650)==198 && rail.held==D::Track);
+        assert(drag(649,0,27)==D::Track && rail.selection(650)==649 && rail.held==D::Track);
+        assert(drag(0,0)==D::Track && rail.selection(650)==0 && rail.looping());
+        assert(drag(200,.025f)==D::Track && !rail.held);
+        assert(rail.seekIndex(rail.selection(650),650)==200 && rail.looping());
+        assert(drag(200,.04f)==D::None && drag(200,0)==D::Track);
+        assert(rail.tick({},{},audition,true,true)==D::None && !rail.held && rail.looping());
+        assert(drag(400,0)==D::None);
     }
     PianoLeap testTempo;
     testTempo.rate=1;
@@ -34,7 +61,7 @@ int main(){
     assert(right(0,-.034f,.04f)==D::None);
     assert(right(0,-.034f,0)==D::None);
     assert(right(.067f,-.034f,.02f)==D::None);
-    for(int i=D::Previous;i<=D::Resume;++i) {
+    for(int i=D::Previous;i<=D::Next;++i) {
         V p{D::column(i)*.001f,-.034f,.04f};
         assert(d.tick(p,{})==D::None);
         p.z=0;assert(d.tick(p,{})==D::None);
@@ -101,8 +128,8 @@ int main(){
     auto scrub=[&](float x,float y,float z){return d.tick(V{x,y,z},{},true);};
     assert(scrub(0,-.034f,.04f)==D::None);
     assert(scrub(0,-.034f,0)==D::None && !d.held);
-    assert(scrub(-.22f,.013f,.04f)==D::None);
-    assert(scrub(-.22f,.013f,0)==D::Track && d.selection(100)==0);
+    assert(scrub(-.15f,.013f,.04f)==D::None);
+    assert(scrub(-.15f,.013f,0)==D::Track && d.selection(100)==0);
     assert(scrub(.22f,.013f,0)==D::Track && d.selection(100)==99);
     assert(scrub(.22f,.013f,.04f)==D::Track && !d.held);
     std::cout<<"PASS dock touch, seek, markers, chord reset, bass pairs, basic course"<<std::endl;

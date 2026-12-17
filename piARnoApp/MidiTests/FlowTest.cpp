@@ -10,12 +10,12 @@ int main(int argc,char** argv) {
     using D=practice::Dock;
     D dock;
     auto tap=[&](float x,bool follow){
-        auto touch=[&](float z){return dock.tick(OVR::Vector3f{x,.049f,z},{},false,true,follow);};
+        auto touch=[&](float z){return dock.tick(OVR::Vector3f{x,D::buttonsY*.001f,z},{},false,true,follow);};
         assert(touch(.04f)==D::None && touch(0)==D::None);
         return touch(.025f);
     };
-    assert(tap(-.181f,false)==D::None && tap(-.181f,true)==D::Mode);
-    assert(tap(-.076f,true)==D::None);
+    assert(tap(-.201f,false)==D::None && tap(-.201f,true)==D::Mode);
+    assert(tap(-.134f,true)==D::None);
     PianoLeap clip;
     clip.frames.resize(100);
     clip.frames[12].keys.set(60);
@@ -28,6 +28,21 @@ int main(int argc,char** argv) {
     auto tick=[&](double dt,std::vector<practice::Change> keys={}){
         p.playThrough(clip,dt,true,false,keys,mark,3);
     };
+    // Both follow engines must consume the exact slider value on the next frame.
+    for(bool flow:{false,true}){
+        p.start(clip);
+        double expected=0;
+        for(int percent:{37,72,100}){
+            dock.x=D::pos(percent-20,81);
+            clip.fineSpeed=.01f*dock.percent();
+            if(flow)tick(.03);
+            else p.update(clip,.03,true,false,{});
+            expected+=.03*PianoLeap::fps*percent/100.;
+            assert(std::abs(clip.cursor-expected)<1e-5 && p.completed()==0);
+        }
+    }
+    clip.fineSpeed=0;
+    p.start(clip);clip.rate=2;
     clip.cursor=12;
     p.update(clip,.04,true,false,{{61,true},{61,false}});
     assert(p.completed()==0 && clip.cursor==12);
@@ -46,7 +61,7 @@ int main(int argc,char** argv) {
     tick(.1);tick(.1);
     assert(p.done() && p.review.clean==2 && p.omissions==2 && p.review.groups==4);
     assert((dock.errors==std::vector<int>{0,2}));
-    assert(tap(-.076f,true)==D::Errors && dock.drill(4)==0 && dock.b==2);
+    assert(tap(-.134f,true)==D::Errors && dock.drill(4)==0 && dock.b==2);
     for(int i=0;i<2;i++){
         p.seekPractice(clip,dock.a);
         while(int(p.completed())<=dock.b)p.playThrough(clip,.1,true,false,{},mark,dock.b);

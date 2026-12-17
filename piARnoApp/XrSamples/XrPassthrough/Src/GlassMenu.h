@@ -207,7 +207,7 @@ inline const char* layerName(int i) {
 }
 inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
                          std::array<int,4> values,int part,bool preview,int completed,int total,
-                         int rate,bool staff,const practice::Review& stats={},const std::string& course={},int wrongFingers=0) {
+                         int percent,bool staff,const practice::Review& stats={},const std::string& course={},int wrongFingers=0) {
     labels.clear();
     d.clear();
     constexpr Ink white{245,250,255,255},soft{198,218,241,255},navy{16,34,62,255};
@@ -271,16 +271,22 @@ inline void layerSurface(Drawing& d,std::vector<Caption>& labels,int selected,
     }
     d.z=1;
     d.glass(239,-39,238,164,23,{37,60,100,168},{23,36,75,149},soft,1);
-    text(course.empty()?"Y   演奏速度":"Y   播放速度",145,16,17,white,false);
+    text("练习速度",145,16,17,white,false);
+    text(std::to_string(percent)+"%",305,16,18,mint);
     d.z=2;
-    d.card(166+rate*73,-23,68,34,17,mint);
-    for(int i=0;i<3;i++) text(i==0?"25%":i==1?"50%":"原速",166+73*i,-23,16,i==rate?navy:soft);
+    d.card(239,-23,190,7,3,navy);
+    const float knob=144+190*std::clamp((percent-20)/80.f,0.f,1.f);
+    d.z=3;
+    if(knob>144)d.card((144+knob)/2,-23,knob-144,7,3,mint);
+    d.z=4;
+    d.oval(knob,-23,12,12,white);
+    d.z=2;
     d.box(239,-56,191,1,{169,205,247,100});
     text("X   五线谱",145,-87,17,white,false);
     d.card(305,-87,56,28,14,staff?mint:Ink{100,124,155,255});
     d.z=3;
     d.oval(staff?318:292,-87,11,11,white);
-    text("食指拖动滑条    点按速度和谱面",-350,-162,15,soft,false);
+    text("食指拖动调节速度和浓淡",-350,-162,15,soft,false);
     text(preview?"B  取消":"B  返回",157,-162,17,white);
     d.glass(284,-162,144,41,20,white,preview?gold:mint,white,1);
     text(preview?"A  切换跟弹":"A  继续",284,-162,18,navy);

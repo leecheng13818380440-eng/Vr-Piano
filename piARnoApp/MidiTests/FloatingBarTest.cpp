@@ -57,7 +57,7 @@ int main(){
     for(int i=0;i<3;i++){
         assert(B::setting(-279+150*i,90,true)==10+i);
         assert(B::setting(-279+150*i,90,false)==0);
-        assert(B::setting(166+73*i,-23,false)==5+i);
+        assert(B::setting(166+73*i,-23,false)==5);
     }
     assert(B::setting(284,-162,false)==20 && B::setting(157,-162,false)==21);
     assert(B::setting(305,-87,false)==22);
@@ -69,5 +69,11 @@ int main(){
     assert(b.touchLayer(tips,false)==1);
     tips[1]->x=.18f;
     assert(!b.touchLayer(tips,false));
+    tips[1]=V{.15f*B::layerScale,B::layerY-.023f*B::layerScale,.04f};
+    assert(!b.touchLayer(tips,false));
+    tips[1]->z=0;
+    assert(b.touchLayer(tips,false)==5);
+    tips[1]->x=.33f*B::layerScale;
+    assert(b.touchLayer(tips,false)==5 && b.sx>329);
     std::cout<<"PASS drag capture, release guard, grid, layer sliders and part selection\n";
 }

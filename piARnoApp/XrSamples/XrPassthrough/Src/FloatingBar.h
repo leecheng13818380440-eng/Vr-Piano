@@ -76,7 +76,7 @@ struct FloatingBar {
             for(int i=0;i<3;i++)if(std::abs(u-(-279+150*i))<74)return 10+i;
         if(u>120 && u<358) {
             if(std::abs(w+87)<26)return 22;
-            if(std::abs(w+23)<26)return 5+std::clamp(int((u-130)/73),0,2);
+            if(std::abs(w+23)<26)return 5;
         }
         if(u>=-359 && u<=101)for(int i=0;i<4;i++)if(std::abs(w-(18-i*43))<21)return 1+i;
         return 0;
@@ -105,6 +105,7 @@ struct FloatingBar {
             layerHeld=setting(sx,sy,parts);
             return layerHeld;
         }
+        if(layerHeld==5 && std::abs(sy+23)<32)return 5;
         if(layerHeld>=1 && layerHeld<=4 && sx>=-212 && sx<=24 &&
            std::abs(sy-(18-(layerHeld-1)*43))<29)return layerHeld;
         return 0;

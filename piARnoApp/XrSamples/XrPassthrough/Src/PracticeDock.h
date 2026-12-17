@@ -11,7 +11,7 @@
 namespace practice {
 struct Dock {
     using Tip=std::optional<OVR::Vector3f>;
-    enum Action {None,Track,Previous,Start,End,Clear,Speed,Next,Resume,Slower,Faster,Mode,Errors};
+    enum Action {None,Track,Speed,Resume,Mode,Errors,Previous,Start,End,Clear,Next};
     bool flow=false, freestyle=false;
     std::vector<int> errors;
     size_t selected=0;
@@ -68,11 +68,14 @@ struct Dock {
         segment=true;
         return index;
     }
-    static float column(int i) {return (i-5)*67.f;}
-    static float pos(int index,int count) {return -214+428.f*index/std::max(1,count-1);}
+    static constexpr float rail=150, speedY=43, progressY=1, buttonsY=-41;
+    static float column(int i) {return (i-Start)*67.f;}
+    static float pos(int index,int count) {return -rail+2*rail*index/std::max(1,count-1);}
     int selection(int count) const {
-        return int(std::round(std::clamp((x+214.f)/428.f,0.f,1.f)*(count-1)));
+        return int(std::round(std::clamp((x+rail)/(2*rail),0.f,1.f)*(count-1)));
     }
+    int percent() const {return 20+selection(81);}
+    bool sliding() const {return held==Track || held==Speed;}
     static constexpr float pauseX=.247f;
     bool pauseTouch(Tip left,Tip right) {
         auto over=[](Tip t) {return t && std::hypot(t->x-pauseX,t->y)<.029f &&
@@ -97,18 +100,16 @@ struct Dock {
         auto p=l?*left:*right;
         x=p.x*1000;y=p.y*1000;
         int hit=None;
-        if(std::abs(x)<230 && std::abs(y-13)<20) hit=Track;
-        if(!trackOnly && std::abs(y+34)<22) for(int i=Previous;i<=Resume;i++)
-            if(std::abs(x-column(i))<31) hit=i;
-        if(tempo && !trackOnly && std::abs(y-49)<15) {
-            if(std::abs(x-60)<35)hit=Slower;
-            if(std::abs(x-194)<35)hit=Faster;
+        if(std::abs(x)<=rail+16){
+            if(std::abs(y-progressY)<19) hit=Track;
+            if(tempo && std::abs(y-speedY)<19) hit=Speed;
         }
-        if(follow && !trackOnly && std::abs(y-49)<15) {
-            if(std::abs(x+181)<49) hit=Mode;
-            if(!marks().empty() && std::abs(x+76)<50) hit=Errors;
+        if(!trackOnly && std::abs(y-buttonsY)<20) for(int i=Mode;i<=Next;i++){
+            if((i==Mode && !follow) || (i==Errors && (!follow || marks().empty())))continue;
+            if(std::abs(x-column(i))<32)hit=i;
         }
-        if(held==Track && std::abs(y-13)<40) hit=Track;
+        // Capture the touched rail, allowing an imprecise horizontal sweep.
+        if(sliding() && std::abs(y-(held==Track?progressY:speedY))<36)hit=held;
         if(held && held!=hit) {release();return None;}
         if(hover!=hit) armed=false;
         hover=hit;
@@ -117,7 +118,7 @@ struct Dock {
         if(!held && armed && p.z<=practice::TouchDepth::press) held=hit;
         if(!held) return None;
         if(p.z>practice::TouchDepth::lift) {release();return Action(hit);}
-        return held==Track?Track:None;
+        return sliding()?Action(held):None;
     }
 };
 }

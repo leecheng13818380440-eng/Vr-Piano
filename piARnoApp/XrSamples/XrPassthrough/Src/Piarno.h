@@ -222,6 +222,7 @@ private:
         std::optional<ghost::Lesson> lesson;
         double cursor=0;
         int rate=0;
+        float fineSpeed=0;
         bool paused=false, independent=false, ended=false;
     };
     std::optional<Audition> audition;
@@ -253,6 +254,9 @@ private:
     practice::Gestures gestures;
     bool lessonPaused=false;
     int lessonRate=2;
+    float lessonFine=0;
+    float lessonSpeed() const {return lessonFine>0?lessonFine:lessonRate==0?.25f:lessonRate==1?.5f:1.f;}
+    void cycleLessonSpeed(){lessonFine=0;lessonRate=(lessonRate+1)%3;}
     study::Notebook notebook;
     int pendingSpot=-1;
     int librarySize() const {return realMenu()?recorded::count:courseCount()+(notebook.pending(lessons,ghostLesson)>=0?1:0);}
