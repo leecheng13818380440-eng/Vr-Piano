@@ -10,6 +10,26 @@ int main(){
         assert(bottom-(B::barY+.027f)>.012f);
     }
     assert(B::barY-.027f-(B::dockY+.066f)>.012f);
+    B split;
+    split.setup(7,B::barY);
+    split.split=true;
+    for(int i=0;i<5;++i) split.add(B::Play,"play");
+    assert(split.staffX()+.405f*B::layerScale+.016f<split.railX()-split.half()*split.railScale());
+    assert(split.railY(B::dockY-.066f)>0);
+    assert(split.railY(B::dockY+.078f)<split.railY(B::barY-.027f));
+    for(float zoom:{.75f,1.f,1.25f}){
+        split.edge.zoom=zoom;
+        for(int i=0;i<5;++i){
+            V world{(split.railX()+split.button(i)*split.railScale())*zoom,split.railY(B::barY)*zoom,.012f};
+            auto tip=split.railPoint(split.local(world));
+            assert(split.hit(tip.x,tip.y)==B::Play && tip.z==world.z);
+        }
+        Point layer[2]={V{split.staffX()-.1f,B::layerY+.018f*B::layerScale,.04f},{}};
+        split.clearLayer();
+        assert(!split.touchLayer(layer,false));
+        layer[0]->z=0;
+        assert(split.touchLayer(layer,false)==1);
+    }
     B cap;
     cap.setup(7,B::barY);
     cap.add(B::Play,"play");

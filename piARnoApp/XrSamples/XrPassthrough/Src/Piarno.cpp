@@ -2615,7 +2615,7 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     tools.region={(controls?390.f:405.f)*B::layerScale,(controls?199.f:small?40.f:175.f)*B::layerScale,16};
     tools.regionY=B::scoreY(small)+(small?.134f*B::layerScale:0);
     const auto board=local?translate(tools.pose.center)*rotate(tools.pose.rotation)*
-        translate({0,B::scoreY(small)*tools.edge.zoom,0})*scale({factor,factor,factor}):
+        translate({tools.staffX()*tools.edge.zoom,B::scoreY(small)*tools.edge.zoom,0})*scale({factor,factor,factor}):
         translate(tools.shift)*base*translate({0,controls?.369f:compact?.093f:.337f,-.444f})*rotate(tilt);
     if(controls) {
         std::vector<scoreview::Caption> labels;
@@ -2722,10 +2722,18 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
         captions.push_back({x*.001f,y*.001f,size*.001f,finger?n.finger:n.midi%12,finger});
     },follow?&hits:nullptr,cues);
     drawGlass(ramp);
-    if(cues.strength()>0){
+    if(cues.strength()>0 || cues.targets.any()){
+        const auto plane=base*translate({0,blackHover+.005f,-heightWhite*pianoScene.scl.z/2+.018f})*
+                         rotate(vec3{-1.5707963f,0,0});
         drawing.landing(cues,laneX);
-        drawGlass(base*translate({0,blackHover+.005f,-heightWhite*pianoScene.scl.z/2+.018f})*
-                  rotate(vec3{-1.5707963f,0,0}));
+        drawGlass(plane);
+        for(int k=28;k<=100;k++) if(cues.targets[k]){
+            const float size=scoreview::sharp(k)?.012f:.016f;
+            engine->renderText(names[k%12],
+                plane.Transform({laneX(k)*.001f,scoreview::Drawing::targetY(k)*.001f,.003f}),
+                {size,size,size},pianoScene.rot+vec3{-1.5707963f,0,0},
+                {255,255,255,color_t(255*cues.intensity)});
+        }
     }
     for(const auto& c:captions)
         engine->renderText(c.finger?std::to_string(c.value):names[c.value],
@@ -2932,7 +2940,7 @@ void Piarno::seekDock(int index) {
     } else leap->cursor=index;
 }
 mat4 Piarno::dockPose() const {
-    return translate(tools.pose.center)*rotate(tools.pose.rotation)*translate({0,handinput::FloatingBar::dockY*tools.edge.zoom,0});
+    return translate(tools.pose.center)*rotate(tools.pose.rotation)*translate({tools.railX()*tools.edge.zoom,tools.railY(handinput::FloatingBar::dockY)*tools.edge.zoom,0});
 }
 bool Piarno::touchDock() {
     if(!tools.pose.valid || (!audition && introPage==IntroPage::Lesson && ghostLesson.pulse())) return false;
@@ -2940,7 +2948,10 @@ bool Piarno::touchDock() {
     auto inverse=dockPose().InvertedHomogeneousTransform();
     auto tip=[&](bool left) -> D::Tip {
         auto t=engine->hands.indexTip(left,!dock.sliding() && !audition && !(introPage==IntroPage::Lesson?lessonPaused:leap->paused));
-        if(t) t=tools.local(inverse.Transform(*t));
+        if(t) {
+            t=tools.local(inverse.Transform(*t));
+            t->x/=tools.railScale(); t->y/=tools.railScale();
+        }
         return t;
     };
     const bool dragging=dock.sliding();
@@ -3009,7 +3020,7 @@ void Piarno::renderDock() {
     const int percent=int(std::lround(100*(basic?lessonSpeed():leap->speed())));
     const bool follow=!audition && (basic?ghostLesson.phase()==ghost::Phase::Follow:moonPractice.enabled);
     const int shown=dock.held==D::Track?dock.selection(n):i;
-    float z=tools.edge.zoom;
+    float z=tools.edge.zoom*tools.railScale();
     const auto board=dockPose()*scale({z,z,z});
     const vec3 rot=tools.pose.rotation;
     const color white{243,249,255,255},mint{117,248,226,255};
@@ -3252,6 +3263,7 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
         (performance && moonPractice.enabled));
     tools.setup(page,grid?.145f:trim?(trimExpanded?.172f:.123f):helpOpen?.244f:page<=5?.155f:
         (fit || (performance && (recall || !recitalReady())))?.155f:B::barY);
+    tools.split=(lesson || performance) && !grid && tools.y==B::barY;
     tools.grid=grid;tools.layers=layers;
     if(!layers)tools.clearLayer();
     if(grid) {
@@ -3339,7 +3351,9 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
         if(before!=tools.edge.mode)log("Panel grip page="+std::to_string(page)+" mode="+std::to_string(tools.edge.mode)+" zoom="+std::to_string(tools.edge.zoom));
         return B::None;
     }
-    auto action=tools.tick(tips,pinch,dt);
+    handinput::Point barTips[2];
+    for(int i=0;i<2;++i) if(tips[i]) barTips[i]=tools.railPoint(*tips[i]);
+    auto action=tools.tick(barTips,pinch,dt);
     if(layers && !tools.near && tools.quiet<=0) {
         const int prior=tools.layerHeld;
         const int hit=tools.touchLayer(tips,performance && duet<0);
@@ -3412,12 +3426,15 @@ void Piarno::renderBar() {
     if(!tools.page || !tools.pose.valid || palm.open)return;
     auto& w=tools.pose;
     float z=tools.edge.zoom;
-    auto model=translate(w.center)*rotate(w.rotation)*scale({z,z,z})*translate({0,tools.y,0});
+    const float zoom=z;
+    z*=tools.railScale();
+    auto model=translate(w.center)*rotate(w.rotation)*
+        translate({tools.railX()*zoom,tools.railY(tools.y)*zoom,0})*scale({z,z,z});
     const float drop=tools.grid?.027f*((tools.count+3)/4):0;
     if(tools.grid)
         engine->hands.contact.set(model*translate({0,-drop,0}),tools.half(),drop+.027f,.004f);
     else if(tools.layerNear)
-        engine->hands.contact.set(translate(w.center)*rotate(w.rotation)*scale({z,z,z})*translate({0,B::layerY,0}),
+        engine->hands.contact.set(translate(w.center)*rotate(w.rotation)*scale({zoom,zoom,zoom})*translate({tools.staffX(),B::layerY,0}),
                                   .39f*B::layerScale,.199f*B::layerScale,.004f);
     else if(tools.near || tools.held==B::Move || engine->hands.contact.width==0)
         engine->hands.contact.set(model,tools.half(),.027f,.008f-.0045f*tools.depth(tools.held));
@@ -3457,7 +3474,7 @@ void Piarno::renderBar() {
         engine->renderText(name,model.Transform({x,y+.0015f-.0025f*travel,.009f-.0045f*travel}),vec3{.015f,.015f,.015f}*z,w.rotation,
             tools.hover==id || travel>.16f?color{6,33,54,255}:color{238,249,255,255},true);
     };
-    const auto handle=tools.edge.mode==3?std::to_string(int(std::round(z*100)))+"%":"拖动";
+    const auto handle=tools.edge.mode==3?std::to_string(int(std::round(zoom*100)))+"%":"拖动";
     text(tools.handle()+.012f,handle.c_str(),B::Move);
     if(tools.grid && tools.page==8) {
         std::ostringstream status;

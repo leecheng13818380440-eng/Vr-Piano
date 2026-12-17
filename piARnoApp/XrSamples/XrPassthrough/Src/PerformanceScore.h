@@ -511,7 +511,7 @@ struct Drawing {
             link[3]=uint8_t(cues.intensity*(i?145:230)*std::min(1.f,(runway-y)/80));
             int prev=-1;
             for(int k=28;k<=100;++k)if(a.keys[k]){
-                if(prev>=0)line(keyX(prev),y,keyX(k),y,1.6f,link);
+                if(prev>=0)line(keyX(prev),y,keyX(k),y,i?1.6f:2.6f,link);
                 prev=k;
             }
         }
@@ -521,7 +521,7 @@ struct Drawing {
         box(mid,0,right-left,1.4f,{205,240,255,231});
         std::bitset<128> glow;
         if(hits) glow=*hits;
-        std::bitset<128> lit;
+        std::bitset<128> lit,litCaption;
         std::array<Ink,128> hand{};
         for(auto& c:hand) c=gold;
         for(const auto& n:song.notes) {
@@ -558,9 +558,17 @@ struct Drawing {
             }
             box(x,lo+std::min(h,2.f)/2,w-4,std::min(h,2.f),frost(paper));
             if(h>=11) {
-                const bool two=n.finger && h>=22;
-                label(n,x,lo+(two?16.f:std::min(h/2,9.f)),black?8.f:12.f,false);
-                if(two) label(n,x,lo+5.7f,9.f,true);
+                const bool two=n.finger && h>=24;
+                // Back the nearest labels with dark ink for bright passthrough.
+                const float cy=lo+(two?17.f:std::min(h/2,9.f));
+                if(lo<105 && !litCaption[n.midi]) {
+                    litCaption.set(n.midi);
+                    z=2.15f;
+                    const float band=two?23.f:std::min(h-1,15.f);
+                    box(x,lo+1+band/2,w-1,band,frost({5,14,37,192}));
+                }
+                label(n,x,cy,black?9.f:13.f,false);
+                if(two) label(n,x,lo+6.f,10.f,true);
             }
         }
         for(int k=28;k<=100;++k) {
@@ -587,8 +595,27 @@ struct Drawing {
         }
     }
     // A separate horizontal plane leaves the judgement line and feedback unobscured.
+    static float targetY(int midi) {return sharp(midi)?-16.f:-39.f;}
     template<class KeyX> void landing(const Cues& cues,KeyX keyX) {
         clear();
+        // Pending notes survive short bars and the waiting clock. Stagger
+        // sharps towards the fall line so neighbouring semitones stay distinct.
+        if(cues.intensity>0 && cues.targets.any()) {
+            Ink edge=cues.targets.count()>1?gold:mint;
+            edge[3]=uint8_t(255*cues.intensity);
+            Ink plate{5,15,34,uint8_t(250*cues.intensity)};
+            for(int k=28;k<=100;++k) if(cues.targets[k]) {
+                float x=keyX(k),y=targetY(k);
+                z=1;
+                glass(x,y,20,18,4,plate,plate,edge,1.85f);
+                z=1.3f;
+                line(x-5,y-10,x,y-14,2.7f,plate);
+                line(x,y-14,x+5,y-10,2.7f,plate);
+                z=1.5f;
+                line(x-5,y-10,x,y-14,1.9f,edge);
+                line(x,y-14,x+5,y-10,1.9f,edge);
+            }
+        }
         float t=cues.strength();
         if(t<=0)return;
         const auto& keys=cues.upcoming[0].keys;
@@ -606,11 +633,10 @@ struct Drawing {
             prev=k;
         }
         for(int k=28;k<=100;++k)if(keys[k]){
-            float x=keyX(k),radius=sharp(k)?4.6f:5.6f;
+            float x=keyX(k),radius=sharp(k)?5.f:6.4f;
             z=.2f;oval(x,0,radius+1,radius+1,backing);
             z=.4f;oval(x,0,radius,radius,rim);
-            z=.6f;oval(x,0,radius-1.8f,radius-1.8f,backing);
-            z=.8f;oval(x,0,2.4f*t,2.4f*t,rim);
+            z=.6f;oval(x,0,radius-2.3f,radius-2.3f,backing);
         }
     }
     template<class KeyX> void waterfall(const Timeline& song,double now,KeyX keyX) {
