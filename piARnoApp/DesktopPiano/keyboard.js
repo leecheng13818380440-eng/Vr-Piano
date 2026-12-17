@@ -4,14 +4,17 @@ function findKeyboard(gray,w,h,low,high){
  const count=whites.indexOf(high)-whites.indexOf(low)+1;
  const pattern=notes.filter(n=>n>low&&n<high&&black(n)).map(n=>center(n)-whites.indexOf(low));
  const median=v=>v.sort((a,b)=>a-b)[v.length>>1];
- const pixel=(x,y)=>gray[Math.round(y)*w+Math.round(x)];
+ // Bridge thin reflections across dark keys without merging white key gaps.
+ const mask=gray.slice();
+ for(let i=1;i<gray.length-1;i++)mask[i]=Math.min(gray[i],Math.max(gray[i-1],gray[i+1]));
+ const pixel=(x,y)=>mask[Math.round(y)*w+Math.round(x)];
  const candidates=[];
  for(let y=Math.floor(h*.26);y<h*.83;y+=Math.max(4,Math.floor(h/36))){
   const samples=[];for(let x=0;x<w;x+=3)samples.push(pixel(x,y));
   samples.sort((a,b)=>a-b);
   const dark=samples[Math.floor(samples.length*.18)],bright=samples[Math.floor(samples.length*.8)];
   if(bright-dark<42)continue;
-  const threshold=dark+(bright-dark)*.4;
+  const threshold=dark+(bright-dark)*.48;
   const runs=[];
   for(let x=0;x<w;){
    if(pixel(x,y)>threshold){x++;continue}
@@ -47,7 +50,7 @@ function findKeyboard(gray,w,h,low,high){
    }
    const [[a,b],[c,d]]=ends;
    if(d-b<gap*1.45||d-b>gap*5.3||Math.abs(c-a)>(d-b)*.55)continue;
-   lines.push({u:pattern[i],top:b,tip:d,x:v=>row[i].x+(v-y)*(c-a)/(d-b)});
+   lines.push({size:row[i].size,u:pattern[i],top:b,tip:d,x:v=>row[i].x+(v-y)*(c-a)/(d-b)});
   }
   if(lines.length<pattern.length*.8)continue;
   // Fit each edge against key position. Median slopes reject glare and key seams.
@@ -70,7 +73,9 @@ function findKeyboard(gray,w,h,low,high){
     if(x<gap*.4||x>=w-gap*.4)continue;
     let contrast=0;
     for(const s of [-.32,.32])contrast+=pixel(x+s*gap,v-2)-pixel(x+s*gap,v+1);
+    // Prefer the key lip over the darker lower edge of the case.
     if(contrast>score){score=contrast;edge=v}
+    if(score>105&&v-edge>=2)break;
    }
    if(score>65)front.push({u:p.u,edge});
   }
@@ -85,7 +90,87 @@ function findKeyboard(gray,w,h,low,high){
   }
   const plane=[edgePoint(top,0),edgePoint(top,count),edgePoint(bottom,count),edgePoint(bottom,0)];
   if(plane.some(p=>p.some(v=>!Number.isFinite(v)||v<-.012||v>1.012))||!valid(plane))continue;
+  // Sample the exposed white-key gaps below the black tips. Reject
+  // isolated shadows and use a smooth global estimate for missing gaps.
+  const seams=[];
+  for(let i=0;i<=count;i++){
+   const hits=[],end=bottom(i),depth=end-tip(i);
+   for(let j=1;j<=9;j++){
+    const v=Math.round(end-depth*j/11),t=(v-top(i))/(end-top(i));
+    const a=plane[0][0]*(1-t)+plane[3][0]*t,b=plane[1][0]*(1-t)+plane[2][0]*t;
+    const predicted=w*(a+(b-a)*i/count),r=Math.max(2,Math.round(gap*.14));
+    let best=13,at;
+    for(let x=Math.round(predicted-gap*.47);x<=predicted+gap*.47;x++){
+     if(x<r||x>=w-r)continue;
+     const k=v*w+x;
+     const score=Math.min(gray[k-r],gray[k+r])-gray[k]-20*Math.abs(x-predicted)/gap;
+     if(score>best){best=score;at=x}
+    }
+    if(at!==undefined)hits.push({u:j,x:at});
+   }
+   if(hits.length<6)continue;
+   const slope=median(hits.slice(0,-3).map((p,k)=>(hits[k+3].x-p.x)/(hits[k+3].u-p.u)));
+   const x=median(hits.map(p=>p.x-p.u*slope));
+   if(hits.filter(p=>Math.abs(p.x-x-p.u*slope)<1.5).length>=6)seams.push({u:i,x});
+  }
+  if(seams.length>=count*.55){
+   const base=fit(seams,p=>p.x);
+   const good=seams.filter(p=>Math.abs(p.x-base(p.u))<gap*.26);
+   if(good.length>=count*.5){
+    const positions=Array.from({length:count+1},(_,i)=>{
+     const nearby=good.filter(p=>Math.abs(p.u-i)<=3);
+     const local=base(i)+(nearby.length?median(nearby.map(p=>p.x-base(p.u))):0);
+     const observed=good.find(p=>p.u===i);
+     return (observed?observed.x*.75+local*.25:local)/w;
+    });
+    if(positions.every((x,i)=>x>=0&&x<=1&&(!i||Math.abs((x-positions[i-1])*w-gap)<gap*.32))){
+     plane[3][0]=positions[0];plane[2][0]=positions[count];
+     plane.seams=positions.map(x=>(x-positions[0])/(positions[count]-positions[0]));
+    }
+   }
+  }
+  // Keep black-key measurements in reference coordinates so they move
+  // with the tracked pose without learning from fingers during playback.
+  plane.keys=new Map(consistent.map(p=>[Math.round(p.u),{
+   rear:[p.x(top(p.u))/w,top(p.u)/h],tip:[p.x(p.tip)/w,p.tip/h],width:p.size/w
+  }]));
   return plane;
  }
  return null;
+}
+
+// Tracker applies an affine transform to the calibrated image. Transfer the
+// observed black-key edges through that transform, including height parallax.
+function keyboardProjection(ref,screen,count){
+ const [a,b,,d]=ref,[A,B,C,D]=screen;
+ const det=(b[0]-a[0])*(d[1]-a[1])-(b[1]-a[1])*(d[0]-a[0]);
+ function transfer([x,y]){
+  const u=((x-a[0])*(d[1]-a[1])-(y-a[1])*(d[0]-a[0]))/det;
+  const v=((y-a[1])*(b[0]-a[0])-(x-a[0])*(b[1]-a[1]))/det;
+  return A.map((n,i)=>n+(B[i]-n)*u+(D[i]-n)*v);
+ }
+ const mix=(p,q,t)=>[p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t];
+ const edges=new Map();
+ for(const [i,key] of ref.keys){
+  const corners=[key.rear,key.tip].flatMap(([x,y])=>[-.5,.5].map(s=>transfer([x+s*key.width,y])));
+  edges.set(i,[corners[0],corners[1],corners[3],corners[2]]);
+ }
+ function point(x,y){
+  const i=Math.max(0,Math.min(count-1,Math.floor(x))),seams=ref.seams;
+  const front=seams?seams[i]+(seams[i+1]-seams[i])*(x-i):x/count;
+  return mix(mix(A,B,x/count),mix(D,C,front),y);
+ }
+ function keyPoint(x,y){
+  const k=edges.get(Math.round(x));
+  return k?mix(mix(k[0],k[1],.5),mix(k[3],k[2],.5),y/.66):point(x,y);
+ }
+ function outline(x,isBlack){
+  if(isBlack)return edges.get(Math.round(x));
+  const l=Math.floor(x),r=l+1,left=edges.get(l),right=edges.get(r);
+  // Notch the white overlay around its raised neighbours.
+  return [left?left[1]:point(l,0),right?right[0]:point(r,0),
+   ...(right?[right[3],point(r,.66)]:[]),point(r,1),point(l,1),
+   ...(left?[point(l,.66),left[2]]:[])];
+ }
+ return {point,keyPoint,outline};
 }

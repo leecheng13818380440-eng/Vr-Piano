@@ -1,5 +1,5 @@
 const fs=require('node:fs'),assert=require('node:assert/strict');
-const {Chest,projector,findKeyboard}=new Function(['core.js','chest.js','keyboard.js'].map(f=>fs.readFileSync(__dirname+'/'+f,'utf8')).join('\n')+';return {Chest,projector,findKeyboard}')();
+const {Chest,projector,findKeyboard,keyboardProjection}=new Function(['core.js','chest.js','keyboard.js'].map(f=>fs.readFileSync(__dirname+'/'+f,'utf8')).join('\n')+';return {Chest,projector,findKeyboard,keyboardProjection}')();
 const width=640,height=360;
 for(const count of [15,22,29,43]){
  const plane=[[60,100],[580,100],[580,230],[60,230]].map(([x,y])=>[x/width,y/height]);
@@ -28,6 +28,24 @@ for(const count of [15,22,29,43]){
  }
  const auto=findKeyboard(image,width,height,lo,hi);
  assert(auto&&Math.abs(auto[0][0]*width-60)<3&&Math.abs(auto[2][1]*height-100-gap*4)<3,'auto '+count);
+ // The case edge below the key surface has stronger contrast.
+ for(let i=0;i<=count;i++){
+  const x=Math.round(60+i*gap);
+  for(let y=Math.ceil(101+gap*2.5);y<100+gap*4;y++)image[y*width+x]=40;
+ }
+ const end=Math.ceil(100+gap*4);
+ image.fill(120,end*width,(end+8)*width);
+ const keyed=findKeyboard(image,width,height,lo,hi);
+ assert(keyed?.seams&&Math.abs(keyed[3][1]*height-end)<3);
+ const screen=keyed.map(([x,y])=>[x*width+11,y*height-5]);
+ const layout=keyboardProjection(keyed,screen,count);
+ for(let j=0;j<=count;j++)assert(Math.abs(layout.point(j,1)[0]-(71+j*gap))<2);
+ for(const [i,key] of keyed.keys){
+  const tip=layout.keyPoint(i,.66);
+  assert(Math.abs(tip[0]-key.tip[0]*width-11)<.01);
+  assert(Math.abs(tip[1]-key.tip[1]*height+5)<.01);
+  assert.equal(layout.outline(i,true).length,4);
+ }
  for(const [x,y,a,z,c] of [[0,0,0,1,0],[9,-4,.007,1.006,0],[17,3,.016,1.012,44],[21,8,.024,1.018,0]]){
   const result=t.update(scene(x,y,a,z,c));assert(result,'lost at '+count+' '+x);
   const p=projector(result.plane)(.5,.5);

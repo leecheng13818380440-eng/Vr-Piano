@@ -131,6 +131,7 @@ async function connect(){
 }
 $('midi').onclick=connect;
 let simulated=false,animation=0;
+let reference=null,layout=null;
 let tracker=null,verified=false,candidate=null,shift=0,checkAt=0,lastVideo=-1;
 const chest=()=>$('mountMode').value==='chest';
 const sample=document.createElement('canvas'),sampleCtx=sample.getContext('2d',{willReadFrequently:true});
@@ -146,7 +147,7 @@ function capture(){
  return gray;
 }
 function resetTrack(){
- tracker=null;verified=false;candidate=null;shift=0;lastVideo=-1;checkAt=0;
+ reference=null;tracker=null;verified=false;candidate=null;shift=0;lastVideo=-1;checkAt=0;
  $('span').hidden=!chest();$('simulate').hidden=!chest();
  status(chest()?'镜头朝下，中央 C 居中，低音在左。':'固定机位 · 请拍全 73 键');
 }
@@ -159,7 +160,7 @@ function scan(t){
  if(!plane||!prev||plane.some(([x,y],i)=>Math.hypot(x-prev[i][0],y-prev[i][1])>.04))return;
  const next=new Chest(gray,sample.width,sample.height,plane,whites.indexOf(hi)-whites.indexOf(lo)+1);
  if(next.quality(gray,next.origin)<4)return;
- tracker=chest()?next:null;verified=true;corners=plane;candidate=null;
+ reference=plane;tracker=chest()?next:null;verified=true;corners=plane;candidate=null;
  mapPlane();refresh();status('已识别 · 请核对中央 C');
  showRange();
 }
@@ -191,7 +192,7 @@ function track(t){
   const recovered=!verified&&tracker.wasLost;
   verified=true;corners=result.plane;mapPlane();
   if(recovered)msg('已找回琴键。确认绿色按键位置后，再点击播放。');
-  status((simulated?'模拟 · ':'')+'追踪中　'+result.score+'/6 区匹配　·　按中央 C 检查绿色高亮');
+  status((simulated?'模拟 · ':'')+(reference.seams?'键缝追踪　':'追踪中　')+result.score+'/6 区匹配　·　按中央 C 检查绿色高亮');
  }
  tracker.wasLost=!verified;
 }
@@ -206,8 +207,10 @@ function resize(){
 }
 function mapPlane(){
  const [lo,hi]=bounds(),left=whites.indexOf(lo),count=whites.indexOf(hi)-left+1;
- const plane=projector((corners||fallback).map(([x,y])=>[rect.x+x*rect.W,rect.y+y*rect.H]));
- project=(x,y)=>plane((43*x-left)/count,y);
+ const screen=(corners||fallback).map(([x,y])=>[rect.x+x*rect.W,rect.y+y*rect.H]);
+ layout=corners&&reference?keyboardProjection(reference,screen,count):null;
+ const plane=projector(screen);
+ project=layout?(x,y)=>layout.point(43*x-left,y):(x,y)=>plane((43*x-left)/count,y);
  scale=Math.max(4,Math.hypot(...project(.51,.6).map((n,i)=>n-project(.49,.6)[i]))/.86);
 }
 new ResizeObserver(resize).observe(cv);video.onloadedmetadata=resize;
@@ -317,7 +320,7 @@ function hand(side,i,lit){
   if(!f||f>10||Math.floor((f-1)/5)!==side)continue;
   const tip=5*((f-1)%5+1),x=center(n)/43;
   const originalZ=.5+data.getInt16(4+i*400+156*side+tip*6+4,true)/1360;
-  const at=project(x,black(n)?Math.min(.59,Math.max(.12,originalZ)):Math.min(.95,Math.max(.7,originalZ)));
+  const at=notePoint(n,black(n)?Math.min(.59,Math.max(.12,originalZ)):Math.min(.95,Math.max(.7,originalZ)));
   for(let axis=0;axis<2;axis++){
    const shift=at[axis]-p[tip][axis];
    p[tip-1][axis]+=shift*.57;p[tip-2][axis]+=shift*.2;p[tip][axis]=at[axis];
@@ -345,6 +348,10 @@ function hand(side,i,lit){
  }
  ctx.restore();
 }
+function notePoint(n,y){
+ const x=center(n);
+ return layout&&black(n)?layout.keyPoint(x-whites.indexOf(bounds()[0]),y):project(x/43,y);
+}
 function waterfall(){
  // Use the rear key edge as the strike line even on a tilted camera image.
  const start=indexAt(frame),horizon=2.4*fps;
@@ -358,7 +365,7 @@ function waterfall(){
   const g=groups[j],distance=(g.stop-frame)/horizon;
   const y=height*distance;
   ctx.globalAlpha=Math.min(1,(1-distance)*5);
-  const at=n=>{const [x,v]=project(center(n)/43,0);return [x,v-y]};
+  const at=n=>{const [x,v]=notePoint(n,0);return [x,v-y]};
   if(g.keys.length>1)path(g.keys.filter(n=>n>=lo&&n<=hi).map(at),null,'#ffd57b',j===start?2:1);
   for(const {n,end,f} of bars[j]){
    if(n<lo||n>hi)continue;
@@ -391,13 +398,13 @@ function draw(i){
   const b=black(n),x=center(n),dx=b?.225:.482,depth=b?.66:1;
   const f=finger(n,i),on=active.includes(n),wrong=practice&&error?.n===n&&performance.now()-error.t<450;
   const ink=wrong?'#ff473b':judge.held.has(n)?'#52ebad':on?f>10||!f?'#ffcd56':colors[f>5?1:0]:stream?(b?'#07182f44':'#dbf3ff17'):(b?'#142034':'#dee7f1');
-  path([pt(x-dx,0),pt(x+dx,0),pt(x+dx,depth),pt(x-dx,depth)],ink,stream?'#8de4f787':'#091522',1);
+  path(layout?.outline(x-whites.indexOf(lo),b)??[pt(x-dx,0),pt(x+dx,0),pt(x+dx,depth),pt(x-dx,depth)],ink,stream?'#8de4f787':'#091522',1);
   if(!b&&n%12===0)text(pitch(n),pt(x,.916),stream?'white':'#34516a',Math.max(10,scale*.37));
  }
  for(const n of active){
   if(n<lo||n>hi)continue;
   const f=finger(n,i);if(!f||f>10)continue;
-  const q=pt(center(n),0);q[1]-=scale*(black(n)?1.6:.68);
+  const q=notePoint(n,0);q[1]-=scale*(black(n)?1.6:.68);
   ctx.beginPath();ctx.arc(...q,scale*.54,0,7);ctx.fillStyle=colors[f>5?1:0];ctx.fill();
   text(String((f-1)%5+1),q,'#081626',scale*.72);
  }
