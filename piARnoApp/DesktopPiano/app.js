@@ -97,6 +97,8 @@ function refresh(){
  if(!corners||!port)endAudit();
  $('rotate').hidden=!stream||simulated;$('lower').hidden=$('higher').hidden=!corners||!chest();
  const [low,high]=bounds();
+ $('rangeState').textContent=stream&&corners?pitch(low)+' – '+pitch(high)+' · '+(high-low+1)+' 键':'';
+ $('align').textContent=needsCenter?'已回中央 C':'重新识别';
  $('lower').disabled=low-12<28;$('higher').disabled=high+12>100;
  $('a').textContent=segment.a===null?'A 起点':'A · 第 '+(segment.a+1)+' 组';
  $('b').textContent=segment.b===null?'B 终点':'B · 第 '+(segment.b+1)+' 组';
@@ -218,12 +220,14 @@ async function connect(){
  }catch{msg('请用 Edge 打开并允许 MIDI 访问，若端口忙，请先停止 Wi-Fi 转发。')}
 }
 $('midi').onclick=connect;
-let simulated=false,animation=0;
+let simulated=false,animation=0,savedSpan;
+let windowNotes=[48,72],nextPan=0,panAttempt=0,needsCenter=false;
+const autoRange=()=>chest()&&$('span').value==='auto';
 let reference=null,layout=null;
 let tracker=null,verified=false,candidate=null,shift=0,checkAt=0,lastVideo=-1;
 const chest=()=>$('mountMode').value==='chest';
 const sample=document.createElement('canvas'),sampleCtx=sample.getContext('2d',{willReadFrequently:true});
-const bounds=()=>chest()&&stream?$('span').value.split(',').map(n=>Number(n)+shift):[28,100];
+const bounds=()=>chest()&&stream?(autoRange()?windowNotes:$('span').value.split(',').map(Number)).map(n=>n+shift):[28,100];
 function status(t,warn=false){$('lock').textContent=t;$('lock').classList.toggle('warn',warn)}
 function capture(){
  const width=640,height=Math.round(width*video.videoHeight/video.videoWidth);
@@ -236,6 +240,7 @@ function capture(){
 }
 function resetTrack(){
  endAudit();clearReading();corrections=0;
+ windowNotes=[48,72];nextPan=0;panAttempt=0;needsCenter=false;
  reference=null;tracker=null;verified=false;candidate=null;shift=0;lastVideo=-1;checkAt=0;
  $('span').hidden=!chest();$('simulate').hidden=!chest();
  status(chest()?'镜头朝下，中央 C 居中，低音在左。':'固定机位 · 请拍全 73 键');
@@ -243,19 +248,44 @@ function resetTrack(){
 function scan(t){
  if(t-checkAt<135||video.currentTime===lastVideo)return;
  checkAt=t;lastVideo=video.currentTime;
- const gray=capture(),[lo,hi]=bounds();
- const plane=findKeyboard(gray,sample.width,sample.height,lo,hi),prev=candidate;
+ const gray=capture();
+ let [lo,hi]=bounds();
+ const prev=candidate;
+ let plane=null;
+ if(autoRange()){
+  plane=findKeyboard(gray,sample.width,sample.height,28,100);
+  if(plane){lo=28;hi=100}
+  else if(needsCenter){candidate=null;return}
+ }
+ plane??=findKeyboard(gray,sample.width,sample.height,lo,hi);
  candidate=plane;
  if(!plane||!prev||plane.some(([x,y],i)=>Math.hypot(x-prev[i][0],y-prev[i][1])>.04))return;
  const next=new Chest(gray,sample.width,sample.height,plane,whites.indexOf(hi)-whites.indexOf(lo)+1);
  if(next.quality(gray,next.origin)<4)return;
+ if(autoRange()){windowNotes=[lo,hi];shift=0;needsCenter=false}
  next.lastGood=t;reference=plane;tracker=chest()?next:null;verified=true;corners=plane;candidate=null;
  mapPlane();refresh();logTracking('定位');status('已识别 · 请核对中央 C');
  showRange();
 }
 function showRange(){
  const [lo,hi]=bounds();
+ if(autoRange())return msg('已定位 · 缓慢左右移动镜头，保留部分已识别琴键。首次使用可点「核对八度」。');
  msg('当前范围 '+pitch(lo)+' – '+pitch(hi)+'　连接钢琴后弹中央 C 核对绿色高亮。'+(chest()?'高亮偏左选低八度，偏右选高八度。':''));
+}
+function pan(t,gray,result){
+ if(!autoRange()||audit||result.partial||t<nextPan)return false;
+ nextPan=t+145;
+ const [lo,hi]=bounds();
+ const next=followRange(gray,sample.width,sample.height,reference,corners,lo,hi,panAttempt);
+ if(!next){panAttempt=1-panAttempt;return false}
+ if(next.lo===lo&&next.hi===hi)return false;
+ const count=whites.indexOf(next.hi)-whites.indexOf(next.lo)+1;
+ const fresh=new Chest(gray,sample.width,sample.height,next.plane,count);
+ if(fresh.quality(gray,fresh.origin)!==6)return false;
+ fresh.lastGood=t;tracker=fresh;reference=corners=next.plane;
+ windowNotes=[next.lo,next.hi];shift=0;panAttempt=0;
+ clearReading();nextCheck=t+450;mapPlane();refresh();logTracking('移动音区',6);
+ return true;
 }
 function track(t){
  if(!stream||video.readyState<2)return;
@@ -285,17 +315,18 @@ function track(t){
   if(playing)setPlay(false);
   verified=false;status('追踪丢失 · 已暂停，正在重新定位',true);
   if(tracker.lost>=10){
+   needsCenter=autoRange();
    tracker=null;corners=null;candidate=null;refresh();logTracking('重新搜索');
-   msg('请移开双手，回到原来的取景位置。识别后点击播放继续。');return;
+   msg(needsCenter?'请让中央 C 回到画面中间，再点上方「已回中央 C」。':'请移开双手，回到原来的取景位置。识别后点击播放继续。');return;
   }
  }else{
   tracker.lastGood=t;
   const recovered=!verified&&tracker.wasLost;
   verified=true;corners=result.plane;mapPlane();
-  try{recheck(t,gray,!result.partial&&result.score===6)}catch{clearReading()}
+  try{if(!pan(t,gray,result))recheck(t,gray,!result.partial&&result.score===6)}catch{clearReading()}
   logTracking(result.partial?'局部':'跟踪',result.score);
   if(recovered)msg('已找回琴键。确认绿色按键位置后，再点击播放。');
-  status(result.partial?'局部遮挡 · 可见琴键追踪中':(simulated?'模拟 · ':'')+(reference.seams?'键缝追踪　':'追踪中　')+result.score+'/6 区匹配　·　按中央 C 检查绿色高亮');
+  status(result.partial?'局部遮挡 · 可见琴键追踪中':(simulated?'模拟 · ':'')+(reference.seams?'键缝追踪　':'追踪中　')+result.score+'/6 区匹配'+(autoRange()?' · 镜头左右移动切换音区':' · 按中央 C 检查绿色高亮'));
  }
  tracker.wasLost=!verified;
 }
@@ -319,7 +350,7 @@ function mapPlane(){
 new ResizeObserver(resize).observe(cv);video.onloadedmetadata=resize;
 function stopCamera(){
  if(simulated){
-  cancelAnimationFrame(animation);simulated=false;
+  cancelAnimationFrame(animation);simulated=false;$('span').value=savedSpan;
   $('simulate').textContent='模拟晃动';$('span').disabled=$('mountMode').disabled=false;
   $('camera').textContent='开启摄像头';
  }
@@ -351,7 +382,7 @@ $('mountMode').onchange=$('span').onchange=()=>{
 $('simulate').onclick=async()=>{
  if(simulated){stopCamera();setPlay(false);msg('模拟已结束。点击开启摄像头试真琴。');return}
  setPlay(false);stopCamera();
- $('span').value='48,72';rotated=false;
+ savedSpan=$('span').value;$('span').value='48,72';rotated=false;
  const demo=document.createElement('canvas'),pen=demo.getContext('2d');
  demo.width=960;demo.height=540;
  const start=performance.now();
@@ -511,13 +542,16 @@ function draw(i){
  const target=practice&&!loopingUntil?groups[group]:null,wait=target&&frame>=target.stop;
  const active=practice?(wait?target.keys:[]):notes.filter(n=>finger(n,i));
  const lit=new Map(active.map(n=>[finger(n,i),n]));
- $('message').textContent=loopingUntil?'准备再弹一次':stream&&!corners?'自动识别中 · 请移开双手，露出琴键前沿':frame>=last?'本轮完成':wait?'请弹　'+active.map(pitch).join('  +  '):practice?'下一组　'+(target?.keys||[]).map(pitch).join('  +  '):active.length?active.map(pitch).join('　'):'月光　·　真人示范';
+ $('message').textContent=loopingUntil?'准备再弹一次':stream&&!corners?(needsCenter?'追踪中断 · 对准中央 C 后点「已回中央 C」':autoRange()?'中央 C 放在画面中间 · 露出两侧琴键和前沿':'自动识别中 · 请移开双手，露出琴键前沿'):frame>=last?'本轮完成':wait?'请弹　'+active.map(pitch).join('  +  '):practice?'下一组　'+(target?.keys||[]).map(pitch).join('  +  '):active.length?active.map(pitch).join('　'):'月光　·　真人示范';
  $('score').textContent=practice?'完成 '+correct+' 组　错键 '+misses+' 次':'';
  if(stream&&!corners)return;
  if(tracker&&!verified){$('message').textContent='定位中 · 暂时隐藏提示';return}
  const [lo,hi]=bounds();
- const expected=target?.keys||active;
- if(expected.some(n=>n<lo||n>hi))$('message').textContent+='　'+(expected.some(n=>n<lo)?'← 低音在框外 ':'')+(expected.some(n=>n>hi)?'高音在框外 →':'');
+ const upcoming=groups[practice?group:indexAt(frame)];
+ const previewGroup=upcoming&&upcoming.stop-frame<fps*1.4&&(segment.b===null||upcoming.stop<=groups[segment.b].stop);
+ const expected=audit||loopingUntil?[]:[...active,...(previewGroup?upcoming.keys:[])];
+ if(expected.some(n=>n<lo))$('message').textContent+='　← '+pitch(Math.min(...expected))+' 往左';
+ if(expected.some(n=>n>hi))$('message').textContent+='　往右 '+pitch(Math.max(...expected))+' →';
  ctx.save();ctx.beginPath();ctx.rect(rect.x,rect.y,rect.W,rect.H);ctx.clip();
  const preview=!audit&&!loopingUntil&&$('falls').checked?waterfall():null;
  const pt=(x,y)=>project(x/43,y);

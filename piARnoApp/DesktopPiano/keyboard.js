@@ -1,6 +1,6 @@
 // Detect the repeating 2+3 black-key pattern. Coordinates are relative to the
 // selected white keys, independent of the number of off-screen octaves.
-function findKeyboard(gray,w,h,low,high){
+function findKeyboard(gray,w,h,low,high,expectedX=.5){
  const count=whites.indexOf(high)-whites.indexOf(low)+1;
  const pattern=notes.filter(n=>n>low&&n<high&&black(n)).map(n=>center(n)-whites.indexOf(low));
  const median=v=>v.sort((a,b)=>a-b)[v.length>>1];
@@ -27,7 +27,7 @@ function findKeyboard(gray,w,h,low,high){
    if(gap<7||gap*count<w*.33||row.some(p=>p.size<gap*.29||p.size>gap*.8))continue;
    const steps=row.slice(1).map((p,i)=>(p.x-row[i].x)/(pattern[i+1]-pattern[i])/gap);
    if(steps.some(k=>k<.72||k>1.29))continue;
-   const dist=Math.abs((row[0].x+row.at(-1).x)/2-w/2)/w;
+   const dist=Math.abs((row[0].x+row.at(-1).x)/2-w*expectedX)/w;
    candidates.push({row,y,threshold,gap,cost:dist+steps.reduce((a,k)=>a+Math.abs(k-1),0)/steps.length+Math.abs(y/h-.56)*.05});
   }
  }
@@ -219,4 +219,42 @@ function octaveCheck(targets,played,lo,hi){
  const delta=played[0]-targets[0];
  if(delta%12||lo+delta<28||hi+delta>100||played.some((n,i)=>n-targets[i]!==delta))return null;
  return delta;
+}
+
+// A moving window in absolute P-121 white-key coordinates. Keep the previous
+// octave by matching the same physical black keys in the overlap.
+function followRange(gray,w,h,ref,pose,lo,hi,attempt=0){
+ const left=whites.indexOf(lo),right=whites.indexOf(hi),count=right-left+1;
+ const plane=projector(pose);
+ const at=(k,y)=>plane((k-left)/count,y);
+ const safe=k=>[0,1].every(y=>{
+  const [x,v]=at(k,y);return x>=.004&&x<=.996&&v>=0&&v<=1;
+ });
+ let a=left,b=right+1;
+ while(a>0&&safe(a-1))a--;
+ while(b<43&&safe(b+1))b++;
+ while(a<b&&!safe(a))a++;
+ while(b>a&&!safe(b))b--;
+ if(a===left&&b===right+1)return null;
+ // Retry an inner strip if perspective or partial edge crops spoiled a fit.
+ if(attempt&&b-a>14){
+  if(a>0)a++;
+  if(b<43)b--;
+ }
+ if(b-a<10||Math.min(right+1,b)-Math.max(left,a)<7)return null;
+ const x=(at(a,.4)[0]+at(b,.4)[0])/2;
+ const next=findKeyboard(gray,w,h,whites[a],whites[b-1],x);
+ if(!next||next.keys.size<5)return null;
+ const old=keyboardProjection(ref,pose,count);
+ const gap=(pose[1][0]-pose[0][0])/count;
+ let shared=0,good=0;
+ for(const [k,key] of next.keys){
+  const j=a+k-left;
+  if(!ref.keys.has(j))continue;
+  const [u,v]=old.keyPoint(j,.66);
+  shared++;
+  if(Math.hypot(u-key.tip[0],(v-key.tip[1])*h/w)<gap*.34)good++;
+ }
+ if(good<4||good<shared*.8)return null;
+ return {plane:next,lo:whites[a],hi:whites[b-1]};
 }

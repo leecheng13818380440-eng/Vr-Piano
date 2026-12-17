@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob:; connect-src 'none'">
-<title>piARno · 透视追踪</title>
+<title>piARno · 全琴跟随</title>
 <style>
 *{box-sizing:border-box}body{background:#0c121b;color:#edf5ff;margin:0;font:16px "Microsoft YaHei UI",sans-serif}main{width:min(96%,1550px);margin:auto;padding:18px 0}
 header,footer,.line,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,footer{justify-content:space-between}h1{font-size:23px;margin:0}small,#time{font-size:14px;color:#a7b8cd}button,select{font:inherit;color:#ddecff;padding:10px 16px;border-radius:11px;background:#202e41;border:1px solid #34435b;cursor:pointer}button:hover{border-color:#7ef1cf}button:disabled{opacity:.45;cursor:default}button.on,#play{background:#7af1d3;color:#062c32;font-weight:700;border-color:transparent}button.live{color:#7af1d3}select{max-width:235px}
@@ -35,8 +35,8 @@ main:fullscreen #tip,main:fullscreen details{display:none}
 </style><main>
 <header><div><h1><b>piARno</b>月光　<small>德彪西 · 真人双手</small></h1></div>
 <nav><button id="camera">开启摄像头</button><select id="devices" hidden aria-label="视频设备"></select><button id="rotate" hidden>旋转 180°</button><button id="align" disabled>重新识别</button><button id="lower" hidden>低八度</button><button id="higher" hidden>高八度</button><button id="midi">连接钢琴</button><button id="wide">全屏</button></nav></header>
-<div class="line" id="mount"><select id="mountMode" aria-label="机位"><option value="chest">胸戴追踪 · 测试</option><option value="fixed">固定机位</option></select><select id="span" aria-label="拍摄范围"><option value="48,72">中间两组　C3 – C5</option><option value="48,84">中间三组　C3 – C6</option><option value="36,84">中间四组　C2 – C6</option><option value="28,100">全部 73 键</option></select><button id="simulate">模拟晃动</button><button id="verify" hidden>核对八度</button><button id="sweep" hidden>逐键核对</button><strong id="lock">镜头向下，低音在左。拍清中央 C 两侧各一组琴键。</strong></div>
-<div id="checks"><span id="camState">1　摄像头未开启</span><span id="planeState">2　虚拟键盘</span><span id="portState">3　等待钢琴</span><span id="accuracy" role="status"></span><strong id="lastNote">按键检测　—</strong></div>
+<div class="line" id="mount"><select id="mountMode" aria-label="机位"><option value="chest">胸戴追踪 · 测试</option><option value="fixed">固定机位</option></select><select id="span" aria-label="拍摄范围"><option value="auto">自动跟随 · 73 键</option><option value="48,72">中间两组　C3 – C5</option><option value="48,84">中间三组　C3 – C6</option><option value="36,84">中间四组　C2 – C6</option><option value="28,100">全部 73 键</option></select><button id="simulate">模拟晃动</button><button id="verify" hidden>核对八度</button><button id="sweep" hidden>逐键核对</button><strong id="lock">镜头向下，低音在左。拍清中央 C 两侧各一组琴键。</strong></div>
+<div id="checks"><span id="camState">1　摄像头未开启</span><span id="planeState">2　虚拟键盘</span><span id="rangeState"></span><span id="portState">3　等待钢琴</span><span id="accuracy" role="status"></span><strong id="lastNote">按键检测　—</strong></div>
 <section id="stage"><video id="video" muted autoplay playsinline></video><canvas id="c"></canvas><div id="message"></div></section>
 <div class="line" id="timeline"><span id="time"></span><input id="seek" type="range" min="0" max="16308" value="0" aria-label="演奏位置"><button id="a">A 起点</button><button id="b" disabled>B 终点</button><button id="clear" disabled>清除循环</button></div>
 <footer><nav><button id="play">▶ 播放</button><button id="reset">从头开始</button><button id="demo" class="on">示范</button><button id="practice">跟练</button><label>速度 <input type="range" min="20" max="100" value="50" id="speed"><output id="rate">50%</output></label></nav>
