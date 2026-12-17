@@ -1,4 +1,5 @@
 #pragma once
+#include "MusicSymbols.h"
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -16,10 +17,24 @@ struct Note {
 };
 struct Timeline {
     std::vector<Note> notes;
+    struct Bar {
+        double start,end;
+        int top,bottom;
+        std::vector<double> ticks;
+        double units() const {return top*16./bottom;}
+        double grid(double t) const {
+            if(ticks.empty())return (t-start)/(end-start)*units();
+            auto it=std::upper_bound(ticks.begin(),ticks.end(),t);
+            int i=std::clamp(int(it-ticks.begin())-1,0,int(ticks.size())-2);
+            return i+(t-ticks[i])/(ticks[i+1]-ticks[i]);
+        }
+    };
+    std::vector<Bar> bars;
+    bool twoFlats=false;
     double length=0;
     double beat=.5,origin=0;
     double bpm() const {return 60./beat;}
-    void clear() {notes.clear(); length=origin=0;beat=.5;}
+    void clear() {twoFlats=false;bars.clear();notes.clear(); length=origin=0;beat=.5;}
     // A practice pulse, not a claim about the published metre or tempo.
     void estimate() {
         if(notes.empty())return;
@@ -60,6 +75,19 @@ struct Timeline {
         }
         length=clip.frames.size()/Clip::fps;
         estimate();
+    }
+    template<class Grid> void meter(const Grid& grid){
+        bars.clear();
+        for(size_t i=0;i+1<grid.size();){
+            const auto& pulse=grid[i];
+            auto end=std::min(grid.size()-1,i+size_t(pulse.numerator*16/pulse.denominator));
+            if(end<=i) break;
+            Bar bar{pulse.time,grid[end].time,pulse.numerator,pulse.denominator,{}};
+            for(size_t j=i;j<=end;++j)bar.ticks.push_back(grid[j].time);
+            bars.push_back(std::move(bar));
+            i=end;
+        }
+        if(!bars.empty()){origin=bars.front().start;beat=4*(grid[1].time-origin);}
     }
 };
 using Ink=std::array<uint8_t,4>;
@@ -173,14 +201,20 @@ struct Drawing {
         for(size_t i=1;i<p.size();++i)
             line(x+p[i-1][0],y+p[i-1][1],x+p[i][0],y+p[i][1],w,dark);
     }
-    void clefs() {
-        path(-353,32,{{-4,-8},{-8,-3},{-7,3},{-2,7},{5,6},{10,1},{10,-6},{5,-12},
-            {-3,-14},{-12,-10},{-15,-3},{-14,6},{-8,14},{4,24},{8,32},{7,39},{4,42},
-            {0,37},{-2,30},{-1,20},{6,-21},{5,-26},{1,-29},{-5,-28},{-7,-25}},3.3f);
-        oval(-359,8,3.6f,3.6f,dark);
-        path(-354,-22,{{-10,0},{-8,6},{-3,10},{4,10},{9,6},{10,0},{8,-8},{3,-15},{-4,-20},{-12,-24}},3.8f);
-        oval(-363,-23,4.7f,4.7f,dark);
-        for(int i:{-1,1}) oval(-337,-22+i*5,2,2,dark);
+    void glyph(int code,float x,float y,float size,Ink c=dark){
+        auto g=notation::symbol(code);
+        size_t start=vertices.size()/3;
+        if(start+g.points>=65535)return;
+        for(int i=0;i<g.points;i++)point(x+size*g.xy[2*i],y+size*g.xy[2*i+1],c);
+        for(int j=0;j<g.count;j++)indices.push_back(uint16_t(start+g.tri[j]));
+    }
+    void digit(int value,float x,float y,float height,Ink ink=dark){
+        if(value>=10)digit(value/10,x-height*.91f,y,height,ink);
+        glyph(0xE080+value%10,x-height*(value%10==1?.33f:.44f),y,height/500,ink);
+    }
+    void clefs(){
+        glyph(0xE050,-372,32,.04f);
+        glyph(0xE062,-372,-22,.04f);
     }
     void blendSlider(int percent,bool active) {
         const float x=116+1.56f*std::clamp(percent,0,100);
@@ -205,79 +239,187 @@ struct Drawing {
         for(int j=0;j<4;j++)if(bits&(j==0?32:j==1?2:j==2?16:4))
             box(x+(j%2?1:-1)*w,y+(j<2?1:-1)*h*.25f,h*.14f,h*.5f,ink);
     }
+    // One system, two measures. All voices share the same beat-to-x mapping.
     void staff(const Timeline& song,double now) {
         clear();
-        Window win(now);
         slate(810,350,25);
-        z=1;glass(0,0,790,271,16,{253,254,255,255},{224,237,249,255},{255,255,255,255},1.4f);
+        z=1;card(0,0,790,271,16,{255,253,247,255});
         z=2;
-        for(int base:{-52,22}) for(int j=0;j<5;++j) box(0,base+10*j,762,1.25f,rule);
-        box(-381,5,1.8f,114,dark);
+        const Ink print{24,30,40,255}, faint{83,93,108,255};
+        for(int base:{-52,22}) for(int j=0;j<5;++j) box(-2,base+10*j,750,1.05f,faint);
+        box(-377,5,1.8f,114,print);
+        for(int sign:{1,-1}) {
+            float y=5;
+            for(int j=1;j<=20;++j){
+                float t=j/20.f;
+                float x=-389+8*t+4*std::sin(t*6.283185f);
+                float prev=t-.05f;
+                line(-389+8*prev+4*std::sin(prev*6.283185f),y,x,5+sign*57*t,
+                     1.4f+2.8f*std::abs(std::sin(6.283185f*t)),print);
+                y=5+sign*57*t;
+            }
+        }
         clefs();
-        const double bar=4*song.beat;
-        int measure=std::max(0,int(std::floor((now-song.origin+1e-8)/bar)));
-        int first=measure-measure%2;
-        double begin=song.origin+first*bar;
-        auto pageX=[&](double t){return -292.f+float((t-begin)/bar)*326.f;};
-        for(int i=0;i<2;i++){
-            float x=-302+326*i;
-            box(x,5,1.8f,114,rule);
-            number(first+i+1,x+18,125,9,rule);
-            for(int j=1;j<4;j++) box(x+10+j*81.5f,5,1,9,{147,169,184,255});
+        const bool exact=!song.bars.empty();
+        int first=0;
+        if(exact){
+            while(first+1<int(song.bars.size()) && now>=song.bars[first].end) ++first;
+        }else first=std::max(0,int(std::floor((now-song.origin)/(4*song.beat))));
+        const int system=first-first%2;
+        const bool wide=exact && (song.bars[system].units()>16 ||
+            (system+1<int(song.bars.size()) && song.bars[system+1].units()>16));
+        if(!wide) first=system;
+        if(song.twoFlats){
+            for(float y:{42.f,-42.f}){
+                glyph(0xE260,-341,y,.038f);
+                glyph(0xE260,-331,y+15,.038f);
+            }
         }
-        box(365,5,1.8f,114,rule);
-        float cursor=std::clamp(pageX(now),-300.f,361.f);
-        box(cursor,0,14,263,{155,140,255,112});
-        z=3;box(cursor,0,2.6f,263,{104,65,225,255});
-        oval(cursor,129,5,5,{104,65,225,255});
+        auto signature=[&](float x,int top,int bottom){
+            for(int y:{-32,42}){
+                digit(top,x+(top>=10?7:0),y+10,17,print);
+                digit(bottom,x,y-10,17,print);
+            }
+        };
+        auto rest=[&](float x,float y,int units){
+            glyph(units>=16?0xE4E3:units>=8?0xE4E4:units>=4?0xE4E5:units>=2?0xE4E6:0xE4E7,
+                  x-5,y+(units>=16?10:0),.038f,print);
+        };
+        struct Chord {
+            int slot,len=1,flags=0;
+            float x,lo=200,hi=-200;
+            std::vector<const Note*> notes;
+        };
+        float cursor=-270;
+        for(int column=0;column<(wide?1:2);++column){
+            const int index=first+column;
+            if(exact && index>=int(song.bars.size())) break;
+            double start=song.origin+index*4*song.beat;
+            Timeline::Bar estimated{start,start+4*song.beat,4,4,{}};
+            const auto& bar=exact?song.bars[index]:estimated;
+            const int units=int(bar.units());
+            float left=-318+column*346.f,right=wide?374:left+346;
+            bool changed=column==0 || (exact && (bar.top!=song.bars[index-1].top || bar.bottom!=song.bars[index-1].bottom));
+            if(changed) signature(left+12,bar.top,bar.bottom);
+            float x0=left+(changed?45:18),dx=(right-x0-4)/units;
+            auto xAt=[&](double unit){return x0+dx*float(unit);};
+            z=2;
+            box(right,5,1.6f,114,print);
+            if(exact && index+1==int(song.bars.size()))box(right-5,5,3.5f,114,print);
+            digit(index+1,left+20,119,11,faint);
+            if(!column || now>=bar.start)cursor=xAt(std::clamp(bar.grid(now),0.,double(units)));
+            for(int staffId:{0,1}){
+                const float base=staffId?22:-52;
+                std::vector<Chord> chords;
+                auto degreeOf=[&](int midi){
+                    return step(midi)+(song.twoFlats && (midi%12==3 || midi%12==10));
+                };
+                for(const auto& n:song.notes){
+                    if(n.end<=bar.start+.02 || n.start>=bar.end-.003)continue;
+                    const bool upper=n.side==0?n.midi>70:n.side==1?n.midi>=53:n.midi>=60;
+                    if(upper!=bool(staffId))continue;
+                    int slot=std::clamp(int(std::round(bar.grid(n.start))),0,units-1);
+                    if(chords.empty() || chords.back().slot!=slot){
+                        Chord chord{};chord.slot=slot;chord.x=xAt(slot);
+                        chords.push_back(chord);
+                    }
+                    auto& chord=chords.back();
+                    float y=base+5*(degreeOf(n.midi)+(staffId?-2:10));
+                    chord.lo=std::min(chord.lo,y);chord.hi=std::max(chord.hi,y);
+                    chord.notes.push_back(&n);
+                    chord.len=std::max(chord.len,int(std::lround(bar.grid(n.end+(exact?.095:0))-slot)));
+                }
+                if(chords.empty()){rest((x0+right)*.5f,base+20,16);continue;}
+                auto gap=[&](int a,int b){
+                    while(a<b){
+                        int span=b-a>=16?16:b-a>=8?8:b-a>=4?4:b-a>=2?2:1;
+                        rest(xAt(a),base+20,span);
+                        a+=span;
+                    }
+                };
+                gap(0,chords.front().slot);
+                for(size_t i=0;i<chords.size();++i){
+                    auto& c=chords[i];
+                    int next=i+1<chords.size()?chords[i+1].slot:units;
+                    int span=next-c.slot;
+                    int length=std::clamp(c.len,1,span);
+                    if(!exact && span-length<=1 && span<=4) length=span;
+                    for(int v:{16,12,8,6,4,3,2,1}) if(length>=v){c.len=v;break;}
+                    c.flags=c.len==1?2:c.len<=3?1:0;
+                    gap(c.slot+c.len,next);
+                }
+                const int pulse=bar.bottom==8 && bar.top%3==0?6:4;
+                std::array<int,80> altered{};
+                if(song.twoFlats)for(int k=0;k<80;++k)if(k%7==6 || k%7==2)altered[k]=-1;
+                for(size_t i=0;i<chords.size();){
+                    size_t end=i+1;
+                    while(end<chords.size() && chords[end-1].flags && chords[end].flags &&
+                          chords[end].slot/pulse==chords[i].slot/pulse &&
+                          chords[end-1].slot+chords[end-1].len==chords[end].slot)++end;
+                    float lo=200,hi=-200;
+                    for(size_t j=i;j<end;j++){
+                        lo=std::min(lo,chords[j].lo);hi=std::max(hi,chords[j].hi);
+                    }
+                    float dir=(lo+hi)*.5f<base+20?1.f:-1.f;
+                    float beam=dir>0?hi+29:lo-29;
+                    for(size_t j=i;j<end;j++){
+                        auto& c=chords[j];
+                        float stem=c.x+dir*5.4f;
+                        z=4;
+                        if(c.len<16)line(stem,dir>0?c.lo:c.hi,stem,beam,1.7f,print);
+                        if(end==i+1 && c.flags)glyph(0xE240+(dir<0)+2*(c.flags-1),stem-.8f,beam,.037f,print);
+                        for(int level=0;end!=i+1 && level<c.flags;++level){
+                            float top=beam-dir*7*level;
+                            if(j+1<end && chords[j+1].flags>level)
+                                line(stem,top,chords[j+1].x+dir*5.4f,top,4.5f,print);
+                            else if(j==i || chords[j-1].flags<=level)
+                                line(stem,top,stem+(j==i?8:-8),top,4.5f,print);
+                        }
+                        int lane=0,previous=-100;
+                        for(auto n:c.notes){
+                            const int degree=degreeOf(n->midi);
+                            int pos=degree+(staffId?-2:10);
+                            float y=base+5*pos,x=c.x;
+                            if(degree-previous==1)x+=dir*10;
+                            previous=degree;
+                            for(int k=-2;k>=pos;k-=2)box(x,base+5*k,18,1.4f,print);
+                            for(int k=10;k<=pos;k+=2)box(x,base+5*k,18,1.4f,print);
+                            int delta=degree!=step(n->midi)?-1:sharp(n->midi)?1:0;
+                            if(altered[degree+35]!=delta){
+                                glyph(0xE261+delta,x-16,y,.034f,print);
+                                altered[degree+35]=delta;
+                            }
+                            auto tie=[&](float a,float b){
+                                float last=y-dir*7;
+                                for(int u=1;u<=10;++u){
+                                    float t=u*.1f,v=y-dir*(7+16*t*(1-t));
+                                    line(a+(b-a)*(u-1)*.1f,last,a+(b-a)*t,v,1.3f,print);
+                                    last=v;
+                                }
+                            };
+                            if(n->start<bar.start-.003)tie(x-15,x);
+                            if(n->end>bar.end+.02)tie(x,right-1);
+                            if(c.len==3 || c.len==6 || c.len==12)
+                                oval(x+9,y+(pos%2==0?4:0),1.8f,1.8f,print);
+                            bool active=n->start<=now && now<n->end;
+                            z=5;
+                            if(active)oval(x,y,9,7.4f,accent(n->side));
+                            z=6;glyph(c.len>=16?0xE0A2:c.len>=8?0xE0A3:0xE0A4,x-(c.len>=16?8.4f:5.9f),y,.04f,print);
+                            if(n->finger && lane<3 && n->start>=bar.start-.003){
+                                float fy=staffId?std::max(83.f,std::max(c.hi,beam)+14):std::min(-73.f,std::min(c.lo,beam)-13);
+                                digit(n->finger,c.x,std::clamp(fy+(staffId?1:-1)*lane*12,-118.f,116.f),9.6f,print);
+                                ++lane;
+                            }
+                        }
+                    }
+                    i=end;
+                }
+            }
+        }
+        z=3;box(cursor,0,11,256,{154,131,255,94});
+        box(cursor,0,2.2f,256,{104,65,225,210});
         float progress=float(std::clamp(now/std::max(.001,song.length),0.,1.));
-        box(0,-133,766,3,{188,208,218,255});
         box(-383+383*progress,-133,766*progress,3,{0,150,142,255});
-        // At a page turn a still-sounding note stays at the cursor.
-        float labelEnd[2][3]={{-400,-400,-400},{-400,-400,-400}};
-        for(int pass=0;pass<2;++pass) for(const auto& n:song.notes) {
-            const bool on=win.active(n);
-            if(on!=bool(pass)) continue;
-            if(n.start>=begin+2*bar-1e-8 || (!on && n.start<begin-1e-8))continue;
-            float x=pageX(std::max(begin,n.start));
-            x=std::min(x,366.f);
-            if(n.finger>0 && n.finger<=5){
-                int hand=n.side==0?0:1;
-                for(int lane=0;lane<3;lane++)if(x-labelEnd[hand][lane]>=12){
-                    number(n.finger,x,(hand?1.f:-1.f)*(86+lane*14),10,
-                           hand?Ink{14,95,158,255}:Ink{164,44,94,255});
-                    labelEnd[hand][lane]=x;
-                    break;
-                }
-            }
-            int d=step(n.midi);
-            bool upper=n.midi>=60;
-            int pos=upper?d-2:d+10;
-            float base=upper?22:-52,y=base+5*pos;
-            z=on?6:4;
-            Ink ink=on?dark:n.end<=now?Ink{138,158,173,255}:dark;
-            for(int k=-2;k>=pos;k-=2) box(x,base+5*k,20,1.5f,ink);
-            for(int k=10;k<=pos;k+=2) box(x,base+5*k,20,1.5f,ink);
-            float dir=pos<4?1:-1;
-            const double beats=(n.end-n.start)/song.beat;
-            float stem=x+dir*5,tip=y+dir*24;
-            if(beats<3.5)line(stem,y,stem,tip,1.9f,ink);
-            for(int f=0;f<(beats<.36?2:beats<.75?1:0);f++){
-                float top=tip-dir*6*f;
-                line(stem,top,stem+7,top-dir*5,2.3f,ink);
-                line(stem+7,top-dir*5,stem+8,top-dir*9,1.6f,ink);
-            }
-            if(sharp(n.midi)) {
-                for(int j:{-1,1}) {
-                    box(x-14+j*2.4f,y,1.5f,17,ink);
-                    line(x-19,y+j*3-1,x-9,y+j*3+1,2,ink);
-                }
-            }
-            if(on) oval(x,y,10,8,accent(n.side));
-            z+=1;
-            oval(x,y,6.3f,4.6f,ink,.23f);
-            if(beats>=1.5)oval(x,y,3.9f,2.2f,paper,.23f);
-        }
     }
     static constexpr float runway=330, horizon=2.4f;
     void compact(bool slider,int percent,bool adjusting) {

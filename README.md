@@ -21,6 +21,13 @@
 
 ## 接手进度
 
+### V1.80.0-Chinese（112）练习谱、连续演奏与错段循环
+
+- 2026-12-17。名曲研习、真人课以及普通适配课跟弹时暂停，点左上角「严格跟弹 / 连续演奏」切换。默认严格，连续按当前速度推进，记录错键与漏音，MIDI 离线或暂停时冻结。连续与分段不写正式通关或覆盖原有严格进度。节奏专项、独立弹和手型校准沿用专用流程。
+- 暂停进度条标出错位，点「练错段」按前后各两组自动取 A–B，继续后循环。可选「下一错段」，也可手动拖动定位后设 A 和 B。「清除」解除循环。按曲目及分手、课程区分本机记录，新一轮第一次出错时替换上次错位。结算页可直接练错段。
+- 大谱表改用 [Bravura](https://github.com/steinbergmedia/bravura) 符号，含谱号、休止符、还原记号、附点、符梁、跨小节延音提示和指法。用 fonttools、mapbox-earcut、numpy 运行 `python piARnoApp/MidiTests/BakeSymbols.py Bravura.otf piARnoApp/XrSamples/XrPassthrough/Src/MusicSymbols.h`，随包提供 OFL。按下节命令重烘焙 mariage.bin 以包含 MIDI 拍号及变速网格，旧文件不兼容。《梦中的婚礼》采用两降号和 51 小节时间表。无节拍数据的曲目标注估算节拍，使用四拍练习分组。时值与声部仍经量化，未恢复原版乐句线、力度或踏板。
+- FlowTest 验证连续及严格、断连、按停、和弦、存读错位、循环边界、51 小节和 791 组全漏。PracticeDock、PerformanceScore、MoonPractice、GhostLesson、Repertoire、Menu、GlassMenu 通过。仅打包，依用户要求暂不安装。下一步在 Quest 2 验证双手快速段读谱、实际输入延迟和错段跳转。
+
 ### V1.79.0-Chinese（111）名曲研习加入《梦中的婚礼》
 
 - 2026-12-16。首项为《梦中的婚礼》全曲，约 3 分 18 秒。使用 [A5 音乐网第二版双谱表 MIDI](https://www.a5mic.com/piano/work/x__%E6%A2%A6%E4%B8%AD%E7%9A%84%E5%A9%9A%E7%A4%BC/)，按声部分手并估算指法。示范为模拟动作，未使用真人动捕。沿用分手、双手、重练和独立续练，原曲目存档路径不变。

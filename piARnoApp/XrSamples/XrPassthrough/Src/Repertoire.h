@@ -64,10 +64,19 @@ inline bool readPart(const unsigned char*& data,moon::Shape (&seq)[N],int& attac
 }
 inline bool wedding(PianoLeap& clip,const void* data,size_t length){
     moon::Shape left[511]{},right[651]{};
-    if(!data || length!=4+9*(std::size(left)+std::size(right)) || std::memcmp(data,"MAD1",4)) return false;
+    if(!data || length!=4+1021*6+9*(std::size(left)+std::size(right)) || std::memcmp(data,"MAD1",4)) return false;
     auto p=static_cast<const unsigned char*>(data)+4;
     int attacks=0;
     if(!readPart(p,left,attacks) || !readPart(p,right,attacks) || attacks!=list[weddingIndex].attacks) return false;
+    std::vector<PianoLeap::Pulse> grid;
+    for(int i=0;i<=1020;++i,p+=6){
+        uint32_t ms;
+        std::memcpy(&ms,p,4);
+        if(!p[4] || p[4]>12 || (p[5]!=4 && p[5]!=8) || ms>199000 ||
+           (i && ms*.001<=grid.back().time)) return false;
+        grid.push_back({ms*.001,p[4],p[5]});
+    }
+    clip.sixteenths=std::move(grid);
     // A held octave must free its lower key before the other hand plays it.
     auto transfer=[](auto& part,const auto& other){
         size_t j=0;

@@ -335,6 +335,7 @@ public:
         elapsed_ = 0;
         step_ = 0;
         last_ = {};
+        flowHit=false;skipped=0;
         summary_ = {};
         missedStep_ = retried_ = false;
         trace_.clear();
@@ -361,6 +362,7 @@ public:
         trace_.clear();summary_={};last_={};missedStep_=retried_=false;
         drillBegin_=drillEnd_=0;
         trouble_.clear();
+        flowHit=false;skipped=0;
         phase_=mode;step_=index;elapsed_=0;
         travel_=restart?scoreLead():0.;
     }
@@ -484,6 +486,29 @@ public:
     }
 
     // Returns a freshly scored attempt for logging. The visible result persists until the next one.
+    // Continuous MIDI practice grades pitch, independent of optical finger evidence.
+    bool flowHit=false;
+    int skipped=0;
+    template<class Mark>
+    void playThrough(const Input& input,Mark mark) {
+        if(!input.ready || !input.midiOnline || input.reset || phase_!=Phase::Follow || fit) return;
+        travel_-=std::clamp(input.delta,0.,.1);
+        if(travel_<=-std::min(.15,duration()/2)) {
+            if(!flowHit){++skipped;mark(int(step_));}
+            travel_+=duration();
+            flowHit=missedStep_=retried_=false;
+            if(++step_==endShown()){phase_=Phase::Complete;clearInput();return;}
+        }
+        for(auto e:input.changes) if(e.down) {
+            if(!flowHit && e.note==currentNote().midi && travel_<=.15) {
+                flowHit=true;
+                if(!missedStep_) ++summary_.firstCorrect;
+            } else {
+                mark(int(step_));
+                report(Verdict::WrongKey,e.note,0,Evidence::Midi);
+            }
+        }
+    }
     std::optional<Result> update(const Input& input) {
         trace_.clear();
         rhythm.click=false;

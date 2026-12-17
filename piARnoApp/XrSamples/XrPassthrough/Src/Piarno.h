@@ -294,7 +294,7 @@ private:
     std::string calibrationError;
     bool helpOpen = false;
     bool savedSize = false;
-    bool showStaff = false;
+    bool showStaff = true;
     int keyVisibility = 2;
     std::string settingsPath;
     bool strictPractice=false;

@@ -50,6 +50,11 @@ int main(int argc,char** argv) {
                 assert(!repertoire::decode(clip,i,bytes.data(),bytes.size()-1));
                 assert(repertoire::decode(clip,i,bytes.data(),bytes.size()));
             }
+            if(i==repertoire::weddingIndex){
+                assert(clip.sixteenths.size()==1021);
+                assert(clip.sixteenths[32].numerator==3);
+                assert(clip.sixteenths[44].denominator==8);
+            }
             assert(int(clip.frames.size())==work.frames);
             assert(clip.frames.front().keys.none() && clip.frames.back().keys.none());
             int attacks=0;

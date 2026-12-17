@@ -3,12 +3,52 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <vector>
+#include <fstream>
+#include <string>
 #include "OVR_Math.h"
 
 namespace practice {
 struct Dock {
     using Tip=std::optional<OVR::Vector3f>;
-    enum Action {None,Track,Previous,Start,End,Clear,Speed,Next,Resume,Slower,Faster};
+    enum Action {None,Track,Previous,Start,End,Clear,Speed,Next,Resume,Slower,Faster,Mode,Errors};
+    bool flow=false, freestyle=false;
+    std::vector<int> errors;
+    size_t selected=0;
+    std::string path;
+    int total=0;
+    // Keep last run's positions available until this run produces a new list.
+    std::vector<int> saved;
+    const std::vector<int>& marks() const {return errors.empty()?saved:errors;}
+    void bind(const std::string& file,int count) {
+        if(file.empty() || count<=0 || !path.empty())return;
+        path=file;total=count;
+        std::ifstream in(path);
+        int size,group;
+        if(!(in>>size) || count!=size)return;
+        while(in>>group && saved.size()<size_t(count))
+            if(group>=0 && group<count)saved.push_back(group);
+        std::sort(saved.begin(),saved.end());
+        saved.erase(std::unique(saved.begin(),saved.end()),saved.end());
+    }
+    void record(int group) {
+        if(group<0 || (total && group>=total) || looping())return;
+        auto it=std::lower_bound(errors.begin(),errors.end(),group);
+        if(it!=errors.end() && *it==group)return;
+        if(!path.empty()){
+            std::ofstream out(path,errors.empty()?std::ios::trunc:std::ios::app);
+            if(errors.empty())out<<total<<" ";
+            out<<group<<" ";
+        }
+        errors.insert(it,group);
+    }
+    int drill(int count) {
+        if(marks().empty() || count<=0) return -1;
+        int index=marks()[selected++%marks().size()];
+        a=std::max(0,index-2);b=std::min(count-1,index+2);
+        rounds=0;segment=true;
+        return a;
+    }
     int a=-1,b=-1,hover=None,held=None,owner=-1;
     bool segment=false,armed=false;
     float x=0,y=0;
@@ -47,7 +87,7 @@ struct Dock {
         if(held && z>practice::TouchDepth::lift) {release();return true;}
         return false;
     }
-    Action tick(Tip left,Tip right,bool trackOnly=false,bool tempo=false) {
+    Action tick(Tip left,Tip right,bool trackOnly=false,bool tempo=false,bool follow=false) {
         auto inside=[](Tip t){return t && std::abs(t->x)<.249f && std::abs(t->y)<.078f &&
             t->z>-.072f && t->z<.10f;};
         bool l=inside(left),r=inside(right);
@@ -63,6 +103,10 @@ struct Dock {
         if(tempo && !trackOnly && std::abs(y-49)<15) {
             if(std::abs(x-60)<35)hit=Slower;
             if(std::abs(x-194)<35)hit=Faster;
+        }
+        if(follow && !trackOnly && std::abs(y-49)<15) {
+            if(std::abs(x+181)<49) hit=Mode;
+            if(!marks().empty() && std::abs(x+76)<50) hit=Errors;
         }
         if(held==Track && std::abs(y-13)<40) hit=Track;
         if(held && held!=hit) {release();return None;}

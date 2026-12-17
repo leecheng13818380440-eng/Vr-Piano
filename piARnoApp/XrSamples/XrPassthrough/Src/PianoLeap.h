@@ -19,6 +19,8 @@ struct PianoLeap {
         std::array<unsigned char,128> finger{}; // 1..5 left, 6..10 right
         unsigned mask[2]{};
     };
+    struct Pulse {double time;int numerator,denominator;};
+    std::vector<Pulse> sixteenths;
     std::vector<Frame> frames;
     static constexpr double fps=60000./1001.;
     double cursor=0;

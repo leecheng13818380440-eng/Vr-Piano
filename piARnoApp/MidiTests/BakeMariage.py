@@ -65,6 +65,30 @@ def bake(source, output):
         for ms, slots in zip(groups, finger(groups.values(), sign)):
             data.extend(struct.pack('<I5B', ms, *slots))
         data.extend(struct.pack('<I5x', round(t*1000)))
+    # Map every sixteenth to performance time, including the final ritardando.
+    midi = mido.MidiFile(source)
+    changes = {}
+    elapsed = tick = 0
+    tempo = 500000
+    events = iter(midi.merged_track)
+    event = next(events, None)
+    due = event.time
+    for grid in range(1021):
+        target = grid * midi.ticks_per_beat // 4
+        while event and due <= target:
+            elapsed += mido.tick2second(due-tick, midi.ticks_per_beat, tempo)
+            tick = due
+            if event.type == 'set_tempo':
+                tempo = event.tempo
+            if event.type == 'time_signature':
+                changes[tick*4//midi.ticks_per_beat] = (event.numerator, event.denominator)
+            event = next(events, None)
+            if event:
+                due += event.time
+        if grid in changes:
+            meter = changes[grid]
+        seconds = elapsed + mido.tick2second(target-tick, midi.ticks_per_beat, tempo)
+        data.extend(struct.pack('<IBB', round(seconds*1000)+650, *meter))
     output.write_bytes(data)
 
 

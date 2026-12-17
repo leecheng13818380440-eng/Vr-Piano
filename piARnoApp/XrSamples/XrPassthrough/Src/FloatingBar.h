@@ -5,7 +5,7 @@ namespace handinput {
 // The bar and the panel use the same world pose for both eyes and hit tests.
 struct FloatingBar {
     enum Action {None,Move,Back,Play,Alternate,Staff,Older,Newer,More,Align,Restart,Visibility,Help,Flip,Wait,Slow,Fast,ScrollDown,ScrollUp,
-                 PrevSong,NextSong,Rewind,Forward,Ghost,Side,Bones,ResetTime,Mark,Black,Close,NextLesson,Bridge,Listen,Again};
+                 PrevSong,NextSong,Rewind,Forward,Ghost,Side,Bones,ResetTime,Mark,Black,Close,NextLesson,Bridge,Listen,Again,Drill};
     Window pose;
     Grip edge;
     Grip::Frame region{};

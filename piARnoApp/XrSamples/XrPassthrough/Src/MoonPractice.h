@@ -122,12 +122,13 @@ public:
         if(index>=groups.size()) return;
         next=sustainLesson?index-index%2:index;
         clip.cursor=stop();
-        review={};earlyLifts=0;priorClean=false;age=0;attacks={};
+        omissions=0;review={};earlyLifts=0;priorClean=false;age=0;attacks={};
         resetInput();
     }
     void restart(PianoLeap& clip) {
         clip.restart();
         next=0;
+        omissions=0;
         earlyLifts=0;
         review={};
         resetInput();
@@ -153,6 +154,55 @@ public:
         if(resume && resume<groups.size()) {
             next=resume;
             clip.cursor=stop();
+        }
+    }
+    // Judge each attack once, between midpoints of neighbouring groups.
+    // Keep transport independent of strikes, including when the player is silent.
+    int omissions=0;
+    template<class Mark>
+    void playThrough(PianoLeap& clip,double dt,bool online,bool reset,
+                     const std::vector<practice::Change>& changes,Mark mark,int limit) {
+        if(done())return;
+        if(!online || reset || clip.paused){
+            held.reset();flashes={};wrong=-1;
+            return;
+        }
+        dt=std::clamp(dt,0.,.1);
+        elapsed+=dt;
+        for(auto& f:flashes) f.left=std::max(0.,f.left-dt);
+        if(wrong>=0 && light(wrong)!=Light::Wrong) wrong=-1;
+        const double rate=PianoLeap::fps*clip.speed();
+        clip.cursor=std::min(double(clip.frames.size()-1),clip.cursor+dt*rate);
+        const auto deadline=[&](){
+            double end=groups[next].stop+.16*rate;
+            if(next+1<count()) end=std::min(end,.5*(groups[next].stop+groups[next+1].first));
+            return std::min(end,double(clip.frames.size()-1));
+        };
+        while(!done() && int(next)<=limit && clip.cursor>=deadline()){
+            if(missing().any()){
+                omissions+=int(missing().count());
+                review.missed=true;
+                if(hits.any()) review.broken();
+            }
+            if(review.missed) mark(int(next));
+            review.finish();
+            ++next;hits.reset();attacks={};
+        }
+        if(done() || int(next)>limit) return;
+        for(auto e:changes) {
+            if(e.note<0 || e.note>=128) continue;
+            if(!e.down){held.reset(e.note);continue;}
+            if(held[e.note]) continue;
+            held.set(e.note);
+            if(clip.cursor+.16*rate>=groups[next].first && target()[e.note] && !hits[e.note]){
+                attacks.at[e.note]=e.receivedAt>0?e.receivedAt:elapsed;
+                hits.set(e.note);
+                if(!attacks.together(hits)) {review.broken();mark(int(next));}
+                flashes[e.note]={Light::Correct,.25};
+            } else {
+                mark(int(next));review.mistake(e.note);wrong=e.note;
+                flashes[e.note]={Light::Wrong,.36};
+            }
         }
     }
     void update(PianoLeap& clip,double dt,bool online,bool reset,
