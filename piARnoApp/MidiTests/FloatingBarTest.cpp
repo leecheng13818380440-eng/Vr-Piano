@@ -4,32 +4,43 @@
 using namespace handinput;
 int main(){
     using B=FloatingBar;
-    // The staff and controls use the same local frame even while moving.
-    for(bool compact:{false,true}){
-        const float bottom=B::scoreY(compact)+(compact?.094f:-.175f)*B::layerScale;
-        assert(bottom-(B::barY+.027f)>.012f);
-    }
-    assert(B::barY-.027f-(B::dockY+.066f)>.012f);
-    B split;
-    split.setup(7,B::barY);
-    split.split=true;
-    for(int i=0;i<5;++i) split.add(B::Play,"play");
-    assert(split.staffX()+.405f*B::layerScale+.016f<split.railX()-split.half()*split.railScale());
-    assert(split.railY(B::dockY-.066f)>0);
-    assert(split.railY(B::dockY+.078f)<split.railY(B::barY-.027f));
-    for(float zoom:{.75f,1.f,1.25f}){
-        split.edge.zoom=zoom;
-        for(int i=0;i<5;++i){
-            V world{(split.railX()+split.button(i)*split.railScale())*zoom,split.railY(B::barY)*zoom,.012f};
-            auto tip=split.railPoint(split.local(world));
-            assert(split.hit(tip.x,tip.y)==B::Play && tip.z==world.z);
+    // Each frame has its own drag state, zoom, rotation and hit testing.
+    B stand,side;
+    stand.setup(7,B::staffHandleY);
+    side.setup(7,B::barY);
+    const V viewer{0,1.2f,0},axis{1,0,0},front{0,0,-1};
+    stand.place(viewer,axis,front,false);
+    side.place(viewer,axis,front,true);
+    assert(stand.pose.center.x==0 && side.pose.center.x<-.4f && side.pose.rotation.y>0);
+    assert(B::staffHandleY-.027f>B::layerY+.199f*B::layerScale);
+    assert(B::barY-.027f>B::dockY+.078f);
+    for(int i=0;i<5;++i)side.add(B::Play,"play");
+    for(float zoom:{.74f,1.f,1.25f}){
+        side.edge.zoom=zoom;
+        for(int i=0;i<5;++i) {
+            auto tip=side.local({side.button(i)*zoom,side.y*zoom,.012f});
+            assert(side.hit(tip.x,tip.y)==B::Play && tip.z==.012f);
         }
-        Point layer[2]={V{split.staffX()-.1f,B::layerY+.018f*B::layerScale,.04f},{}};
-        split.clearLayer();
-        assert(!split.touchLayer(layer,false));
-        layer[0]->z=0;
-        assert(split.touchLayer(layer,false)==1);
+        assert(stand.edge.zoom==1);
     }
+    auto drag=[&](B& panel) {
+        Point input[2]={V{panel.handle(),panel.y,.012f},{}};
+        float pinch[2]={-1,-1};
+        assert(panel.tick(input,pinch,.014f)==B::Move);
+        auto start=panel.pose.center;
+        for(int j=0;j<10;++j) {
+            input[0]->y+=.004f;
+            panel.movePanel(input,viewer,start-viewer,.014f,OVR::Matrix4f::Identity());
+        }
+        assert(panel.pose.center.y>start.y+.015f);
+        panel.release();
+    };
+    auto stationary=side.pose.center;
+    drag(stand);
+    assert(side.pose.center.Distance(stationary)==0);
+    stationary=stand.pose.center;
+    drag(side);
+    assert(stand.pose.center.Distance(stationary)==0);
     B cap;
     cap.setup(7,B::barY);
     cap.add(B::Play,"play");

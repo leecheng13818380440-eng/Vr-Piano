@@ -94,7 +94,7 @@ public:
 
     //run once per frame to render
     void render();
-    bool showTrackedHands() const { return introPage!=IntroPage::Home && !palm.open && !tools.near && !tools.layerNear &&
+    bool showTrackedHands() const { return introPage!=IntroPage::Home && !palm.open && !tools.near && !tools.layerNear && !(tools.split && leftTools.near) &&
             !(dock.owner>=0 && (introPage==IntroPage::Lesson?lessonPaused:introPage==IntroPage::Leap && leap->paused)); }
 
 private:
@@ -274,9 +274,10 @@ private:
     alignkeys::CornerFilter cornerFilter;
     alignkeys::Trim cornerTrim;
     handinput::Window trimWindow;
-    handinput::FloatingBar tools,homeTools,palmTools;
+    handinput::FloatingBar tools,homeTools,palmTools,leftTools;
+    handinput::FloatingBar& transport() {return tools.split?leftTools:tools;}
     handinput::FloatingBar::Action updateBar(float dt,bool active);
-    void renderBar();
+    void renderBar(handinput::FloatingBar& bar);
     void freeControl(handinput::FloatingBar::Action action);
     void renderContent();
     trimui::PanelTouch trimTouch;

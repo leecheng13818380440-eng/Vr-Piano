@@ -11,15 +11,24 @@ struct FloatingBar {
     Grip::Frame region{};
     float regionY=0;
     bool dockVisible=false,split=false;
-    // Piano pages share one movable frame, with the controls beside the staff.
-    // Only scale x/y for input so press depth remains in real millimetres.
-    float staffX() const {return split?-.205f:0.f;}
-    float railX() const {return split?.292f:0.f;}
-    float railScale() const {return split?.72f:1.f;}
-    float railY(float y) const {return split?.188f+y*railScale():y;}
-    V staffPoint(V p) const {p.x-=staffX();return p;}
-    V railPoint(V p) const {
-        return {(p.x-railX())/railScale(),(p.y-railY(0))/railScale(),p.z};
+    static constexpr float staffHandleY=.303f;
+    // Stand and transport are independent world anchors, not offsets on a
+    // shared panel. Face each towards the seated player once, not every frame.
+    void place(V eye,V right,V forward,bool left) {
+        pose={};
+        pose.valid=pose.oriented=true;
+        pose.center=pose.goal=origin=eye+(left?right*(-.46f)+forward*.35f+V{0,-.07f,0}:
+                                              forward*.53f+V{0,-.09f,0});
+        pose.face(eye);
+        edge={}; edge.zoom=left?.74f:1.f;
+        shift={};
+        release(); clearLayer();
+    }
+    void movePanel(const Point (&tips)[2],V eye,V look,float dt,const OVR::Matrix4f& rotation) {
+        const auto grab=dragPoint(tips,pose,rotation);
+        if(!pose.drag && !pose.returning)pose.goal=pose.center;
+        pose.update(eye,look,false,true,grab,0,0,dt,true);
+        shift=pose.center-origin;
     }
     // Only normalize the surface. Contact and pinch depths stay in real metres.
     V local(V tip) const {return {tip.x/edge.zoom,tip.y/edge.zoom,tip.z};}
@@ -29,7 +38,7 @@ struct FloatingBar {
         bool on[2]{},inside[2]{};
         const int before=edge.mode;
         bool paired=tips[0] && tips[1] && region.x>0 && !grid &&
-            Grip::pair(region,edge.zoom,staffPoint(*tips[0]),staffPoint(*tips[1]),regionY);
+            Grip::pair(region,edge.zoom,*tips[0],*tips[1],regionY);
         bool lost=(!world[0] || !world[1] || pinch[0]<0 || pinch[1]<0) &&
             pinch[0]<.052f && pinch[1]<.052f;
         const float drop=grid?.027f*((count+3)/4):0;
@@ -38,18 +47,14 @@ struct FloatingBar {
             fingers[i]=world[i];
             auto p=*tips[i];
             if(p.z<-.045f || p.z>.060f)continue;
-            auto check=[&](Grip::Frame f,float cy,float scale=1.f) {
-                float d=f.distance(p.x*1000,(p.y-cy)*1000)*edge.zoom*scale;
+            auto check=[&](Grip::Frame f,float cy) {
+                float d=f.distance(p.x*1000,(p.y-cy)*1000)*edge.zoom;
                 inside[i]|=d<-4.f;
                 on[i]|=d>=-4.f && d<=30;
             };
-            if(region.x>0 && !grid) {
-                p=staffPoint(*tips[i]);
-                check(region,regionY);
-            }
-            p=railPoint(*tips[i]);
-            check({half()*1000,27+drop*1000,18},y-drop,railScale());
-            if(dockVisible && !grid)check({243,66,25},dockY,railScale());
+            if(region.x>0 && !grid)check(region,regionY);
+            check({half()*1000,27+drop*1000,18},y-drop);
+            if(dockVisible && !grid)check({243,66,25},dockY);
         }
         dockVisible=false;
         if(!before && (quiet>0 || held!=None || layerHeld)){edge.release();return false;}
@@ -103,7 +108,7 @@ struct FloatingBar {
     int touchLayer(const Point (&tips)[2],bool parts) {
         int best=-1;float rank=1;
         for(int i=0;i<2;i++)if(tips[i]) {
-            const auto p=staffPoint(*tips[i]);
+            const auto p=*tips[i];
             if(std::abs(p.x)>.39f*layerScale || std::abs(p.y-layerY)>.199f*layerScale ||
                p.z<-.10f || p.z>.12f) continue;
             float score=std::abs(p.z)-(i==layerOwner?.018f:0);
@@ -112,7 +117,7 @@ struct FloatingBar {
         if(best<0){clearLayer();return 0;}
         if(layerOwner!=best)clearLayer();
         layerOwner=best;layerNear=true;
-        auto p=staffPoint(*tips[best]);sx=p.x*1000/layerScale;sy=(p.y-layerY)*1000/layerScale;
+        auto p=*tips[best];sx=p.x*1000/layerScale;sy=(p.y-layerY)*1000/layerScale;
         if(p.z>.028f){layerArmed=true;layerHeld=0;}
         if(p.z<=.016f && layerArmed) {
             layerArmed=false;

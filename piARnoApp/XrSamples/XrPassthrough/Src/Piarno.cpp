@@ -307,8 +307,8 @@ void Piarno::update() {
     const bool handsFree=!playEdge && !flipEdge && !a && !b && !x && !y && !rightTrigger &&
         !menuEdge && std::abs(scene->rightStick.y)<.28f && std::abs(scene->rightStick.x)<.28f;
     using Bar=handinput::FloatingBar;
-    const auto barAction=updateBar(float(dt),focused && handsFree && !frame.reset && (frame.changes.empty() || tools.held==Bar::Move));
-    const bool barBusy=tools.grid || tools.near || tools.layerNear || tools.quiet>0;
+    const auto barAction=updateBar(float(dt),focused && handsFree && !frame.reset && (frame.changes.empty() || tools.held==Bar::Move || transport().held==Bar::Move));
+    const bool barBusy=tools.grid || tools.near || tools.layerNear || tools.quiet>0 || transport().near || transport().quiet>0;
     using Quick=practice::PalmMenu;
     const bool palmWasOpen=palm.open;
     const bool canOpen=!audition && !barBusy && focused && handsFree && !helpOpen && calibration==Calibration::Off &&
@@ -2615,7 +2615,7 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     tools.region={(controls?390.f:405.f)*B::layerScale,(controls?199.f:small?40.f:175.f)*B::layerScale,16};
     tools.regionY=B::scoreY(small)+(small?.134f*B::layerScale:0);
     const auto board=local?translate(tools.pose.center)*rotate(tools.pose.rotation)*
-        translate({tools.staffX()*tools.edge.zoom,B::scoreY(small)*tools.edge.zoom,0})*scale({factor,factor,factor}):
+        translate({0,B::scoreY(small)*tools.edge.zoom,0})*scale({factor,factor,factor}):
         translate(tools.shift)*base*translate({0,controls?.369f:compact?.093f:.337f,-.444f})*rotate(tilt);
     if(controls) {
         std::vector<scoreview::Caption> labels;
@@ -2940,18 +2940,18 @@ void Piarno::seekDock(int index) {
     } else leap->cursor=index;
 }
 mat4 Piarno::dockPose() const {
-    return translate(tools.pose.center)*rotate(tools.pose.rotation)*translate({tools.railX()*tools.edge.zoom,tools.railY(handinput::FloatingBar::dockY)*tools.edge.zoom,0});
+    const auto& panel=tools.split?leftTools:tools;
+    return translate(panel.pose.center)*rotate(panel.pose.rotation)*
+        translate({0,handinput::FloatingBar::dockY*panel.edge.zoom,0});
 }
 bool Piarno::touchDock() {
-    if(!tools.pose.valid || (!audition && introPage==IntroPage::Lesson && ghostLesson.pulse())) return false;
+    auto& panel=transport();
+    if(!panel.pose.valid || (!audition && introPage==IntroPage::Lesson && ghostLesson.pulse())) return false;
     using D=practice::Dock;
     auto inverse=dockPose().InvertedHomogeneousTransform();
     auto tip=[&](bool left) -> D::Tip {
         auto t=engine->hands.indexTip(left,!dock.sliding() && !audition && !(introPage==IntroPage::Lesson?lessonPaused:leap->paused));
-        if(t) {
-            t=tools.local(inverse.Transform(*t));
-            t->x/=tools.railScale(); t->y/=tools.railScale();
-        }
+        if(t) t=panel.local(inverse.Transform(*t));
         return t;
     };
     const bool dragging=dock.sliding();
@@ -3020,9 +3020,9 @@ void Piarno::renderDock() {
     const int percent=int(std::lround(100*(basic?lessonSpeed():leap->speed())));
     const bool follow=!audition && (basic?ghostLesson.phase()==ghost::Phase::Follow:moonPractice.enabled);
     const int shown=dock.held==D::Track?dock.selection(n):i;
-    float z=tools.edge.zoom*tools.railScale();
+    float z=transport().edge.zoom;
     const auto board=dockPose()*scale({z,z,z});
-    const vec3 rot=tools.pose.rotation;
+    const vec3 rot=transport().pose.rotation;
     const color white{243,249,255,255},mint{117,248,226,255};
     auto label=[&](std::string text,float x,float y,float size,color c) {
         engine->renderText(text,board.Transform({x*.001f,y*.001f,.009f}),vec3{size,size,size}*z,rot,c,true);
@@ -3035,7 +3035,7 @@ void Piarno::renderDock() {
     if(tools.grid || (!audition && basic && ghostLesson.pulse()))return;
     drawing.clear();
     engine->hands.contact.set(board,.243f,.066f,.005f);
-    tools.dockVisible=true;
+    transport().dockVisible=true;
     drawing.slate(486,132,25);
     auto slider=[&](int id,float y,float cursor,scoreview::Ink ink){
         drawing.z=1;
@@ -3249,7 +3249,7 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
     if(home && !historyPage) {
         if(tools.pose.valid && tools.pose.moved) window.adopt(tools.pose);
         if(tools.page)grip.zoom=tools.edge.zoom;
-        tools={};
+        tools={};leftTools={};
         return B::None;
     }
     if(!tools.page)tools.edge.zoom=grip.zoom;
@@ -3261,72 +3261,91 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
     const bool grid=!audition && tools.page==page && tools.expanded && page>=6 && !fit;
     const bool layers=!audition && !grid && !recall && page>=6 && paused && !fit && ((lesson && !ghostLesson.pulse()) ||
         (performance && moonPractice.enabled));
+    const bool detached=(page==6 || page==7) && !grid && !fit &&
+        !(performance && (recall || !recitalReady()));
+    const bool entering=detached && !tools.split && !tools.grid;
+    const bool leaving=tools.split && !detached;
+    if(leaving) {
+        leftTools.release();leftTools.edge.release();
+        if(!grid)leftTools={};
+    }
     tools.setup(page,grid?.145f:trim?(trimExpanded?.172f:.123f):helpOpen?.244f:page<=5?.155f:
-        (fit || (performance && (recall || !recitalReady())))?.155f:B::barY);
-    tools.split=(lesson || performance) && !grid && tools.y==B::barY;
+        detached?B::staffHandleY:(fit || (performance && (recall || !recitalReady())))?.155f:B::barY);
+    tools.split=detached;
+    auto& buttons=transport();
+    if(detached) {
+        leftTools.setup(page,B::barY);
+        const float yaw=pianoScene.rot.y;
+        const vec3 forward{-std::sin(yaw),0,-std::cos(yaw)};
+        const vec3 right{-forward.z,0,forward.x};
+        if(entering || !leftTools.pose.valid) {
+            tools.place(scene->headPosition,right,forward,false);
+            leftTools.place(scene->headPosition,right,forward,true);
+        }
+    }
     tools.grid=grid;tools.layers=layers;
     if(!layers)tools.clearLayer();
     if(grid) {
-        tools.add(B::Align,"重新对齐");
-        tools.add(B::Visibility,keyVisibilityName[keyVisibility]);
+        buttons.add(B::Align,"重新对齐");
+        buttons.add(B::Visibility,keyVisibilityName[keyVisibility]);
         if(page==8) {
-            tools.add(B::Ghost,ghostLesson.active()?"退出幽灵手":"幽灵手");
-            tools.add(B::Side,ghostLesson.active()?"换练习":"切换示范");
-            tools.add(B::Bones,engine->hands.demo.skeleton?"半透明手":"骨骼线");
-            tools.add(B::Help,"说明");tools.add(B::Black,"黑键对齐");
-            tools.add(B::Flip,"翻转琴键");
-            tools.add(B::Wait,waitEnabled?"等弹对":"自由弹");
-            tools.add(B::PrevSong,"上一曲");tools.add(B::NextSong,"下一曲");
-            tools.add(B::Rewind,"后退 5 秒");tools.add(B::Forward,"前进 5 秒");
-            tools.add(B::Slow,"减速");tools.add(B::Fast,"加速");
-            tools.add(B::ScrollDown,"瀑布慢");tools.add(B::ScrollUp,"瀑布快");
-            tools.add(B::ResetTime,"回到开头");
+            buttons.add(B::Ghost,ghostLesson.active()?"退出幽灵手":"幽灵手");
+            buttons.add(B::Side,ghostLesson.active()?"换练习":"切换示范");
+            buttons.add(B::Bones,engine->hands.demo.skeleton?"半透明手":"骨骼线");
+            buttons.add(B::Help,"说明");buttons.add(B::Black,"黑键对齐");
+            buttons.add(B::Flip,"翻转琴键");
+            buttons.add(B::Wait,waitEnabled?"等弹对":"自由弹");
+            buttons.add(B::PrevSong,"上一曲");buttons.add(B::NextSong,"下一曲");
+            buttons.add(B::Rewind,"后退 5 秒");buttons.add(B::Forward,"前进 5 秒");
+            buttons.add(B::Slow,"减速");buttons.add(B::Fast,"加速");
+            buttons.add(B::ScrollDown,"瀑布慢");buttons.add(B::ScrollUp,"瀑布快");
+            buttons.add(B::ResetTime,"回到开头");
         } else {
-            tools.add(B::Restart,"重新开始");
+            buttons.add(B::Restart,"重新开始");
             if(performance && captured() && recorded::bridge(recordedRow())>=0)
-                tools.add(B::Bridge,"分步练");
-            if(lesson && ghostLesson.phase()==ghost::Phase::Watch && !paused)tools.add(B::Alternate,"跳过示范");
-            if(performance && !moonPractice.enabled)tools.add(B::Alternate,"变速");
-            if(lesson || moonPractice.enabled)tools.add(B::Staff,showStaff?"收起谱面":"展开谱面");
+                buttons.add(B::Bridge,"分步练");
+            if(lesson && ghostLesson.phase()==ghost::Phase::Watch && !paused)buttons.add(B::Alternate,"跳过示范");
+            if(performance && !moonPractice.enabled)buttons.add(B::Alternate,"变速");
+            if(lesson || moonPractice.enabled)buttons.add(B::Staff,showStaff?"收起谱面":"展开谱面");
         }
-        tools.add(B::Close,"收起");
+        buttons.add(B::Close,"收起");
     } else if(historyPage) {
-        if(history.rows().size()>1) {tools.add(B::Older,"上一条");tools.add(B::Newer,"下一条");}
+        if(history.rows().size()>1) {buttons.add(B::Older,"上一条");buttons.add(B::Newer,"下一条");}
         if(!history.rows().empty() && study::rowOf(lessons,history.rows()[menu.row].exercise)>=0)
-            tools.add(B::Play,"再练一次");
+            buttons.add(B::Play,"再练一次");
     } else if(align) {
         if(!trim) {
-            tools.add(B::Mark,"取点");
-            tools.add(B::Align,"两端对齐");
-        } else if(calibration!=Calibration::Preview)tools.add(B::Black,"黑键对齐");
+            buttons.add(B::Mark,"取点");
+            buttons.add(B::Align,"两端对齐");
+        } else if(calibration!=Calibration::Preview)buttons.add(B::Black,"黑键对齐");
     } else if(helpOpen) {
-        tools.add(B::Play,"微调");tools.add(B::Staff,"白键对齐");tools.add(B::Alternate,"三点测量");
+        buttons.add(B::Play,"微调");buttons.add(B::Staff,"白键对齐");buttons.add(B::Alternate,"三点测量");
     } else if(done) {
-        if(!dock.errors.empty() && !recall)tools.add(B::Drill,"练错段");
-        if(lesson || duet>=0) tools.add(B::NextLesson,nextLessonRow()<0?"课程表":"下一课");
-        tools.add(B::Play,captured()?"再跟弹":"再练一次");
+        if(!dock.errors.empty() && !recall)buttons.add(B::Drill,"练错段");
+        if(lesson || duet>=0) buttons.add(B::NextLesson,nextLessonRow()<0?"课程表":"下一课");
+        buttons.add(B::Play,captured()?"再跟弹":"再练一次");
         if(captured() && !dock.segment && !dock.freestyle) {
             const auto& result=moonPractice.review;
             if(!recall && result.clean*5<result.groups*4 && recorded::bridge(recordedRow())>=0)
-                tools.add(B::Bridge,"分步练");
-            else tools.add(B::Alternate,"独立弹");
+                buttons.add(B::Bridge,"分步练");
+            else buttons.add(B::Alternate,"独立弹");
         }
         if(lesson && dock.errors.empty() && !ghostLesson.pulse() && (!dock.segment || ghostLesson.drilling()) &&
-           (ghostLesson.troubleSpot() || ghostLesson.drilling())) tools.add(B::Alternate,"练错句");
+           (ghostLesson.troubleSpot() || ghostLesson.drilling())) buttons.add(B::Alternate,"练错句");
     } else if(audition) {
-        tools.add(B::Play,audition->ended?"重播":paused?"继续":"暂停");
-        tools.add(B::Again,"从头看");
-        tools.add(B::Back,"返回跟练");
-    } else if(fit) tools.add(B::Play,"跳过");
+        buttons.add(B::Play,audition->ended?"重播":paused?"继续":"暂停");
+        buttons.add(B::Again,"从头看");
+        buttons.add(B::Back,"返回跟练");
+    } else if(fit) buttons.add(B::Play,"跳过");
     else {
         if(keyboardAligned && ((lesson && ghostLesson.phase()==ghost::Phase::Follow) ||
-           (performance && moonPractice.enabled && picker.preview<0))) tools.add(B::Listen,"看示范");
-        tools.add(B::Play,page==8 && ghostLesson.active()?"重播":performance && picker.preview>=0?"切换跟弹":performance && leap->gap()?"重播":paused?"继续":"暂停");
-        if(lesson && !paused && ghostLesson.phase()==ghost::Phase::Watch) tools.add(B::Alternate,"跳过示范");
-        else if(lesson || (performance && moonPractice.enabled)) tools.add(B::Staff,showStaff?"收起谱面":"展开谱面");
-        tools.add(B::More,"更多");
+           (performance && moonPractice.enabled && picker.preview<0))) buttons.add(B::Listen,"看示范");
+        buttons.add(B::Play,page==8 && ghostLesson.active()?"重播":performance && picker.preview>=0?"切换跟弹":performance && leap->gap()?"重播":paused?"继续":"暂停");
+        if(lesson && !paused && ghostLesson.phase()==ghost::Phase::Watch) buttons.add(B::Alternate,"跳过示范");
+        else if(lesson || (performance && moonPractice.enabled)) buttons.add(B::Staff,showStaff?"收起谱面":"展开谱面");
+        buttons.add(B::More,"更多");
     }
-    if(!audition && !trim && !grid)tools.add(B::Back,performance && picker.preview>=0?"取消":"返回");
+    if(!audition && !trim && !grid)buttons.add(B::Back,performance && picker.preview>=0?"取消":"返回");
     auto& w=tools.pose;
     const auto eye=scene->headPosition;
     if(!w.valid) {
@@ -3334,7 +3353,10 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
         tools.origin=w.center;
     }
     if(!active || !w.valid || palm.open || !scene->originChanges.empty()) {
-        tools.edge.release();tools.release();tools.clearLayer();if(!scene->originChanges.empty())tools={};return B::None;
+        tools.edge.release();tools.release();tools.clearLayer();
+        leftTools.edge.release();leftTools.release();
+        if(!scene->originChanges.empty()){tools={};leftTools={};}
+        return B::None;
     }
     const auto inv=(translate(w.center)*rotate(w.rotation)).InvertedHomogeneousTransform();
     handinput::Point tips[2];
@@ -3345,16 +3367,31 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
     for(int i=0;i<2;i++)if(auto p=engine->hands.indexTip(i==0,false)){
         world[i]=p;tips[i]=tools.local(inv.Transform(*p));
     }
+    B::Action sideAction=B::None;
+    if(detached && !tools.edge.mode && tools.held!=B::Move && !tools.layerHeld) {
+        auto& side=leftTools.pose;
+        const auto inverse=(translate(side.center)*rotate(side.rotation)).InvertedHomogeneousTransform();
+        handinput::Point local[2];
+        for(int i=0;i<2;i++)if(world[i])local[i]=leftTools.local(inverse.Transform(*world[i]));
+        const auto direction=side.center-eye;
+        if(leftTools.manipulate(world,local,pinch,eye,direction,dt,engine->hands.wristCenter()))
+            return B::None;
+        sideAction=leftTools.tick(local,pinch,dt);
+        leftTools.movePanel(local,eye,direction,dt,rotate(side.rotation));
+        if(sideAction==B::Move) log("Drag left controls");
+    }
     const int before=tools.edge.mode;
-    if(tools.manipulate(world,tips,pinch,eye,scene->headViewForward,dt,engine->hands.wristCenter())) {
+    if((!detached || !buttons.near) && tools.manipulate(world,tips,pinch,eye,scene->headViewForward,dt,engine->hands.wristCenter())) {
         if(!before && tools.edge.mode)engine->sound.button();
         if(before!=tools.edge.mode)log("Panel grip page="+std::to_string(page)+" mode="+std::to_string(tools.edge.mode)+" zoom="+std::to_string(tools.edge.zoom));
         return B::None;
     }
-    handinput::Point barTips[2];
-    for(int i=0;i<2;++i) if(tips[i]) barTips[i]=tools.railPoint(*tips[i]);
-    auto action=tools.tick(barTips,pinch,dt);
-    if(layers && !tools.near && tools.quiet<=0) {
+    auto action=sideAction;
+    if(!detached || !leftTools.near) {
+        action=tools.tick(tips,pinch,dt);
+        if(detached && action==B::Move)log("Drag music stand");
+    }
+    if(layers && !tools.near && !buttons.near && tools.quiet<=0 && buttons.quiet<=0) {
         const int prior=tools.layerHeld;
         const int hit=tools.touchLayer(tips,performance && duet<0);
         if(hit && !prior) {
@@ -3378,10 +3415,7 @@ handinput::FloatingBar::Action Piarno::updateBar(float dt,bool active) {
         else if(hit==21)action=B::Back;
         else if(hit==22)action=B::Staff;
     } else tools.clearLayer();
-    const auto grab=tools.dragPoint(tips,w,rotate(w.rotation));
-    if(!w.drag && !w.returning)w.goal=w.center;
-    w.update(eye,scene->headViewForward,false,true,grab,0,0,dt,true);
-    tools.shift=w.center-tools.origin;
+    tools.movePanel(tips,eye,detached?w.center-eye:scene->headViewForward,dt,rotate(w.rotation));
     if(action==B::More)tools.expanded=true;
     if(action==B::Close || action==B::Bridge || action==B::Black || action==B::Align || action==B::Restart || action==B::Help ||
        action==B::Ghost || action==B::Side || action==B::Alternate || action==B::Staff)tools.expanded=false;
@@ -3421,30 +3455,29 @@ void Piarno::freeControl(handinput::FloatingBar::Action action) {
     }
 }
 
-void Piarno::renderBar() {
+void Piarno::renderBar(handinput::FloatingBar& bar) {
     using B=handinput::FloatingBar;
-    if(!tools.page || !tools.pose.valid || palm.open)return;
-    auto& w=tools.pose;
-    float z=tools.edge.zoom;
+    if(!bar.page || !bar.pose.valid || palm.open)return;
+    auto& w=bar.pose;
+    float z=bar.edge.zoom;
     const float zoom=z;
-    z*=tools.railScale();
     auto model=translate(w.center)*rotate(w.rotation)*
-        translate({tools.railX()*zoom,tools.railY(tools.y)*zoom,0})*scale({z,z,z});
-    const float drop=tools.grid?.027f*((tools.count+3)/4):0;
-    if(tools.grid)
-        engine->hands.contact.set(model*translate({0,-drop,0}),tools.half(),drop+.027f,.004f);
-    else if(tools.layerNear)
-        engine->hands.contact.set(translate(w.center)*rotate(w.rotation)*scale({zoom,zoom,zoom})*translate({tools.staffX(),B::layerY,0}),
+        translate({0,bar.y*zoom,0})*scale({z,z,z});
+    const float drop=bar.grid?.027f*((bar.count+3)/4):0;
+    if(bar.grid)
+        engine->hands.contact.set(model*translate({0,-drop,0}),bar.half(),drop+.027f,.004f);
+    else if(bar.layerNear)
+        engine->hands.contact.set(translate(w.center)*rotate(w.rotation)*scale({zoom,zoom,zoom})*translate({0,B::layerY,0}),
                                   .39f*B::layerScale,.199f*B::layerScale,.004f);
-    else if(tools.near || tools.held==B::Move || engine->hands.contact.width==0)
-        engine->hands.contact.set(model,tools.half(),.027f,.008f-.0045f*tools.depth(tools.held));
+    else if(bar.near || bar.held==B::Move || engine->hands.contact.width==0)
+        engine->hands.contact.set(model,bar.half(),.027f,.008f-.0045f*bar.depth(bar.held));
     drawing.clear();
-    drawing.slate(tools.half()*2000,54,18);
-    if(tools.grid)drawing.card(0,-drop*1000-22,468,drop*2000+12,16,{13,34,59,248});
+    drawing.slate(bar.half()*2000,54,18);
+    if(bar.grid)drawing.card(0,-drop*1000-22,468,drop*2000+12,16,{13,34,59,248});
     // The bezel stays on the base while the keycap and label travel together.
     auto cap=[&](float x,float y,float width,B::Action id) {
-        const float t=tools.depth(id);
-        const bool lit=tools.hover==id || t>.16f;
+        const float t=bar.depth(id);
+        const bool lit=bar.hover==id || t>.16f;
         drawing.z=1;
         drawing.card(x,y-1,width+2,46,15,{6,19,36,248});
         drawing.z=2;
@@ -3458,25 +3491,25 @@ void Piarno::renderBar() {
         drawing.z+=.24f;
         drawing.card(x,cy+17,width-28,1.2f,.6f,{208,245,255,135});
     };
-    cap(tools.handle()*1000,0,98,B::Move);
-    drawing.z=8-4.5f*tools.depth(B::Move);
-    for(int y:{-4,4})drawing.card(tools.handle()*1000-28,y+1.5f-2.5f*tools.depth(B::Move),18,3,1,
-        tools.hover==B::Move?scoreview::Ink{6,33,54,255}:scoreview::Ink{213,246,255,255});
-    for(int i=0;i<tools.count;i++)
-        cap(tools.button(i)*1000,(tools.buttonY(i)-tools.y)*1000,tools.grid?106:88,tools.ids[i]);
-    if(!tools.edge.mode && tools.near && tools.held!=B::Move) {
+    cap(bar.handle()*1000,0,98,B::Move);
+    drawing.z=8-4.5f*bar.depth(B::Move);
+    for(int y:{-4,4})drawing.card(bar.handle()*1000-28,y+1.5f-2.5f*bar.depth(B::Move),18,3,1,
+        bar.hover==B::Move?scoreview::Ink{6,33,54,255}:scoreview::Ink{213,246,255,255});
+    for(int i=0;i<bar.count;i++)
+        cap(bar.button(i)*1000,(bar.buttonY(i)-bar.y)*1000,bar.grid?106:88,bar.ids[i]);
+    if(!bar.edge.mode && bar.near && bar.held!=B::Move) {
         drawing.z=10;
-        drawing.oval(tools.x*1000,(tools.v-tools.y)*1000,5,5,{255,246,176,255});
+        drawing.oval(bar.x*1000,(bar.v-bar.y)*1000,5,5,{255,246,176,255});
     }
     drawGlass(model);
     auto text=[&](float x,const char* name,B::Action id,float y=0) {
-        float travel=tools.depth(id);
+        float travel=bar.depth(id);
         engine->renderText(name,model.Transform({x,y+.0015f-.0025f*travel,.009f-.0045f*travel}),vec3{.015f,.015f,.015f}*z,w.rotation,
-            tools.hover==id || travel>.16f?color{6,33,54,255}:color{238,249,255,255},true);
+            bar.hover==id || travel>.16f?color{6,33,54,255}:color{238,249,255,255},true);
     };
-    const auto handle=tools.edge.mode==3?std::to_string(int(std::round(zoom*100)))+"%":"拖动";
-    text(tools.handle()+.012f,handle.c_str(),B::Move);
-    if(tools.grid && tools.page==8) {
+    const auto handle=bar.edge.mode==3?std::to_string(int(std::round(zoom*100)))+"%":bar.split?"琴谱":"拖动";
+    text(bar.handle()+.012f,handle.c_str(),B::Move);
+    if(bar.grid && bar.page==8) {
         std::ostringstream status;
         status<<std::fixed<<std::setprecision(2)<<playbackSpeed.get()<<" 倍    "<<int(currentTime)<<" 秒";
         engine->renderText(status.str(),model.Transform({-.145f,0,.007f}),vec3{.014f,.014f,.014f}*z,w.rotation,{190,235,255,255},true);
@@ -3484,14 +3517,15 @@ void Piarno::renderBar() {
         speed<<"瀑布速度 "<<std::fixed<<std::setprecision(2)<<scrollSpeed.get();
         engine->renderText(speed.str(),model.Transform({.145f,0,.007f}),vec3{.014f,.014f,.014f}*z,w.rotation,{190,235,255,255},true);
     }
-    for(int i=0;i<tools.count;i++)text(tools.button(i),tools.labels[i],tools.ids[i],tools.buttonY(i)-tools.y);
+    for(int i=0;i<bar.count;i++)text(bar.button(i),bar.labels[i],bar.ids[i],bar.buttonY(i)-bar.y);
 }
 
 void Piarno::render() {
-    tools.region={};tools.dockVisible=false;
+    tools.region={};tools.dockVisible=false;leftTools.dockVisible=false;
     if(!tools.grid)renderContent();
     else {engine->hands.contact={};engine->hands.calibrating=false;}
-    renderBar();
+    renderBar(tools);
+    if(tools.split)renderBar(leftTools);
 }
 
 void Piarno::renderContent() {
