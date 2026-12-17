@@ -23,7 +23,7 @@ int main(int argc,char** argv) {
     scoreview::Cues cues;
     cues.follow(p,0,PianoLeap::fps,clip.speed(),p.count());
     assert(cues.count && cues.upcoming[0].keys==p.target() && cues.targets.none());
-    assert(cues.strength()==0);
+    assert(cues.strength()>.99f); // Opening dyad is already visible at half speed.
     cues.follow(p,30,PianoLeap::fps,clip.speed(),p.count());
     assert(cues.strength()>0 && cues.upcoming[0].keys.count()==2);
     auto tick=[&](std::vector<practice::Change> input={},bool reset=false) {
@@ -34,7 +34,7 @@ int main(int argc,char** argv) {
     for(int i=0;i<60;++i) tick();
     assert(clip.cursor==56 && p.missing().count()==2);
     cues.follow(p,clip.cursor,PianoLeap::fps,clip.speed(),1);
-    assert(!cues.count && cues.targets==p.missing());
+    assert(!cues.count && cues.targets==p.missing() && !cues.secondStrength());
     cues.follow(p,clip.cursor,PianoLeap::fps,clip.speed(),p.count());
     assert(cues.count && cues.upcoming[0].keys==p.groupKeys(1) && !p.completed());
     tick({{66,true},{66,false}});

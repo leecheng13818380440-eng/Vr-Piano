@@ -131,12 +131,21 @@ struct Cues {
             prepare(std::max(0.,ahead),practice.groupKeys(i));
         }
     }
+    double seconds(size_t i) const {return upcoming[i].ahead/std::max(.01,rate);}
     float strength() const {
         if(!count) return 0;
-        const auto& a=upcoming[0];
-        const double lead=a.keys.count()>1?1.65:1.15;
-        float t=float(std::clamp(1-a.ahead/(lead*rate),0.,1.));
-        return intensity*t*t*(3-2*t);
+        const double lead=upcoming[0].keys.count()>1?2.3:2.;
+        // Fade in quickly, then hold steady even when strict mode stops the clock.
+        return intensity*float(std::clamp((lead-seconds(0))/.18,0.,1.));
+    }
+    float secondStrength() const {
+        if(count<2 || targets.any())return 0;
+        const double gap=seconds(1)-seconds(0);
+        if(gap<=0 || gap>.70)return 0;
+        return .68f*intensity*float(std::clamp((1.45-seconds(1))/.18,0.,1.));
+    }
+    Ink previewInk() const {
+        return upcoming[0].keys.count()>1?Ink{255,210,52,255}:Ink{34,255,218,255};
     }
 };
 // Label only complete major/minor triads, allowing inversions and octaves.
@@ -515,6 +524,26 @@ struct Drawing {
                 prev=k;
             }
         }
+        // A short guide ends at a matching dot on the leading edge.
+        // Draw behind the bars so a repeated note cannot hide an earlier label.
+        if(float t=cues.strength();t>0) {
+            const auto& a=cues.upcoming[0];
+            const float y=float(a.ahead)*runway/horizon;
+            if(y>12 && y<runway) {
+                Ink ink=cues.previewInk();
+                z=.36f;
+                for(int k=28;k<=100;++k) if(a.keys[k]) {
+                    const float x=keyX(k);
+                    ink[3]=uint8_t(125*t);
+                    line(x,0,x,y-5,2.6f,ink);
+                    z=.37f;oval(x,y-5,5.6f,5.6f,{4,13,27,uint8_t(252*t)});
+                    ink[3]=uint8_t(255*t);
+                    z=.38f;oval(x,y-5,4.2f,4.2f,ink);
+                    z=.39f;oval(x,y-5,1.85f,1.85f,{255,255,255,uint8_t(255*t)});
+                    z=.36f;
+                }
+            }
+        }
         z=.4f;
         box(mid,0,right-left,4,{12,22,40,177});
         z=.6f;
@@ -619,24 +648,41 @@ struct Drawing {
         float t=cues.strength();
         if(t<=0)return;
         const auto& keys=cues.upcoming[0].keys;
-        Ink rim=keys.count()>1?gold:mint;
-        rim[3]=uint8_t(252*t);
-        Ink backing=dark;
-        backing[3]=uint8_t(230*t);
+        // Only the imminent group gets a large ring. In fast passages preview
+        // a second, smaller row towards the ramp, never duplicating a lane.
+        if(float faint=cues.secondStrength();faint>0){
+            const auto later=cues.upcoming[1].keys & ~keys;
+            for(int k=28;k<=100;++k)if(later[k]){
+                const float x=keyX(k);
+                z=.1f;oval(x,11,4.8f,4.8f,{5,14,31,uint8_t(250*faint)});
+                z=.2f;oval(x,11,3.25f,3.25f,{201,230,255,uint8_t(255*faint)});
+            }
+        }
+        Ink rim=cues.previewInk();
+        rim[3]=uint8_t(255*t);
+        Ink backing{4,12,25,uint8_t(254*t)};
+        z=0;
         int prev=-1;
         for(int k=28;k<=100;++k)if(keys[k]){
             float x=keyX(k);
             if(prev>=0){
-                line(keyX(prev),0,x,0,3.6f,backing);
-                z=.1f;line(keyX(prev),0,x,0,1.6f,rim);z=0;
+                line(keyX(prev),0,x,0,5.4f,backing);
+                z=.1f;line(keyX(prev),0,x,0,2.6f,rim);z=0;
             }
             prev=k;
         }
         for(int k=28;k<=100;++k)if(keys[k]){
-            float x=keyX(k),radius=sharp(k)?5.f:6.4f;
-            z=.2f;oval(x,0,radius+1,radius+1,backing);
+            const float x=keyX(k);
+            // Clamp at chromatic neighbours so both dots remain readable.
+            float radius=sharp(k)?6.6f:8.4f;
+            for(int j:{k-1,k+1}) if(j>=28 && j<=100 && keys[j])
+                radius=std::min(radius,std::max(3.6f,std::abs(keyX(j)-x)*.5f-.8f));
+            const float hole=radius*.56f;
+            z=.2f;oval(x,0,radius+1.45f,radius+1.45f,backing);
             z=.4f;oval(x,0,radius,radius,rim);
-            z=.6f;oval(x,0,radius-2.3f,radius-2.3f,backing);
+            z=.6f;oval(x,0,hole,hole,backing);
+            const float fill=hole*float(std::clamp(1-cues.seconds(0)/.65,0.,1.));
+            if(fill>.2f){z=.8f;oval(x,0,fill,fill,{255,255,255,uint8_t(255*t)});}
         }
     }
     template<class KeyX> void waterfall(const Timeline& song,double now,KeyX keyX) {

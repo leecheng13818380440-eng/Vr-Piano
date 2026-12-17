@@ -2702,9 +2702,9 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     } else if(follow && ghostLesson.target()) {
         if(!ghostLesson.approaching()) cues.targets.set(ghostLesson.target()->midi);
         const size_t index=ghostLesson.step() + (ghostLesson.scoreElapsed()>=0);
-        if(index>=ghostLesson.firstShown() && index<ghostLesson.endShown() &&
-           index-ghostLesson.firstShown()<music.notes.size() && (!dock.looping() || index<=size_t(dock.b))){
-            const auto& n=music.notes[index-ghostLesson.firstShown()];
+        for(size_t j=index;j<index+2 && j>=ghostLesson.firstShown() && j<ghostLesson.endShown() &&
+           j-ghostLesson.firstShown()<music.notes.size() && (!dock.looping() || j<=size_t(dock.b));++j){
+            const auto& n=music.notes[j-ghostLesson.firstShown()];
             cues.rate=lessonSpeed();
             cues.prepare(n.start-now,std::bitset<128>{}.set(n.midi));
         }

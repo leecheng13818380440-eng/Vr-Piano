@@ -76,11 +76,33 @@ int main(int argc,char** argv) {
     fixed.intensity=0;
     d.landing(fixed,lane);
     assert(d.indices.empty());
+    for(double rate:{.2,.5,1.}) {
+        Cues quick;quick.rate=rate;
+        quick.prepare(2.01*rate,std::bitset<128>{}.set(60));
+        assert(quick.strength()==0);
+        quick.upcoming[0].ahead=1.8*rate;
+        assert(quick.strength()==1);
+        quick.upcoming[0].ahead=.5*rate;
+        quick.prepare(.88*rate,std::bitset<128>{}.set(62));
+        assert(quick.secondStrength()>.6f);
+        d.landing(quick,lane);validate(d);
+        auto twoRows=d.indices.size();
+        quick.upcoming[1].keys=quick.upcoming[0].keys;
+        d.landing(quick,lane);validate(d);
+        assert(d.indices.size()<twoRows);
+        quick.targets.set(60);
+        assert(!quick.secondStrength());
+        quick.targets.reset();
+        quick.upcoming[1].ahead=1.25*rate;
+        assert(!quick.secondStrength());
+        quick.intensity=0;
+        assert(!quick.strength() && !quick.secondStrength());
+    }
     Cues preview;
-    preview.prepare(1.3,std::bitset<128>{}.set(60));
+    preview.prepare(2.05,std::bitset<128>{}.set(60));
     assert(!preview.strength());
     preview.count=0;
-    preview.prepare(1.3,std::bitset<128>{}.set(60).set(61));
+    preview.prepare(2.05,std::bitset<128>{}.set(60).set(61));
     assert(preview.strength()>0);
     preview.upcoming[0].ahead=.3;
     d.landing(preview,lane);
