@@ -20,13 +20,8 @@ struct MoonParts {
             if(saved[i] && (best<0 || stamp[i]>stamp[best])) best=i;
         return best;
     }
-    int rows() const {return 3+int(saved[0]!=0)+int(saved[1]!=0)+int(saved[2]!=0);}
-    Part partAt(int row) const {
-        if(row>=0 && row<3) return Part(row);
-        int item=3;
-        for(int i=0;i<3;++i) if(saved[i] && item++==row) return Part(i);
-        return Both;
-    }
+    int rows() const {return 3;}
+    Part partAt(int row) const {return row>=0 && row<3?Part(row):Both;}
     static const char* name(Part p) {return p==Left?"左手":p==Right?"右手":"双手";}
     static const char* file(Part p) {
         return p==Left?"/moon81-left.v1":p==Right?"/moon81-right.v1":"/moon81-progress.v1";

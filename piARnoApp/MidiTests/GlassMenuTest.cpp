@@ -84,6 +84,24 @@ int main(int argc,char** argv) {
     assert(cache.update(songs,scratch));
     Drawing d;
     std::vector<Caption> labels;
+    auto work=songs;
+    work.rows.resize(4);work.count=4;work.selected=3;
+    work.rows[3].progress=.80f;
+    for(int errors:{0,5}){
+        work.errorCount=errors;
+        assert(cache.update(work,scratch));
+        menuSurface(d,labels,work);
+        int actions=0;
+        for(auto& l:labels)if(l.y==workui::y){
+            assert(l.x==workui::x(actions));
+            assert(l.text.find("重练")==std::string::npos);
+            ++actions;
+        }
+        assert(actions==3);
+        assert(workui::enabled(workui::Review,true,errors)==bool(errors));
+    }
+    assert(!workui::enabled(workui::Continue,false,0));
+    assert(workui::enabled(workui::Restart,false,0));
     for(auto* view:{&home,&songs}) for(int row=0;row<5;++row) {
         view->selected=row;
         menuSurface(d,labels,*view);

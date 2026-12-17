@@ -211,7 +211,8 @@ private:
     PianoLeap& performanceClip() {return menu.piece()?works[menu.piece()]:liveClip;}
     const repertoire::Work& currentWork() const {return repertoire::list[menu.piece()];}
     MoonParts::Part part=MoonParts::Both;
-    bool resumeMoon=false;
+    bool resumeMoon=false, pendingReview=false;
+    std::array<practice::Dock,3> workErrors{};
     void saveMoonProgress();
     int extraSongs() const {return menu.works.empty()?0:checkpoints[menu.piece()].rows();}
     void renderLeap();

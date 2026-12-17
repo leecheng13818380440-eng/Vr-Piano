@@ -605,6 +605,11 @@ void Piarno::update() {
     } else if (introPage == IntroPage::Home) {
         const auto prevPage=menu.page;
         const int prevRow=menu.row;
+        const bool detailPage=prevPage==PianoMenu::Page::Shows && menu.work>=0;
+        const bool parts=detailPage && prevRow>0;
+        int choice=-1;
+        if(parts && focused && !playEdge && !flipEdge)
+            choice=yEdge?workui::Review:shortX?workui::Restart:-1;
         const int move=barAction==Bar::Older?-1:barAction==Bar::Newer?1:gesture==G::Next?1:gesture==G::Previous?-1:menu.navigate(scene->rightStick.x,scene->rightStick.y,focused);
         if(focused && !homeTools.near && homeTools.quiet<=0 && !windowMoving && window.valid && handsFree && !move && !flipEdge && !playEdge &&
            gesture==G::None && gestures.quiet<=0 && prevPage!=PianoMenu::Page::History) {
@@ -635,7 +640,7 @@ void Piarno::update() {
                 const auto& activeTip=pointer.owner==1?left:right;
                 const float downX=pointer.contactX*factor,downY=pointer.contactY*factor;
                 hit=pointer.tick(right,left,prevPage==PianoMenu::Page::Home,library,
-                    first,visible,dt,inverse.Transform(head),factor,prevPage==PianoMenu::Page::Songs);
+                    first,visible,dt,inverse.Transform(head),factor,prevPage==PianoMenu::Page::Songs,parts);
                 if(pressedRow<0 && pointer.pressed) log("Menu down target="+std::to_string(pointer.target)+" hand="+std::to_string(pointer.owner));
                 if(pressedRow>=0 && hit<0 && !pointer.pressed) {
                     log("Menu cancel target="+std::to_string(pressedRow)+
@@ -661,18 +666,33 @@ void Piarno::update() {
                 } else if(hit==handinput::Pointer::Record && prevPage==PianoMenu::Page::Songs)yEdge=true;
                 else if(hit==handinput::Pointer::Back) flipEdge=true;
                 else if(hit==handinput::Pointer::Play) playEdge=true;
-                else if(hit<count) {menu.row=hit;playEdge=true;}
+                else if(parts && hit>=handinput::Pointer::Work && hit<handinput::Pointer::Work+3)
+                    choice=hit-handinput::Pointer::Work;
+                else if(hit<count) {menu.row=hit;playEdge=!detailPage || hit==0;}
                 gestures.quiet=.35;
                 engine->sound.button();
                 log("Menu touch "+std::to_string(hit));
             }
         } else {pointer.clear();scroll.clear();}
+        if(parts && choice>=0 && !move && !flipEdge){
+            shortX=yEdge=false;
+            auto mode=progressForWork().partAt(prevRow-1);
+            playEdge=workui::enabled(choice,progressForWork().saved[mode]>0,int(workErrors[mode].marks().size()));
+        }
         int previousWork=menu.work;
         auto action=menu.update(move,focused && playEdge,focused && flipEdge,
                                       librarySize(),int(history.rows().size()),progressForWork().recent(),extraSongs(),
                                       shelfSuggestion(),studies());
         if(move && focused && menu.row!=prevRow)engine->sound.button();
-        if(menu.work!=previousWork) {scroll.clear();pointer.clear();}
+        if(menu.work!=previousWork) {
+            scroll.clear();pointer.clear();
+            workErrors={};
+            if(menu.work>=0 && !moonPath.empty()){
+                for(auto mode:{MoonParts::Both,MoonParts::Left,MoonParts::Right})
+                    workErrors[mode].bind(moonPath+repertoire::suffix(menu.piece(),mode)+".errors-v1",
+                                          totals[menu.piece()][mode]);
+            }
+        }
         if(focused && !move && !flipEdge && !playEdge && yEdge && !realMenu() && prevPage==PianoMenu::Page::Songs) {
             const int idx=menu.row;
             if(idx>=0 && (idx<int(lessons.size()) || (idx>=int(lessons.size())+3 && idx<int(lessons.size())+3+study::extra))) {
@@ -728,7 +748,8 @@ void Piarno::update() {
                 if(moonPractice.enabled) {
                     wantLeap=true;
                     part=progressForWork().partAt(menu.moonRow);
-                    resumeMoon=menu.moonRow<3 && progressForWork().saved[part];
+                    pendingReview=parts && choice==workui::Review;
+                    resumeMoon=!pendingReview && choice!=workui::Restart && progressForWork().saved[part];
                     if(part!=MoonParts::Both) MoonParts::select(soloClip,performanceClip(),part);
                     moonActive=false;
                     leap=part==MoonParts::Both?&performanceClip():&soloClip;
@@ -1290,6 +1311,7 @@ void Piarno::updateSongControls(const std::vector<Rigid>& controllers, bool play
 
 void Piarno::showIntroHome() {
     if(audition) finishAudition();
+    pendingReview=false;
     pendingSpot=-1;
     palm.hide(false);
     dock={};
@@ -1343,6 +1365,16 @@ void Piarno::beginIntroLesson() {
         if(moonPractice.enabled) {
             moonPractice.start(*leap,resumeMoon?progressForWork().saved[part]:0);
             if(resumeMoon) moonPractice.review=progressForWork().reviews[part];
+            if(pendingReview){
+                pendingReview=false;
+                dock=workErrors[part];
+                int start=dock.drill(int(moonPractice.count()));
+                if(start>=0){
+                    seekDock(start);
+                    leap->paused=true;
+                    log("Work review A="+std::to_string(start+1)+" B="+std::to_string(dock.b+1));
+                }
+            }
             log("Moon practice part="+std::to_string(part)+" resumed="+std::to_string(moonPractice.completed()));
             log("Moon practice groups="+std::to_string(moonPractice.count()));
         } else if(moonActive || liveMoon()) leap->rate=2;
@@ -1820,6 +1852,8 @@ void Piarno::renderIntroHome() {
     view.title=home?"钢琴教室":songsPage?(realMenu()?"真人课程":"分级课程"):shows?(menu.work<0?"名曲研习":currentWork().title):"设置与记录";
     view.home=home;
     view.library=songsPage || shows;
+    if(shows && menu.work>=0 && menu.row>0)
+        view.errorCount=int(workErrors[progressForWork().partAt(menu.row-1)].marks().size());
     if(songsPage) {
         view.tier=realMenu()?recorded::tier(menu.row):coordination::level(int(lessons.size()),menu.row);
         if(catalogReady()) view.switchTo=realMenu()?"切换到适配课":"切换到真人课";
@@ -1915,12 +1949,12 @@ void Piarno::renderIntroHome() {
             } else {
                 auto mode=progressForWork().partAt(i-1);
                 int total=totals[menu.piece()][mode];
-                auto saved=i<=3?progressForWork().saved[mode]:0;
-                name=std::string(MoonParts::name(mode))+"跟弹"+(i>3?"    重练":"");
+                auto saved=progressForWork().saved[mode];
+                name=std::string(MoonParts::name(mode))+"跟弹";
                 verb=keyboardAligned?(saved?"继续":"开始"):"对齐";
                 detail=saved?"继续第 "+std::to_string(saved+1)+" 组":"从第一组开始";
                 detail+="    共 "+std::to_string(total)+" 组";
-                if(i<=3 && total) progress=float(saved)/total;
+                if(total) progress=float(saved)/total;
             }
         } else if(shows || (home && i==0)) {
             name=showIndex<0?coordination::studies[i]:showIndex==1?"肖邦    真人示范":"月光";

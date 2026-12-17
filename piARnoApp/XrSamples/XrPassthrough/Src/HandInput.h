@@ -1,5 +1,6 @@
 #pragma once
 #include "TouchDepth.h"
+#include "WorkActions.h"
 #include "Alignment.h"
 #include "WaitGate.h"
 #include <array>
@@ -393,7 +394,7 @@ struct Scroll {
 };
 
 struct Pointer {
-    static constexpr int Back=10000,Play=10001,Record=10002,Tier=10003,Shelf=10006;
+    static constexpr int Back=10000,Play=10001,Record=10002,Tier=10003,Shelf=10006,Work=10007;
     struct Box {float x=0,y=0,w=0,h=0;};
     Box box;
     float x=0,y=0,pressure=0;
@@ -406,7 +407,7 @@ struct Pointer {
         // Preserve the previous physical button width at arm's reach.
         return std::clamp(distance / .96f,.54f/.96f,1.f);
     }
-    int locate(bool home,bool library,int first,int rows,bool graded=false) {
+    int locate(bool home,bool library,int first,int rows,bool graded=false,bool parts=false) {
         auto inside=[&](Box b) {
             if(std::abs(x-b.x)>b.w*.5f || std::abs(y-b.y)>b.h*.5f) return false;
             box=b;return true;
@@ -420,9 +421,12 @@ struct Pointer {
                 if(inside({-102.f+i*108,219,99,54})) return Tier+i;
             if(library && graded && inside({-235,-238,221,45})) return Shelf;
             if(library && inside({0,-238,184,45})) return Record;
-            if(library && inside({-235,-175,221,43})) return Play;
+            if(library && parts){
+                for(int i=0;i<3;++i)
+                    if(inside({workui::x(i),workui::y,workui::width,workui::height})) return Work+i;
+            } else if(library && inside({-235,-175,221,43})) return Play;
             for(int i=0;i<rows;i++) {
-                float cy=library?(rows-1)*39.f-10.f-78*i:rows*38.f-48-76*i;
+                float cy=library?workui::rowY(rows,i):rows*38.f-48-76*i;
                 if(inside({library?141.f:0.f,cy,library?448.f:638.f,68})) return first+i;
             }
         }
@@ -430,7 +434,7 @@ struct Pointer {
     }
     // All distances are physical metres. UI layout is in unscaled millimetres.
     int tick(Point right,Point left,bool home,bool library,int first,int rows,double dt,V eye,float scale,
-             bool graded=false) {
+             bool graded=false,bool parts=false) {
         if(dt<=0 || dt>.08 || eye.z<.18f) {clear();return -1;}
         auto nearPanel=[&](Point p) {return p && p->z<.105f && p->z>-.07f &&
             std::abs(p->x)<.41f*scale && std::abs(p->y)<.28f*scale;};
@@ -450,7 +454,7 @@ struct Pointer {
         // Keep the original contact through small excursions into a gutter.
         // A neighbouring button must never receive the release.
         const Box original=box;
-        int hit=locate(home,library,first,rows,graded);
+        int hit=locate(home,library,first,rows,graded,parts);
         if(pressed && hit!=target) {
             const float dx=std::max(0.f,std::abs(x-original.x)-original.w*.5f);
             const float dy=std::max(0.f,std::abs(y-original.y)-original.h*.5f);

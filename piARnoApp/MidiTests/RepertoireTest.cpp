@@ -25,8 +25,8 @@ int main(int argc,char** argv) {
     for(int row=0;row<works;row++){
         menu.row=row;
         assert(press()==A::None && menu.work==row && menu.row==0);
-        assert(press()==A::LiveMoon && menu.size(24,0,6,3)==7);
-        for(int mode=0;mode<6;mode++) {
+        assert(press()==A::LiveMoon && menu.size(24,0,6,3)==4);
+        for(int mode=0;mode<3;mode++) {
             menu.row=mode+1;
             assert(press()==A::MoonLesson && menu.moonRow==mode);
         }

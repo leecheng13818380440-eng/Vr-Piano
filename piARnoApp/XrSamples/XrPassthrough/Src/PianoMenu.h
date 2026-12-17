@@ -55,7 +55,7 @@ struct PianoMenu {
         switch(page) {
             case Page::Home: return 5;
             case Page::Shows:
-                if(!works.empty()) return work<0?int(works.size())+2+studies:1+advanced;
+                if(!works.empty()) return work<0?int(works.size())+2+studies:4;
                 return 3+advanced+studies;
             case Page::More: return moreRows;
             case Page::Songs: return songs;

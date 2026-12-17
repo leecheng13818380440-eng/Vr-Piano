@@ -102,7 +102,7 @@ int main(int argc,char** argv) {
     MoonParts parts;
     assert(parts.rows()==3);
     parts.saved={257,100,0};
-    assert(parts.rows()==5 && parts.partAt(3)==MoonParts::Both && parts.partAt(4)==MoonParts::Left);
+    assert(parts.rows()==3 && parts.partAt(0)==MoonParts::Both && parts.partAt(1)==MoonParts::Left);
     assert(parts.partAt(2)==MoonParts::Right);
     PianoLeap left,right;
     MoonParts::select(left,clip,MoonParts::Left);

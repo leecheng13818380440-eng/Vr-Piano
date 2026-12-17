@@ -3,6 +3,20 @@
 using namespace handinput;
 int main(){
     V l{-.4956f,0,0},r{.4956f,0,0},head{0,.4f,.45f};
+    for(int j=0;j<4;++j){
+        Pointer row;
+        row.x=141;row.y=workui::rowY(4,j);
+        assert(row.locate(false,true,0,4,false,true)==j);
+        assert(row.locate(false,true,0,4,false,false)==j);
+    }
+    for(int j=0;j<3;++j){
+        Pointer candidate;
+        auto tap=[&](float z){return candidate.tick(V{workui::x(j)*.001f,workui::y*.001f,z},
+            {},false,true,0,4,.014,head,1,false,true);};
+        assert(tap(.04f)==-1 && tap(.004f)==-1 && tap(.04f)==Pointer::Work+j);
+        candidate.x=workui::x(j);candidate.y=workui::y;
+        assert(candidate.locate(false,true,0,4,false,false)==-1);
+    }
     auto k=keyboard(l,r,head,false);
     assert(k && std::abs(k->center.z+.056f)<.0001f);
     assert(!keyboard(r,l,head,false));

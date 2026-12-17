@@ -1,6 +1,7 @@
 #pragma once
 #include "PerformanceScore.h"
 #include "PracticeReview.h"
+#include "WorkActions.h"
 #include <string>
 
 namespace scoreview {
@@ -22,13 +23,13 @@ struct MenuView {
     std::vector<MenuRow> rows;
     int first=0,count=0,selected=0;
     bool home=false,connected=false,library=false;
-    int tier=-1;
+    int tier=-1, errorCount=-1; // nonnegative on the three hand choices
     std::string switchTo;
     std::string lessonTag;
     float shift=0;
     bool scrolling=false;
     bool operator==(const MenuView& v) const {
-        return first==v.first && count==v.count && selected==v.selected &&
+        return errorCount==v.errorCount && first==v.first && count==v.count && selected==v.selected &&
             switchTo==v.switchTo && tier==v.tier && shift==v.shift && scrolling==v.scrolling && home==v.home && library==v.library && connected==v.connected &&
             title==v.title && status==v.status && lessonTag==v.lessonTag && rows==v.rows;
     }
@@ -369,7 +370,20 @@ inline void librarySurface(Drawing& d,std::vector<Caption>& labels,const MenuVie
         d.z=4;
         d.card(-352+117*item.progress,-133,234*item.progress,6,3,mint);
     }
-    if(item.enabled) {
+    if(menu.errorCount>=0){
+        const bool saved=item.progress>0;
+        const char* actions[]={saved?"A  继续练习":"继续练习",saved?"X  从头开始":"A  从头开始","Y  错段复习"};
+        for(int j=0;j<3;++j){
+            bool enabled=workui::enabled(j,saved,menu.errorCount);
+            bool primary=j==(saved?workui::Continue:workui::Restart);
+            d.z=3;
+            d.glass(workui::x(j),workui::y,workui::width,workui::height,17,
+                primary?white:enabled?Ink{55,104,142,255}:Ink{31,56,81,210},
+                primary?Ink{153,222,255,255}:navy,primary?white:Ink{141,194,227,112},1.4f);
+            text(actions[j],workui::x(j),workui::y,17,primary?navy:enabled?white:Ink{137,157,176,255});
+        }
+        text(menu.errorCount?"已记录 "+std::to_string(menu.errorCount)+" 处错音":"暂无错音记录",-235,-174,16,menu.errorCount?mint:soft);
+    } else if(item.enabled) {
         d.z=4;
         d.glass(-235,-175,221,43,21,white,{157,222,251,255},white,1.4f);
         text("A   "+item.action,-235,-175,19,navy);
@@ -377,7 +391,7 @@ inline void librarySurface(Drawing& d,std::vector<Caption>& labels,const MenuVie
     for(size_t i=0;i<menu.rows.size();i++) {
         auto& row=menu.rows[i];
         const bool on=!menu.scrolling && menu.first+int(i)==menu.selected;
-        const float y=(menu.rows.size()-1)*39.f-10.f-78.f*i+menu.shift;
+        const float y=workui::rowY(int(menu.rows.size()),int(i))+menu.shift;
         const float fade=std::clamp((194.f-std::abs(y+10))/38.f,0.f,1.f);
         if(fade<=0) continue;
         const size_t start=d.colors.size(),labelStart=labels.size();
@@ -411,7 +425,7 @@ inline void librarySurface(Drawing& d,std::vector<Caption>& labels,const MenuVie
     if(!menu.switchTo.empty()) {
         d.card(-235,-238,221,45,15,navy);
         text(menu.switchTo,-235,-238,18,mint);
-    } else text("上下滑动    捏边移动",-352,-238,15,soft,false);
+    } else text(menu.errorCount>=0?"先选跟弹方式    再选练习":"上下滑动    捏边移动",-352,-238,15,soft,false);
     if(item.record) text("查看上次记录",0,-238,17,mint);
     text("B  返回",309,-238,17,white);
 }
