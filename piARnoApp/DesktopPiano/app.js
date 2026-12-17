@@ -1,8 +1,46 @@
 const layer=document.createElement('canvas'),brush=layer.getContext('2d');
 const $=id=>document.getElementById(id), cv=$('c'), ctx=cv.getContext('2d'), video=$('video');
 const data=new DataView(bytes.buffer), groups=groupNotes(bytes), judge=new Judge();
+const segment=new Segment(), bars=waterfallData(bytes,groups);
+let rotated=false, strikes=0, loopingUntil=0;
+function refresh(){
+ for(const [id,on,label] of [
+  ['camState',!!stream,stream?'1　取景 '+video.videoWidth+' × '+video.videoHeight:'1　摄像头未开启'],
+  ['planeState',!!corners&&!Number.isInteger(align),align!==null?'2　正在对齐':corners?'2　已对齐':stream?'2　等待对齐':'2　虚拟键盘'],
+  ['portState',!!port,port?'3　'+port.name:'3　等待钢琴']]){
+   $(id).textContent=label;$(id).classList.toggle('ok',on);
+ }
+ $('rotate').hidden=!stream;$('undo').hidden=align===null||!points.length;
+ $('a').textContent=segment.a===null?'A 起点':'A · 第 '+(segment.a+1)+' 组';
+ $('b').textContent=segment.b===null?'B 终点':'B · 第 '+(segment.b+1)+' 组';
+ $('b').disabled=$('clear').disabled=segment.a===null;
+}
+function indexAt(i){
+ let l=0,r=groups.length;
+ while(l<r){const m=(l+r)>>1;if(groups[m].stop<i)l=m+1;else r=m}
+ return l;
+}
+function rewind(){
+ group=segment.a??0;
+ frame=group?Math.max(groups[group-1].stop+1,groups[group].stop-fps*.6):0;
+ error=null;silence();loopingUntil=0;
+}
+function marker(){return Math.min(groups.length-1,indexAt(Math.floor(frame)))}
+$('a').onclick=()=>{setPlay(false);segment.start(marker());refresh();msg('已设起点。拖动进度，点 B 终点。')};
+$('b').onclick=()=>{
+ setPlay(false);
+ if(!segment.finish(marker()))return msg('终点需要在起点之后。');
+ rewind();refresh();msg('已选好循环范围。点播放或开始跟练。');
+};
+$('clear').onclick=()=>{segment.clear();loopingUntil=0;refresh();msg('已取消循环。')};
+$('speed').oninput=()=>{$('rate').textContent=$('speed').value+'%'};
 let frame=0, group=0, playing=false, practice=false, error=null, correct=0, misses=0, now=0;
 let stream=null, midi=null,port=null,align=null,points=[],corners=null,w=0,h=0,scale=1,rect,project;
+$('wide').onclick=async()=>{
+ try{if(document.fullscreenElement)await document.exitFullscreen();else await document.querySelector('main').requestFullscreen()}
+ catch{msg('请用 F11 进入全屏。')}
+};
+document.onfullscreenchange=()=>{$('wide').textContent=document.fullscreenElement?'退出全屏':'全屏'};
 const msg=t=>$('msg').textContent=t;
 const fallback=[[.034,.41],[.966,.41],[.966,.72],[.034,.72]];
 const pcm=new Int16Array(Uint8Array.from(atob('/*PCM*/'),c=>c.charCodeAt(0)).buffer);
@@ -37,33 +75,36 @@ function setPlay(on){
  if(on&&stream&&!corners){msg('先对齐琴键，或关闭摄像头使用虚拟键盘。');return}
  if(on&&align!==null)return;
  if(on&&practice&&!port){msg('先连接钢琴并允许 MIDI 访问，再开始跟练。');return}
- if(on&&(frame>=last||(practice&&group===groups.length)))seek(0);
+ if(on&&segment.outside(marker()))rewind();
+ if(on&&!loopingUntil&&(frame>=last||(practice&&group===groups.length)))seek(0);
  playing=on;now=performance.now();$('play').textContent=on?'Ⅱ 暂停':practice?'▶ 开始跟练':'▶ 播放';
  if(!on)silence();else if(!practice){audioInit();sound(Math.floor(frame))}
 }
 function seek(i){
- setPlay(false);frame=i;group=groups.findIndex(g=>g.stop>=i);
+ setPlay(false);loopingUntil=0;frame=i;group=indexAt(i);
  if(group<0)group=groups.length;
  correct=misses=0;error=null;
 }
 function mode(p){
- practice=p;seek(0);$('demo').classList.toggle('on',!p);$('practice').classList.toggle('on',p);
+ practice=p;seek(Math.floor(frame));$('demo').classList.toggle('on',!p);$('practice').classList.toggle('on',p);
  msg(p?'跟练会停在目标键。和弦请在 120 毫秒内一起弹下。':'左手粉色，右手蓝色。金色键的指法暂不确定。');
  if(p&&!port)connect();
 }
 $('play').onclick=()=>setPlay(!playing);
-$('reset').onclick=()=>seek(0);
+$('reset').onclick=()=>{seek(0);rewind()};
 $('demo').onclick=()=>mode(false);$('practice').onclick=()=>mode(true);
 $('seek').oninput=e=>seek(+e.target.value);
 document.onkeydown=e=>{if(e.code==='Space'&&!e.repeat&&!['SELECT','INPUT'].includes(e.target.tagName)){e.preventDefault();setPlay(!playing)}};
 function listen({data:[s,n,v],timeStamp:t}){
  const op=s&240;if(op===176&&[120,123].includes(n)){judge.held.clear();return}
  if(op!==144&&op!==128)return;
- const current=groups[group], armed=playing&&practice&&current&&frame>=current.stop;
+ if(op===144&&v>0)$('lastNote').textContent='收到 '+pitch(n)+'　力度 '+v+'　共 '+(++strikes)+' 次';
+ const current=groups[group], armed=!loopingUntil&&playing&&practice&&current&&frame>=current.stop;
  const state=judge.input(n,op===144&&v>0,t,armed?current.keys:null);
  if(state==='ok'){
   group++;correct++;error=null;
-  if(group===groups.length){frame=last;setPlay(false);msg('全曲完成！可以拖动进度条再练一段。')}
+  if(segment.b!==null&&group>segment.b){loopingUntil=performance.now()+600;msg('本段完成，准备再弹一次。')}
+  else if(group===groups.length){frame=last;setPlay(false);msg('全曲完成！可以拖动进度条再练一段。')}
   else msg('弹对了 · 继续');
  }else if(state==='wrong'){misses++;error={n,t:performance.now()};msg('刚才弹了 '+pitch(n)+'，请按亮起的琴键。')}
  else if(state==='extra'||state==='late')msg('松开琴键，再一起弹这个和弦。');
@@ -72,9 +113,10 @@ async function bind(){
  const input=[...midi.inputs.values()].find(p=>/Digital Piano|P-121|Yamaha/i.test(p.name)&&p.state==='connected');
  if(input&&input===port)return;
  if(port)port.onmidimessage=null;
- port=null;judge.held.clear();$('midi').classList.remove('live');$('midi').textContent='连接钢琴';
- if(!input){if(practice)setPlay(false);msg('未找到 P-121，请检查 USB TO HOST 连接。');return}
- await input.open();port=input;input.onmidimessage=listen;
+ port=null;judge.held.clear();strikes=0;$('lastNote').textContent='按键检测　—';refresh();$('midi').classList.remove('live');$('midi').textContent='连接钢琴';
+ if(practice)setPlay(false);
+ if(!input){msg('未找到 P-121，请检查 USB TO HOST 连接。');return}
+ await input.open();port=input;input.onmidimessage=listen;refresh();
  $('midi').classList.add('live');$('midi').textContent='● 钢琴已连接';msg('已连接 '+input.name+'，点击开始跟练。');
 }
 async function connect(){
@@ -96,14 +138,27 @@ function resize(){
  scale=Math.max(4,Math.hypot(...project(.51,.6).map((n,i)=>n-project(.49,.6)[i]))/.86);
 }
 new ResizeObserver(resize).observe(cv);video.onloadedmetadata=resize;
-function saveKey(){return 'p121-plane-'+stream.getVideoTracks()[0].getSettings().deviceId+'-'+video.videoWidth+'x'+video.videoHeight}
+function saveKey(){return 'p121-plane-'+stream.getVideoTracks()[0].getSettings().deviceId+'-'+video.videoWidth+'x'+video.videoHeight+(rotated?'-180':'')}
 function stopCamera(){
  if(stream)stream.getTracks().forEach(t=>t.stop());
  stream=null;video.srcObject=null;corners=null;align=null;points=[];
  $('align').disabled=true;$('align').textContent='对齐琴键';$('devices').hidden=true;$('camera').textContent='开启摄像头';
- $('stage').style.aspectRatio='';resize();
+ rotated=false;video.style.transform='';$('stage').style.aspectRatio='';resize();refresh();
 }
+function loadPlane(){
+ corners=null;align=null;points=[];
+ video.style.transform=rotated?'rotate(180deg)':'';
+ try{const saved=JSON.parse(localStorage.getItem(saveKey()));if(saved&&valid(saved))corners=saved}catch{}
+ $('align').textContent=corners?'重新对齐':'对齐琴键';resize();refresh();
+}
+$('rotate').onclick=()=>{
+ setPlay(false);rotated=!rotated;
+ try{localStorage.setItem('angle-'+stream.getVideoTracks()[0].getSettings().deviceId,String(rotated))}catch{}
+ loadPlane();msg(corners?'已恢复当前方向的对齐。':'请在当前方向重新对齐。');
+};
+$('undo').onclick=()=>{if(align>0){points.pop();align--;refresh()}};
 async function camera(id){
+ $('camera').disabled=true;
  stopCamera();setPlay(false);
  try{
   const open=id=>navigator.mediaDevices.getUserMedia({video:{width:{ideal:1920},height:{ideal:1080},...(id?{deviceId:{exact:id}}:{})},audio:false});
@@ -119,27 +174,32 @@ async function camera(id){
   $('devices').value=stream.getVideoTracks()[0].getSettings().deviceId;
   $('devices').hidden=false;$('camera').textContent='关闭摄像头';$('align').disabled=false;
   stream.getVideoTracks()[0].onended=()=>{stopCamera();msg('摄像头已断开，可重新开启。')};
-  try{const saved=JSON.parse(localStorage.getItem(saveKey()));if(saved&&valid(saved))corners=saved}catch{}
+  try{rotated=localStorage.getItem('angle-'+$('devices').value)==='true'}catch{}
+  loadPlane();
   $('stage').style.aspectRatio=video.videoWidth+'/'+video.videoHeight;resize();
   msg(corners?'已恢复对齐。移动镜头后请重新对齐。':'请拍全琴键，点击「对齐琴键」。');
- }catch{stopCamera();msg('请允许 Edge 使用摄像头，确认摄像头没有被其他软件占用。')}
+ }catch{stopCamera();msg('请允许 Edge 使用摄像头，确认摄像头没有被其他软件占用。')}finally{$('camera').disabled=false}
 }
 $('camera').onclick=()=>stream?stopCamera():camera();$('devices').onchange=e=>camera(e.target.value);
 $('align').onclick=()=>{
- setPlay(false);points=[];align=align===null?null:0;
+ setPlay(false);points=[];align=align===null?0:null;
  $('align').textContent=align===null?'对齐琴键':'取消对齐';
+ refresh();if(align===null)return msg('已取消对齐。');
  msg('按实际音高找左右，后沿靠谱架，前沿靠琴凳。只框白键区域。');
 };
 cv.onclick=e=>{
  if(align===null)return;
  let x=(e.offsetX-rect.x)/rect.W,y=(e.offsetY-rect.y)/rect.H;
  if(x<0||x>1||y<0||y>1)return;
- points.push([x,y]);align++;
+ points.push([x,y]);align++;refresh();
  if(align===4){
-  if(!valid(points)){points=[];align=0;msg('四角顺序不正确，请重新点击。');return}
+  if(!valid(points)){points=[];align=0;refresh();msg('四角顺序不正确，请重新点击。');return}
   corners=points;align=null;$('align').textContent='重新对齐';resize();
   try{localStorage.setItem(saveKey(),JSON.stringify(corners))}catch{}
-  msg('已对齐，检查中央 C 和两端。位置有偏差可重新对齐。');
+  refresh();
+  if(project(.5,1)[1]<project(.5,0)[1])return msg('琴键朝向颠倒。请旋转 180° 后重新对齐，便于显示瀑布流。');
+  if(Math.min(project(0,0)[1],project(1,0)[1])<60)return msg('对齐成功。琴键上方空间有限，建议调整镜头给瀑布流留出空间。');
+  msg('按最左白键、中央 C、最右白键，检查绿色高亮是否跟手。');
  }
 };
 window.addEventListener('pagehide',()=>{stopCamera();silence();if(port)port.close()});
@@ -196,6 +256,30 @@ function hand(side,i,lit){
  }
  ctx.restore();
 }
+function waterfall(){
+ // Use the rear key edge as the strike line even on a tilted camera image.
+ const start=indexAt(frame),horizon=2.4*fps;
+ const top=Math.min(project(0,0)[1],project(1,0)[1]);
+ const height=Math.min(h*.45,top-12);
+ if(height<24||project(.5,1)[1]<project(.5,0)[1])return;
+ ctx.save();ctx.lineCap='round';
+ path([project(0,0),project(1,0)],null,'#b8fff4',2);
+ for(let j=start;j<groups.length&&(segment.b===null||j<=segment.b)&&groups[j].stop-frame<horizon;j++){
+  const g=groups[j],distance=(g.stop-frame)/horizon;
+  const y=height*distance;
+  ctx.globalAlpha=Math.min(1,(1-distance)*5);
+  const at=n=>{const [x,v]=project(center(n)/43,0);return [x,v-y]};
+  if(g.keys.length>1)path(g.keys.map(at),null,'#ffd57b',j===start?2:1);
+  for(const {n,end,f} of bars[j]){
+   const [x,v]=at(n),width=scale*(black(n)?.34:.51);
+   const len=Math.min(height-y,Math.max(4,(end-g.stop)*height/horizon-2));
+   ctx.fillStyle=f>10||!f?'#ffcd56':colors[f>5?1:0];
+   ctx.beginPath();ctx.roundRect(x-width/2,v-len,width,len,Math.min(4,width/2));ctx.fill();
+   if(len>15&&width>=10&&f>0&&f<=10)text(String((f-1)%5+1),[x,v-8],'#071825',11);
+  }
+ }
+ ctx.restore();
+}
 function draw(i){
  ctx.clearRect(0,0,w,h);cv.style.cursor=align===null?'default':'crosshair';
  if(align!==null){
@@ -205,12 +289,13 @@ function draw(i){
   for(const [x,y] of pts){ctx.beginPath();ctx.arc(x,y,6,0,7);ctx.fillStyle='#68ffcf';ctx.fill()}
   return;
  }
- const target=practice?groups[group]:null,wait=target&&frame>=target.stop;
+ const target=practice&&!loopingUntil?groups[group]:null,wait=target&&frame>=target.stop;
  const active=practice?(wait?target.keys:[]):notes.filter(n=>finger(n,i));
  const lit=new Map(active.map(n=>[finger(n,i),n]));
- $('message').textContent=stream&&!corners?'请先点「对齐琴键」':frame>=last?'本轮完成':wait?'请弹　'+active.map(pitch).join('  +  '):practice?'下一组　'+(target?.keys||[]).map(pitch).join('  +  '):active.length?active.map(pitch).join('　'):'月光　·　真人示范';
+ $('message').textContent=loopingUntil?'准备再弹一次':stream&&!corners?'请先点「对齐琴键」':frame>=last?'本轮完成':wait?'请弹　'+active.map(pitch).join('  +  '):practice?'下一组　'+(target?.keys||[]).map(pitch).join('  +  '):active.length?active.map(pitch).join('　'):'月光　·　真人示范';
  $('score').textContent=practice?'完成 '+correct+' 组　错键 '+misses+' 次':'';
  if(stream&&!corners)return;
+ if($('falls').checked)waterfall();
  const pt=(x,y)=>project(x/43,y);
  for(const n of [...whites,...notes.filter(black)]){
   const b=black(n),x=center(n),dx=b?.225:.482,depth=b?.66:1;
@@ -225,16 +310,21 @@ function draw(i){
   ctx.beginPath();ctx.arc(...q,scale*.54,0,7);ctx.fillStyle=colors[f>5?1:0];ctx.fill();
   text(String((f-1)%5+1),q,'#081626',scale*.72);
  }
- hand(0,i,lit);hand(1,i,lit);
+ if(playing||frame>0){hand(0,i,lit);hand(1,i,lit)}
 }
 function clock(i){const n=Math.floor(i/fps);return Math.floor(n/60)+':'+String(n%60).padStart(2,'0')}
 function loop(t){
- if(playing){
+ if(playing&&loopingUntil&&t>=loopingUntil){rewind();if(!practice)sound(Math.floor(frame))}
+ if(playing&&!loopingUntil){
   const before=Math.floor(frame);
-  frame=Math.min(last,frame+Math.min(100,t-now)*fps*(+$('speed').value)/1000);
+  frame=Math.min(last,frame+Math.max(0,Math.min(100,t-now))*fps*(+$('speed').value)/100000);
   if(practice&&group<groups.length)frame=Math.min(frame,groups[group].stop);
-  if(!practice)for(let j=before+1;j<=frame;j++)sound(j);
-  if(frame>=last)setPlay(false);
+  if(!practice){
+   const end=segment.endFrame(groups);
+   for(let j=before+1;j<=frame&&j<end;j++)sound(j);
+   if(frame>=end){frame=groups[segment.b].stop;loopingUntil=t+400;silence()}
+  }
+  if(frame>=last&&!loopingUntil)setPlay(false);
  }
  now=t;$('seek').value=Math.floor(frame);$('time').textContent=clock(frame)+' / '+clock(last);
  draw(Math.floor(frame));requestAnimationFrame(loop);

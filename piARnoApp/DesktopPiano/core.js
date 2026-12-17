@@ -57,3 +57,27 @@ class Judge {
   return required.every(k=>time-this.held.get(k)<=120)?'ok':'late';
  }
 }
+
+// The loop ends after the last selected attack, before the next one.
+class Segment {
+ constructor(){this.clear()}
+ clear(){this.a=this.b=null}
+ start(index){this.a=index;this.b=null}
+ finish(index){
+  if(this.a===null||index<this.a)return false;
+  this.b=index;return true;
+ }
+ outside(index){return this.b!==null&&(index<this.a||index>this.b)}
+ endFrame(groups){
+  if(this.b===null)return Infinity;
+  const g=groups[this.b],next=groups[this.b+1];
+  return next?Math.min(g.stop+fps*.65,next.start):last;
+ }
+}
+function waterfallData(bytes,groups){
+ return groups.map(g=>g.keys.map(n=>{
+  let end=g.stop+1;
+  while(end<=last&&bytes[4+400*end+312+n-21])end++;
+  return {n,end,f:bytes[4+400*g.stop+312+n-21]};
+ }));
+}

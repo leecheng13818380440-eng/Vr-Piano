@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob:; connect-src 'none'">
-<title>月光 · 桌面钢琴教室</title>
+<title>piARno · 摄像头跟练</title>
 <style>
 *{box-sizing:border-box}body{background:#0c121b;color:#edf5ff;margin:0;font:16px "Microsoft YaHei UI",sans-serif}main{width:min(96%,1550px);margin:auto;padding:18px 0}
 header,footer,.line,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,footer{justify-content:space-between}h1{font-size:23px;margin:0}small,#time{font-size:14px;color:#a7b8cd}button,select{font:inherit;color:#ddecff;padding:10px 16px;border-radius:11px;background:#202e41;border:1px solid #34435b;cursor:pointer}button:hover{border-color:#7ef1cf}button:disabled{opacity:.45;cursor:default}button.on,#play{background:#7af1d3;color:#062c32;font-weight:700;border-color:transparent}button.live{color:#7af1d3}select{max-width:235px}
@@ -10,13 +10,33 @@ video,canvas{position:absolute;width:100%;height:100%;object-fit:contain}canvas{
 #message{position:absolute;top:4%;left:50%;transform:translateX(-50%);text-align:center;pointer-events:none;width:max-content;max-width:97%;padding:12px 24px;border-radius:15px;background:#0a1625e8;color:#eaf2ff;font-size:clamp(16px,2vw,28px);font-weight:600}
 #msg{margin:12px 0;color:#b7c9dc;min-height:24px}input{accent-color:#7af1d3}#seek{width:100%;margin:0 0 14px}
 .pink{color:#ff80ae}.blue{color:#7adaff}#tip{padding-top:12px;border-top:1px solid #293649;color:#93a9c1;font-size:14px}#score{font-variant-numeric:tabular-nums}button:focus-visible{outline:3px solid white}
+body{background:#09101c}main{padding:14px 0}header{padding-bottom:10px;border-bottom:1px solid #243447}h1{letter-spacing:.02em}h1 b{color:#7af1d3;font-size:18px;margin-right:18px}
+button,select{font-size:14px;padding:9px 14px}button:not(:disabled):active{transform:translateY(1px)}
+#stage{width:100%;max-height:58vh;margin:10px auto;background:radial-gradient(ellipse at 50% 100%,#213856,#101b2c 78%);border:1px solid #263950}
+#message{top:3%;font-size:clamp(14px,1.6vw,23px);padding:7px 18px}
+#checks{display:flex;gap:16px;align-items:center;flex-wrap:wrap;color:#aabdd4;font-size:14px;margin:10px 0}
+#checks span{display:flex;align-items:center;gap:7px}
+#checks span:before{content:"";border-radius:50%;width:7px;height:7px;background:#647b97}
+#checks span.ok{color:#79e8c8}#checks span.ok:before{background:#72f6cf;box-shadow:0 0 9px #73f9cb77}
+#checks strong{margin-left:auto;color:#ffdb91;font-weight:500}
+label{display:inline-flex;align-items:center;gap:6px;font-size:14px}
+input{cursor:pointer}#speed{width:clamp(100px,12vw,190px)}#opacity{width:95px}
+#seek{margin:0;flex:1;min-width:100px}#timeline{margin:5px 0 11px;flex-wrap:nowrap}
+#time,#rate{font-variant-numeric:tabular-nums}#rate{color:#76f6d6;min-width:42px}#tip,details{font-size:12px;line-height:1.7;color:#8ba2bd}
+#score{color:#7af1d3}summary{cursor:pointer}#msg{font-size:14px}#msg:empty{display:none}
+@media(max-height:800px){#stage{max-height:51vh}main{padding:8px 0}}
+#message{top:auto;bottom:2%;font-size:16px}
+main:fullscreen{width:100%;max-width:none;padding:8px 16px;background:#09101c;overflow:auto}
+main:fullscreen #stage{max-height:calc(100vh - 244px)}
+main:fullscreen #tip,main:fullscreen details{display:none}
 </style><main>
-<header><div><h1>月光　<small>德彪西 · 真人双手</small></h1></div>
-<nav><button id="camera">开启摄像头</button><select id="devices" hidden aria-label="视频设备"></select><button id="align" disabled>对齐琴键</button><button id="midi">连接钢琴</button></nav></header>
+<header><div><h1><b>piARno</b>月光　<small>德彪西 · 真人双手</small></h1></div>
+<nav><button id="camera">开启摄像头</button><select id="devices" hidden aria-label="视频设备"></select><button id="rotate" hidden>旋转 180°</button><button id="align" disabled>对齐琴键</button><button id="undo" hidden>撤销上一步</button><button id="midi">连接钢琴</button><button id="wide">全屏</button></nav></header>
+<div id="checks"><span id="camState">1　摄像头未开启</span><span id="planeState">2　虚拟键盘</span><span id="portState">3　等待钢琴</span><strong id="lastNote">按键检测　—</strong></div>
 <section id="stage"><video id="video" muted autoplay playsinline></video><canvas id="c"></canvas><div id="message"></div></section>
-<input id="seek" type="range" min="0" max="16308" value="0" aria-label="演奏位置">
-<footer><nav><button id="play">▶ 播放</button><button id="reset">从头开始</button><button id="demo" class="on">示范</button><button id="practice">跟练</button><select id="speed" aria-label="示范速度"><option value="0.25">¼ 速</option><option value="0.5" selected>半速</option><option value="1">原速</option></select><span id="time"></span></nav>
-<div class="line"><span class="pink">● 左手</span><span class="blue">● 右手</span><label>幽灵手 <input type="range" min="0" max="100" value="78" id="opacity"></label></div></footer>
+<div class="line" id="timeline"><span id="time"></span><input id="seek" type="range" min="0" max="16308" value="0" aria-label="演奏位置"><button id="a">A 起点</button><button id="b" disabled>B 终点</button><button id="clear" disabled>清除循环</button></div>
+<footer><nav><button id="play">▶ 播放</button><button id="reset">从头开始</button><button id="demo" class="on">示范</button><button id="practice">跟练</button><label>速度 <input type="range" min="20" max="100" value="50" id="speed"><output id="rate">50%</output></label></nav>
+<div class="line"><label><input id="falls" type="checkbox" checked>瀑布流</label><span class="pink">● 左手</span><span class="blue">● 右手</span><label>幽灵手 <input type="range" min="0" max="100" value="78" id="opacity"></label></div></footer>
 <footer><div id="msg" role="status">可以直接播放。叠加真琴时，请让镜头拍全 73 键，再点「对齐琴键」。</div><span id="score"></span></footer>
 <div id="tip">P-121　·　空格播放或暂停　·　跟练按 MIDI 判断音高，和弦同时弹下　·　画面仅在本机显示<br>动作来自 FürElise #81 · Wang 等，SIGGRAPH Asia 2024 · CC BY-NC 4.0 仅限非商业用途 · 平面投影与估算指法</div></main>
 <script>/*CORE*/

@@ -25,3 +25,15 @@ for(const g of groups){
  assert.equal(a.at(-1),'ok');g.keys.forEach(n=>judge.input(n,false,60));
 }
 console.log('PASS 73 keys, perspective, 874 groups, 1473 attacks, wrong and late notes');
+
+const {Segment,waterfallData}=new Function(src+';return {Segment,waterfallData}')();
+const loop=new Segment();
+assert(!loop.finish(1));
+loop.start(10);assert(!loop.finish(9));assert(loop.finish(10));
+assert(!loop.outside(10)&&loop.outside(11));
+assert(loop.endFrame(groups)>groups[10].stop&&loop.endFrame(groups)<=groups[11].start);
+loop.clear();assert.equal(loop.endFrame(groups),Infinity);
+const attacks=waterfallData(clip,groups);
+assert.equal(attacks.flat().length,1473);
+attacks.forEach((list,i)=>list.forEach(note=>assert(note.end>groups[i].stop)));
+console.log('PASS loop boundaries and waterfall durations');
