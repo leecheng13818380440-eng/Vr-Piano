@@ -1,7 +1,7 @@
 const fs=require('node:fs'),assert=require('node:assert/strict');
-const {Chest,projector}=new Function(['core.js','chest.js'].map(f=>fs.readFileSync(__dirname+'/'+f,'utf8')).join('\n')+';return {Chest,projector}')();
+const {Chest,projector,findKeyboard}=new Function(['core.js','chest.js','keyboard.js'].map(f=>fs.readFileSync(__dirname+'/'+f,'utf8')).join('\n')+';return {Chest,projector,findKeyboard}')();
 const width=640,height=360;
-for(const count of [15,22,43]){
+for(const count of [15,22,29,43]){
  const plane=[[60,100],[580,100],[580,230],[60,230]].map(([x,y])=>[x/width,y/height]);
  function scene(dx,dy,angle=0,zoom=1,cover=0){
   const g=new Uint8Array(width*height);
@@ -14,6 +14,20 @@ for(const count of [15,22,43]){
   return g;
  }
  const ref=scene(0,0),t=new Chest(ref,width,height,plane,count);
+ const [lo,hi]={15:[48,72],22:[48,84],29:[36,84],43:[28,100]}[count];
+ const image=new Uint8Array(width*height).fill(35);
+ assert.equal(findKeyboard(image,width,height,lo,hi),null);
+ const gap=520/count;
+ for(let i=0;i<count;i++){
+  const x=60+i*gap;
+  for(let y=100;y<100+gap*4;y++){
+   const u=(i+(count===43?2:0))%7;
+   image.fill(224,y*width+Math.round(x),y*width+Math.round(x+gap));
+   if(i&&u&&u!==3&&y<100+gap*2.5)image.fill(22,y*width+Math.round(x-gap*.26),y*width+Math.round(x+gap*.26));
+  }
+ }
+ const auto=findKeyboard(image,width,height,lo,hi);
+ assert(auto&&Math.abs(auto[0][0]*width-60)<3&&Math.abs(auto[2][1]*height-100-gap*4)<3,'auto '+count);
  for(const [x,y,a,z,c] of [[0,0,0,1,0],[9,-4,.007,1.006,0],[17,3,.016,1.012,44],[21,8,.024,1.018,0]]){
   const result=t.update(scene(x,y,a,z,c));assert(result,'lost at '+count+' '+x);
   const p=projector(result.plane)(.5,.5);
