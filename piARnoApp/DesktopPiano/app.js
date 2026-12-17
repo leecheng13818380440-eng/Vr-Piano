@@ -88,7 +88,7 @@ function recheck(t,gray,stable){
 let rotated=false, strikes=0, loopingUntil=0;
 function refresh(){
  for(const [id,on,label] of [
-  ['camState',!!stream,stream?simulated?'1　模拟画面':'1　取景 '+video.videoWidth+' × '+video.videoHeight:'1　摄像头未开启'],
+  ['camState',!!stream,stream?simulated?'1　模拟画面':'1　'+(stream.getVideoTracks()[0]?.label||'取景')+'　'+video.videoWidth+' × '+video.videoHeight:'1　摄像头未开启'],
   ['planeState',!!corners,corners?'2　已对齐':stream?'2　自动识别中':'2　虚拟键盘'],
   ['portState',!!port,port?'3　'+port.name:'3　等待钢琴']]){
    $(id).textContent=label;$(id).classList.toggle('ok',on);
@@ -357,7 +357,7 @@ function stopCamera(){
  resetTrack();
  if(stream)stream.getTracks().forEach(t=>t.stop());
  stream=null;video.srcObject=null;corners=null;
- $('align').disabled=true;$('align').textContent='重新识别';$('devices').hidden=true;$('camera').textContent='开启摄像头';
+ $('align').disabled=true;$('align').textContent='重新识别';$('camera').textContent='开启摄像头';
  rotated=false;video.style.transform='';$('stage').style.aspectRatio='';resize();refresh();
 }
 function loadPlane(){
@@ -404,29 +404,85 @@ $('simulate').onclick=async()=>{
  await video.play();if(!simulated)return;
  loadPlane();
 };
+const devices=$('devices');
+const isDF=name=>/icspring|DF100/i.test(name);
+function preferred(list){
+ return list.find(d=>isDF(d.label))||list.find(d=>/OBSBOT/i.test(d.label));
+}
+async function inputs(){
+ const all=await navigator.mediaDevices.enumerateDevices();
+ return all.filter(d=>d.kind==='videoinput'&&d.deviceId);
+}
+function renderInputs(list){
+ const track=!simulated&&stream?.getVideoTracks()[0];
+ const id=track?.getSettings().deviceId;
+ const active=track&&(list.find(d=>d.deviceId===id)||list.find(d=>track.label&&d.label===track.label));
+ const options=list.map((d,i)=>new Option(d.label.trim()||'摄像头 '+(i+1),d.deviceId));
+ if(!active)options.unshift(new Option(track?.label|| (track?'当前摄像头 · 名称不可用':'自动选外接摄像头'),''));
+ devices.replaceChildren(...options);
+ devices.selectedIndex=active?list.indexOf(active):0;
+ devices.disabled=!!track&&!list.length;
+}
+let requestNo=0;
+async function refreshInputs(report=false){
+ const before=requestNo;
+ try{
+  const list=await inputs();
+  if(before!==requestNo||$('camera').disabled)return;
+  renderInputs(list);
+  if(report)msg(list.length?'找到 '+list.length+' 个视频设备，可在上方切换。':'开启摄像头并授权后，刷新设备查看列表。');
+ }catch{if(report)msg('设备列表暂不可用，请检查摄像头连接。')}
+}
 async function camera(id){
- $('camera').disabled=true;
+ if($('camera').disabled)return;
+ ++requestNo;
+ $('camera').disabled=devices.disabled=$('rescan').disabled=$('simulate').disabled=true;
  stopCamera();setPlay(false);
  try{
   const open=id=>navigator.mediaDevices.getUserMedia({video:{width:{ideal:1920},height:{ideal:1080},...(id?{deviceId:{exact:id}}:{})},audio:false});
-  let list=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
-  stream=await open(id||list.find(d=>/OBSBOT/i.test(d.label))?.deviceId);
-  list=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
-  let best=list.find(d=>/OBSBOT/i.test(d.label));
-  if(!id&&best&&stream.getVideoTracks()[0].getSettings().deviceId!==best.deviceId){
-   stream.getTracks().forEach(t=>t.stop());stream=await open(best.deviceId);
+  let list=await inputs().catch(()=>[]);
+  const wanted=id||preferred(list)?.deviceId;
+  stream=await open(wanted);
+  list=await inputs().catch(()=>list);
+  const best=preferred(list),initial=stream.getVideoTracks()[0];
+  if(!id&&best&&initial.getSettings().deviceId!==best.deviceId&&initial.label!==best.label){
+   initial.stop();stream=await open(best.deviceId);
   }
+  const track=stream.getVideoTracks()[0];
   video.srcObject=stream;await video.play();
-  $('devices').replaceChildren(...list.map(d=>new Option(d.label,d.deviceId)));
-  $('devices').value=stream.getVideoTracks()[0].getSettings().deviceId;
-  $('devices').hidden=false;$('camera').textContent='关闭摄像头';$('align').disabled=false;
-  stream.getVideoTracks()[0].onended=()=>{stopCamera();msg('摄像头已断开，可重新开启。')};
-  try{rotated=localStorage.getItem('angle-'+$('devices').value)==='true'}catch{}
+  renderInputs(list);
+  $('camera').textContent='关闭摄像头';$('align').disabled=false;
+  track.onended=()=>{
+   if(stream?.getVideoTracks()[0]!==track)return;
+   setPlay(false);stopCamera();refreshInputs();msg('摄像头已断开，重新插好后点击「开启摄像头」。');
+  };
+  if(isDF(track.label))$('mountMode').value='fixed';
+  try{rotated=localStorage.getItem('angle-'+devices.value)==='true'}catch{}
   loadPlane();
   $('stage').style.aspectRatio=video.videoWidth+'/'+video.videoHeight;resize();
- }catch{stopCamera();msg('请允许 Edge 使用摄像头，确认摄像头没有被其他软件占用。')}finally{$('camera').disabled=false}
+  if(!list.length)msg('当前使用 '+(track.label||'默认摄像头')+'，请点「刷新设备」重新读取列表。');
+ }catch(e){
+  stopCamera();
+  msg(e.name==='NotAllowedError'?'请在 Edge 中允许摄像头访问。':e.name==='NotReadableError'?'无法读取摄像头，请关闭占用它的旧预览再试。':'摄像头打开失败，请刷新设备后重试。'+e.name);
+ }finally{
+  $('camera').disabled=$('rescan').disabled=$('simulate').disabled=false;
+  if(!stream)devices.disabled=false;
+  refreshInputs();
+ }
 }
-$('camera').onclick=()=>stream&&!simulated?stopCamera():camera();$('devices').onchange=e=>camera(e.target.value);
+$('camera').onclick=()=>{
+ if(stream&&!simulated){setPlay(false);stopCamera();refreshInputs()}
+ else camera();
+};
+devices.onchange=()=>camera(devices.value);
+$('rescan').onclick=()=>refreshInputs(true);
+navigator.mediaDevices?.addEventListener('devicechange',()=>refreshInputs());
+refreshInputs();
+if(location.hostname==='127.0.0.1'&&location.hash==='#usb'){
+ $('mountMode').value='fixed';
+ resetTrack();
+ camera();
+}
 $('align').onclick=()=>{setPlay(false);loadPlane()};
 window.addEventListener('pagehide',()=>{stopCamera();silence();if(port)port.close()});
 document.onvisibilitychange=()=>{if(document.hidden)setPlay(false)};
