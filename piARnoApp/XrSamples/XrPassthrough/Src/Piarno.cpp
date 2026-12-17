@@ -2691,7 +2691,8 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
     scoreview::Cues cues;
     if(showBlend || basic) cues.intensity=layers.notes.percent*.01f;
     if(showBlend) {
-        if(moonPractice.waiting(leap->cursor)) cues.targets=moonPractice.missing();
+        const size_t limit=dock.looping()?size_t(dock.b+1)*(duet==2?2:1):moonPractice.count();
+        cues.follow(moonPractice,leap->cursor,PianoLeap::fps,leap->speed(),limit);
         for(int k=28;k<=100;k++) {
             const auto state=moonPractice.light(k);
             hits[k]=state==MoonPractice::Light::Correct;
@@ -2700,6 +2701,12 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
         }
     } else if(follow && ghostLesson.target()) {
         if(!ghostLesson.approaching()) cues.targets.set(ghostLesson.target()->midi);
+        const size_t index=ghostLesson.step() + (ghostLesson.scoreElapsed()>=0);
+        if(index>=ghostLesson.firstShown() && index<ghostLesson.endShown() &&
+           index-ghostLesson.firstShown()<music.notes.size() && (!dock.looping() || index<=size_t(dock.b))){
+            const auto& n=music.notes[index-ghostLesson.firstShown()];
+            cues.prepare(n.start-now,std::bitset<128>{}.set(n.midi));
+        }
         const auto& result=ghostLesson.result();
         if(feedback>0 && lastKey>=28 && lastKey<=100 && result.played==lastKey && !ghostLesson.checkingFinger()) {
             hits[lastKey]=result.verdict==ghost::Verdict::Match;
@@ -2714,6 +2721,11 @@ void Piarno::renderScore(const scoreview::Timeline& music,double now,const std::
         captions.push_back({x*.001f,y*.001f,size*.001f,finger?n.finger:n.midi%12,finger});
     },follow?&hits:nullptr,cues);
     drawGlass(ramp);
+    if(cues.strength()>0){
+        drawing.landing(cues,laneX);
+        drawGlass(base*translate({0,blackHover+.005f,-heightWhite*pianoScene.scl.z/2+.018f})*
+                  rotate(vec3{-1.5707963f,0,0}));
+    }
     for(const auto& c:captions)
         engine->renderText(c.finger?std::to_string(c.value):names[c.value],
             ramp.Transform({c.x,c.y,.004f}),{c.size,c.size,c.size},pianoScene.rot+incline,
@@ -3142,7 +3154,7 @@ void Piarno::renderLeap() {
         const std::string progress=std::to_string(moonPractice.completed())+" / "+std::to_string(moonPractice.count());
         const std::string course=duet>=0?std::string(duetTitle()):std::string(currentWork().title)+"    "+MoonParts::name(part);
         std::string heading=course+(dock.flow?" 连续    ":" 跟弹    ")+progress+"    "+speed;
-        std::string hint="看手指    和弦请同时按下    A 暂停    B 返回";
+        std::string hint="看圆点准备    金线连在一起的音同时按    A 暂停    B 返回";
         if(duet>=0) hint=std::string(phraseGoal)+"    A 暂停    B 返回";
         if(moonPractice.done()) {
             const auto& stats=moonPractice.review;

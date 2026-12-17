@@ -107,6 +107,9 @@ public:
     size_t completed() const {return next;}
     size_t count() const {return groups.size();}
     bool done() const {return next>=groups.size();}
+    // Read-only access for visual cues. Use the exact same grouping as MIDI grading.
+    practice::Keys groupKeys(size_t i) const {return i<count()?groups[i].notes:practice::Keys{};}
+    int onset(size_t i) const {return i<count()?groups[i].first:-1;}
     int stop() const {return done()?-1:groups[next].stop;}
     bool waiting(double cursor) const {return !done() && cursor>=stop();}
     practice::Keys target() const {return done()?practice::Keys{}:groups[next].notes;}

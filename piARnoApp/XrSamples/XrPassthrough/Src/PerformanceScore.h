@@ -110,6 +110,34 @@ struct Window {
 struct Cues {
     float intensity=1;
     std::bitset<128> targets,partial,wrong;
+    struct Attack {double ahead;std::bitset<128> keys;};
+    std::array<Attack,12> upcoming{};
+    size_t count=0;
+    double rate=1;
+    void prepare(double ahead,const std::bitset<128>& keys) {
+        if(count<upcoming.size() && keys.any() && ahead>=0)
+            upcoming[count++]={ahead,keys};
+    }
+    static constexpr float horizon=2.4f;
+    template<class Practice>
+    void follow(const Practice& practice,double cursor,double fps,double speed,size_t limit) {
+        rate=speed;
+        count=0;
+        const bool waiting=practice.waiting(cursor);
+        targets=waiting?practice.missing():std::bitset<128>{};
+        for(size_t i=practice.completed()+waiting;i<limit && i<practice.count() && count<upcoming.size();++i){
+            double ahead=(practice.onset(i)-cursor)/fps;
+            if(ahead>=horizon)break;
+            prepare(std::max(0.,ahead),practice.groupKeys(i));
+        }
+    }
+    float strength() const {
+        if(!count) return 0;
+        const auto& a=upcoming[0];
+        const double lead=a.keys.count()>1?1.65:1.15;
+        float t=float(std::clamp(1-a.ahead/(lead*rate),0.,1.));
+        return intensity*t*t*(3-2*t);
+    }
 };
 // Label only complete major/minor triads, allowing inversions and octaves.
 inline std::string triad(const std::bitset<128>& keys) {
@@ -421,7 +449,7 @@ struct Drawing {
         float progress=float(std::clamp(now/std::max(.001,song.length),0.,1.));
         box(-383+383*progress,-133,766*progress,3,{0,150,142,255});
     }
-    static constexpr float runway=330, horizon=2.4f;
+    static constexpr float runway=330, horizon=Cues::horizon;
     void compact(bool slider,int percent,bool adjusting) {
         clear();
         glass(0,134,810,80,38,{60,89,129,183},{10,19,41,212},{250,253,255,255},2.5f);
@@ -455,10 +483,38 @@ struct Drawing {
         const float mid=(left+right)/2;
         fadeStrip(mid,0,right-left,runway,{8,18,43,88},{26,42,68,0});
         z=.15f;
-        for(float y=float(.4-std::fmod(now,.4))*runway/horizon;y<runway;y+=runway/6)
-            box(mid,y,right-left,1.1f,{220,238,255,uint8_t(84*(1-y/runway))});
+        auto pulse=[&](double time,bool down){
+            if(time<=now || time>=now+horizon)return;
+            float y=float(time-now)*runway/horizon;
+            box(mid,y,right-left,down?1.6f:.9f,{220,238,255,uint8_t((down?115:62)*(1-y/runway))});
+        };
+        if(song.bars.empty()){
+            const double beat=std::max(.1,song.beat);
+            for(double t=song.origin+std::floor((now-song.origin)/beat)*beat;t<now+horizon;t+=beat)
+                pulse(t,false);
+        }else for(const auto& bar:song.bars){
+            if(bar.start>=now+horizon)break;
+            if(bar.end<=now)continue;
+            const int stride=std::max(1,16/bar.bottom);
+            for(size_t i=0;i+1<bar.ticks.size();i+=stride)pulse(bar.ticks[i],i==0);
+        }
         for(int k=36;k<=96;k+=12)
             fadeStrip(keyX(k),0,1.2f,runway,{201,230,255,139},{201,230,255,0});
+        // Link attacks behind their bars, never across successive melody notes.
+        z=.34f;
+        for(size_t i=0;i<cues.count;++i){
+            const auto& a=cues.upcoming[i];
+            if(a.keys.count()<2)continue;
+            float y=float(a.ahead)*runway/horizon;
+            if(y<3 || y>=runway)continue;
+            Ink link=gold;
+            link[3]=uint8_t(cues.intensity*(i?145:230)*std::min(1.f,(runway-y)/80));
+            int prev=-1;
+            for(int k=28;k<=100;++k)if(a.keys[k]){
+                if(prev>=0)line(keyX(prev),y,keyX(k),y,1.6f,link);
+                prev=k;
+            }
+        }
         z=.4f;
         box(mid,0,right-left,4,{12,22,40,177});
         z=.6f;
@@ -528,6 +584,33 @@ struct Drawing {
                 z=3;
                 line(x-6,1,x,-4,2,paper);line(x,-4,x+6,1,2,paper);
             }
+        }
+    }
+    // A separate horizontal plane leaves the judgement line and feedback unobscured.
+    template<class KeyX> void landing(const Cues& cues,KeyX keyX) {
+        clear();
+        float t=cues.strength();
+        if(t<=0)return;
+        const auto& keys=cues.upcoming[0].keys;
+        Ink rim=keys.count()>1?gold:mint;
+        rim[3]=uint8_t(252*t);
+        Ink backing=dark;
+        backing[3]=uint8_t(230*t);
+        int prev=-1;
+        for(int k=28;k<=100;++k)if(keys[k]){
+            float x=keyX(k);
+            if(prev>=0){
+                line(keyX(prev),0,x,0,3.6f,backing);
+                z=.1f;line(keyX(prev),0,x,0,1.6f,rim);z=0;
+            }
+            prev=k;
+        }
+        for(int k=28;k<=100;++k)if(keys[k]){
+            float x=keyX(k),radius=sharp(k)?4.6f:5.6f;
+            z=.2f;oval(x,0,radius+1,radius+1,backing);
+            z=.4f;oval(x,0,radius,radius,rim);
+            z=.6f;oval(x,0,radius-1.8f,radius-1.8f,backing);
+            z=.8f;oval(x,0,2.4f*t,2.4f*t,rim);
         }
     }
     template<class KeyX> void waterfall(const Timeline& song,double now,KeyX keyX) {
