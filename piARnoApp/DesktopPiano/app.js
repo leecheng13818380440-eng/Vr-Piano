@@ -3,6 +3,28 @@ const $=id=>document.getElementById(id), cv=$('c'), ctx=cv.getContext('2d'), vid
 const data=new DataView(bytes.buffer), groups=groupNotes(bytes), judge=new Judge();
 const segment=new Segment(), bars=waterfallData(bytes,groups);
 let audit=null,reading=null,nextCheck=0,corrections=0;
+const historyLog=[];
+let lastEvent='',lastSample=-Infinity;
+function logTracking(event,score=null){
+ const time=performance.now();
+ if(lastEvent===event&&time-lastSample<250)return;
+ lastEvent=event;lastSample=time;
+ historyLog.push({time:new Date().toISOString(),event,score,range:bounds(),held:judge.held.size,
+  corners:corners?.map(p=>p.map(v=>+v.toFixed(5))),lost:tracker?.lost??0,
+  maxKeys:reading?+reading.max.toFixed(3):null,corrections});
+ if(historyLog.length>600)historyLog.shift();
+ if($('diagnostics').open)showHistory();
+}
+function showHistory(){
+ $('recent').textContent=historyLog.slice(-12).map(r=>r.time+' '+r.event+' 匹配 '+(r.score??'—')+' 失锁帧 '+r.lost+' 最大复测偏差 '+(r.maxKeys??'—')).join('\n');
+}
+$('diagnostics').ontoggle=showHistory;
+$('exportTrack').onclick=()=>{
+ const a=document.createElement('a');
+ a.href=URL.createObjectURL(new Blob([JSON.stringify(historyLog)],{type:'application/json'}));
+ a.download='piARno-track-'+Date.now()+'.json';a.click();
+ setTimeout(()=>URL.revokeObjectURL(a.href),5000);
+};
 function clearReading(){
  reading=null;$('accuracy').textContent='';
 }
@@ -228,7 +250,7 @@ function scan(t){
  const next=new Chest(gray,sample.width,sample.height,plane,whites.indexOf(hi)-whites.indexOf(lo)+1);
  if(next.quality(gray,next.origin)<4)return;
  next.lastGood=t;reference=plane;tracker=chest()?next:null;verified=true;corners=plane;candidate=null;
- mapPlane();refresh();status('已识别 · 请核对中央 C');
+ mapPlane();refresh();logTracking('定位');status('已识别 · 请核对中央 C');
  showRange();
 }
 function showRange(){
@@ -250,20 +272,20 @@ function track(t){
  }
  if(t-checkAt<32)return;
  if(video.currentTime===lastVideo){
-  if(t-checkAt>350&&verified){clearReading();verified=false;setPlay(false);status('摄像头画面停顿，已暂停',true)}
+  if(t-checkAt>350&&verified){logTracking('画面停顿');clearReading();verified=false;setPlay(false);status('摄像头画面停顿，已暂停',true)}
   return;
  }
  checkAt=t;lastVideo=video.currentTime;
  const gray=capture(),result=tracker.update(gray);
  if(!result){
-  clearReading();
+  logTracking('失锁');clearReading();
   if(verified&&tracker.lost<=3&&t-tracker.lastGood<160){
    status('短暂遮挡 · 保持上次位置',true);return;
   }
   if(playing)setPlay(false);
   verified=false;status('追踪丢失 · 已暂停，正在重新定位',true);
   if(tracker.lost>=10){
-   tracker=null;corners=null;candidate=null;refresh();
+   tracker=null;corners=null;candidate=null;refresh();logTracking('重新搜索');
    msg('请移开双手，回到原来的取景位置。识别后点击播放继续。');return;
   }
  }else{
@@ -271,6 +293,7 @@ function track(t){
   const recovered=!verified&&tracker.wasLost;
   verified=true;corners=result.plane;mapPlane();
   try{recheck(t,gray,!result.partial&&result.score===6)}catch{clearReading()}
+  logTracking(result.partial?'局部':'跟踪',result.score);
   if(recovered)msg('已找回琴键。确认绿色按键位置后，再点击播放。');
   status(result.partial?'局部遮挡 · 可见琴键追踪中':(simulated?'模拟 · ':'')+(reference.seams?'键缝追踪　':'追踪中　')+result.score+'/6 区匹配　·　按中央 C 检查绿色高亮');
  }

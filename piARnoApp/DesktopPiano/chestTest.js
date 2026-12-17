@@ -59,6 +59,20 @@ for(const count of [15,22,29,43]){
   const err=Math.hypot(p[0]*width-320-x,p[1]*height-165-y);
   console.log(count,x,result.score,err.toFixed(2));assert(err<3);
  }
+ // Gradual sideways camera tilt: near and far ends change size unequally.
+ const tilted=new Chest(ref,width,height,plane,count);
+ for(let j=1;j<=8;j++){
+  const im=new Uint8Array(ref.length),k=.000035*j;
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+   const z=1-k*(x-320),u=320+(x-320)/z,v=165+(y-165)/z;
+   if(u>=0&&u<width-1&&v>=0&&v<height-1)im[y*width+x]=tilted.at(ref,u,v);
+  }
+  const res=tilted.update(im);assert(res);
+  for(const [i,[x,y]] of tilted.origin.entries()){
+   const z=1+k*(x-320),[a,b]=tilted.pose[i];
+   assert(Math.hypot(a-320-(x-320)/z,b-165-(y-165)/z)<gap*.18);
+  }
+ }
  for(const hands of [[[170,420]],[[100,285],[340,525]],[[145,495]]]){
   const held=new Chest(ref,width,height,plane,count);
   for(let frame=0;frame<8;frame++){

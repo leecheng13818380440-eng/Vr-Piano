@@ -141,16 +141,11 @@ function findKeyboard(gray,w,h,low,high){
  return null;
 }
 
-// Tracker applies an affine transform to the calibrated image. Transfer the
-// observed black-key edges through that transform, including height parallax.
+// Map each measured point through the same perspective transform as the tracker.
 function keyboardProjection(ref,screen,count){
- const [a,b,,d]=ref,[A,B,C,D]=screen;
- const det=(b[0]-a[0])*(d[1]-a[1])-(b[1]-a[1])*(d[0]-a[0]);
- function transfer([x,y]){
-  const u=((x-a[0])*(d[1]-a[1])-(y-a[1])*(d[0]-a[0]))/det;
-  const v=((y-a[1])*(b[0]-a[0])-(x-a[0])*(b[1]-a[1]))/det;
-  return A.map((n,i)=>n+(B[i]-n)*u+(D[i]-n)*v);
- }
+ const [A,B,C,D]=ref;
+ const from=projector(ref).inverse,to=projector(screen);
+ const transfer=([x,y])=>to(...from(x,y));
  const mix=(p,q,t)=>[p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t];
  const edges=new Map();
  for(const [i,key] of ref.keys){
@@ -160,7 +155,7 @@ function keyboardProjection(ref,screen,count){
  function point(x,y){
   const i=Math.max(0,Math.min(count-1,Math.floor(x))),seams=ref.seams;
   const front=seams?seams[i]+(seams[i+1]-seams[i])*(x-i):x/count;
-  return mix(mix(A,B,x/count),mix(D,C,front),y);
+  return transfer(mix(mix(A,B,x/count),mix(D,C,front),y));
  }
  function keyPoint(x,y){
   const k=edges.get(Math.round(x));

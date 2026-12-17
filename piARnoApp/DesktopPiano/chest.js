@@ -1,5 +1,5 @@
 // Reference-based planar tracker. All image buffers stay in this page.
-// Estimate the inter-frame translation, then a robust affine correction to
+// Estimate the inter-frame translation, then a projective correction to
 // the original four-point projective calibration. Never learn moving hands.
 class Chest {
  constructor(gray,width,height,plane,count){
@@ -57,21 +57,26 @@ class Chest {
   return base.map(([x,y])=>[x+tx,y+ty]);
  }
  static solve(A){
-  for(let i=0;i<6;i++){
+  const n=A.length;
+  for(let i=0;i<n;i++){
    const pivot=A[i][i];if(pivot<.000001)return null;
-   for(let k=6;k>=i;k--)A[i][k]/=pivot;
-   for(let j=0;j<6;j++)if(j!==i){
-    const f=A[j][i];for(let k=i;k<=6;k++)A[j][k]-=f*A[i][k];
+   for(let k=n;k>=i;k--)A[i][k]/=pivot;
+   for(let j=0;j<n;j++)if(j!==i){
+    const f=A[j][i];for(let k=i;k<=n;k++)A[j][k]-=f*A[i][k];
    }
   }
-  return A.map(r=>r[6]);
+  return A.map(r=>r[n]);
  }
  refine(im,pose,samples=this.samples){
   const w=this.w,h=this.h;
   for(const rad of [4,3,2,1,1]){
-   const project=projector(pose),A=Array.from({length:6},()=>new Float64Array(7));
-   for(let i=0;i<6;i++)A[i][i]=1000;
-   const row=new Float64Array(7);
+   // Fit perspective only with full coverage. A partial hand mask
+   // leaves the far edge poorly constrained, so keep that update affine.
+   const n=samples===this.samples?8:6;
+   const project=projector(pose),A=Array.from({length:n},()=>new Float64Array(n+1));
+   for(let i=0;i<n;i++)A[i][i]=i<6?1000:3000;
+   const row=new Float64Array(n+1);
+   const [cx,cy]=project(.5,.5),size=this.key*4;
    for(const p of samples){
     const [x,y]=project(p.u,p.v);
     if(x<=rad||x>=w-1-rad||y<=rad||y>=h-1-rad)continue;
@@ -79,15 +84,23 @@ class Chest {
     const dy=(this.at(im,x,y+rad)-this.at(im,x,y-rad))/(2*rad);
     if(Math.abs(dx)+Math.abs(dy)<5)continue;
     const err=p.val-this.at(im,x,y),weight=1/(1+(err/(28+rad*19))**2);
-    row[0]=dx;row[1]=dx*(p.u-.5);row[2]=dx*(p.v-.5);
-    row[3]=dy;row[4]=dy*(p.u-.5);row[5]=dy*(p.v-.5);row[6]=err;
-    for(let j=0;j<6;j++)for(let k=0;k<=6;k++)A[j][k]+=row[j]*row[k]*weight;
+    const u=(x-cx)/size,v=(y-cy)/size;
+    row[0]=dx;row[1]=dx*u;row[2]=dx*v;
+    row[3]=dy;row[4]=dy*u;row[5]=dy*v;
+    if(n===8){
+     const radial=dx*u+dy*v;
+     row[6]=-radial*u;row[7]=-radial*v;
+    }
+    row[n]=err;
+    for(let j=0;j<n;j++)for(let k=0;k<=n;k++)A[j][k]+=row[j]*row[k]*weight;
    }
    const sol=Chest.solve(A);if(!sol)return null;
-   pose=pose.map((xy,i)=>xy.map((v,j)=>{
-    const k=j*3,d=sol[k]+sol[k+1]*(i===1||i===2?.5:-.5)+sol[k+2]*(i>1?.5:-.5);
-    return v+Math.max(-rad,Math.min(rad,d));
-   }));
+   pose=pose.map(([x,y])=>{
+    const u=(x-cx)/size,v=(y-cy)/size;
+    const z=n===8?sol[6]*u+sol[7]*v:0;
+    const step=(k,q)=>Math.max(-rad,Math.min(rad,(sol[k]+sol[k+1]*u+sol[k+2]*v-q*z)/(1+z/size)));
+    return [x+step(0,u),y+step(3,v)];
+   });
   }
   return pose;
  }

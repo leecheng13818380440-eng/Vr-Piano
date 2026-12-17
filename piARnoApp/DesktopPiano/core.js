@@ -31,10 +31,18 @@ function projector([a,b,c,d]){
  const den=e*i-f*h;
  if(Math.abs(den)<1e-6)throw Error('请选择完整琴键区域');
  const u=(g*i-j*f)/den,v=(e*j-h*g)/den;
- return (x,y)=>{
+ const map=(x,y)=>{
   const w=1+u*x+v*y;
   return [0,1].map(k=>(a[k]+((1+u)*b[k]-a[k])*x+((1+v)*d[k]-a[k])*y)/w);
  };
+ map.inverse=(x,y)=>{
+  const X=x-a[0],Y=y-a[1];
+  const A=(1+u)*b[0]-a[0]-u*x,B=(1+v)*d[0]-a[0]-v*x;
+  const C=(1+u)*b[1]-a[1]-u*y,D=(1+v)*d[1]-a[1]-v*y;
+  const det=A*D-B*C;
+  return [(X*D-Y*B)/det,(A*Y-C*X)/det];
+ };
+ return map;
 }
 function valid(pts){
  if(pts.length!==4)return false;

@@ -1,7 +1,7 @@
 <!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob:; connect-src 'none'">
-<title>piARno · 实琴跟练</title>
+<title>piARno · 透视追踪</title>
 <style>
 *{box-sizing:border-box}body{background:#0c121b;color:#edf5ff;margin:0;font:16px "Microsoft YaHei UI",sans-serif}main{width:min(96%,1550px);margin:auto;padding:18px 0}
 header,footer,.line,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header,footer{justify-content:space-between}h1{font-size:23px;margin:0}small,#time{font-size:14px;color:#a7b8cd}button,select{font:inherit;color:#ddecff;padding:10px 16px;border-radius:11px;background:#202e41;border:1px solid #34435b;cursor:pointer}button:hover{border-color:#7ef1cf}button:disabled{opacity:.45;cursor:default}button.on,#play{background:#7af1d3;color:#062c32;font-weight:700;border-color:transparent}button.live{color:#7af1d3}select{max-width:235px}
@@ -42,7 +42,9 @@ main:fullscreen #tip,main:fullscreen details{display:none}
 <footer><nav><button id="play">▶ 播放</button><button id="reset">从头开始</button><button id="demo" class="on">示范</button><button id="practice">跟练</button><label>速度 <input type="range" min="20" max="100" value="50" id="speed"><output id="rate">50%</output></label></nav>
 <div class="line"><label><input id="falls" type="checkbox" checked>瀑布流</label><span class="pink">● 左手</span><span class="blue">● 右手</span><label>幽灵手 <input type="range" min="0" max="100" value="78" id="opacity"></label></div></footer>
 <footer><div id="msg" role="status">可以直接播放。开启摄像头后自动识别，请先移开双手。</div><span id="score"></span></footer>
-<div id="tip">P-121　·　空格播放或暂停　·　跟练按 MIDI 判断音高，和弦同时弹下　·　画面仅在本机显示<br>动作来自 FürElise #81 · Wang 等，SIGGRAPH Asia 2024 · CC BY-NC 4.0 仅限非商业用途 · 平面投影与估算指法</div></main>
+<div id="tip">P-121　·　空格播放或暂停　·　跟练按 MIDI 判断音高，和弦同时弹下　·　画面仅在本机显示<br>动作来自 FürElise #81 · Wang 等，SIGGRAPH Asia 2024 · CC BY-NC 4.0 仅限非商业用途 · 平面投影与估算指法</div><details id="diagnostics"><summary>追踪日志 · 仅保留本页最近 600 条，不录视频</summary>
+<button id="exportTrack">保存追踪日志</button><pre id="recent" style="overflow:auto"></pre></details>
+</main>
 <script>/*CORE*/
 /*CHEST*/
 /*KEYS*/
