@@ -22,4 +22,31 @@ await p.waitForFunction(()=>devices.options.length===2);await p.selectOption('#d
 await p.waitForFunction(()=>$('camState').textContent.includes('icspring'));
 await p.evaluate(()=>stream.getVideoTracks()[0].dispatchEvent(new Event('ended')));
 await p.click('#camera');await p.waitForFunction(()=>devices.value==='1'&&!$('camera').disabled);assert(!errors.length,errors.join());console.log('PASS USB priority, label fallback, empty list, change, reconnect');
+const usb=await b.newPage();
+usb.setDefaultTimeout(7500);
+usb.on('pageerror',e=>errors.push(e.message));
+await usb.route('http://127.0.0.1:18473/',r=>r.fulfill({path:process.argv[3]||'D:/piARnoBuild/PianoChest.html',contentType:'text/html'}));
+await usb.addInitScript(()=>{
+ const m=navigator.mediaDevices;
+ window.labels=['Integrated Camera (5986:212b)'];
+ window.opened=[];
+ m.enumerateDevices=async()=>labels.map((label,i)=>({kind:'videoinput',deviceId:String(i),label}));
+ m.getUserMedia=async o=>{
+  const k=o.video.deviceId.exact;opened.push(k);
+  const c=document.createElement('canvas'),g=c.getContext('2d');
+  setInterval(()=>g.fillRect(0,0,20,20),50);
+  const s=c.captureStream(10);
+  Object.defineProperty(s.getVideoTracks()[0],'label',{value:labels[window.wrong?0:k]});
+  return s;
+ };
+});
+await usb.goto('http://127.0.0.1:18473/#usb');
+await usb.waitForFunction(()=>waitingUSB&&!stream);
+assert(await usb.evaluate(()=>!opened.length&&!video.srcObject));
+await usb.evaluate(()=>{window.wrong=true;labels.push('icspring camera (32e6:9211)');navigator.mediaDevices.dispatchEvent(new Event('devicechange'))});
+await usb.waitForFunction(()=>opened.length&&waitingUSB&&!video.srcObject);
+await usb.evaluate(()=>{window.wrong=false;navigator.mediaDevices.dispatchEvent(new Event('devicechange'))});
+await usb.waitForFunction(()=>video.readyState>=2&&$('camState').textContent.includes('icspring'));
+assert(await usb.evaluate(()=>devices.options.length===1&&opened.every(id=>id==='1')&&!devices.innerText.includes('Integrated')));
+assert(!errors.length,errors.join());console.log('PASS USB only, no fallback, reject mismatched track, automatic reconnect');
 }finally{await b.close()}})().catch(e=>{console.error(e);process.exitCode=1})

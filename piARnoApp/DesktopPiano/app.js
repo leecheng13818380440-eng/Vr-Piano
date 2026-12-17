@@ -405,36 +405,50 @@ $('simulate').onclick=async()=>{
  loadPlane();
 };
 const devices=$('devices');
-const isDF=name=>/icspring|DF100/i.test(name);
+const usbOnly=location.hostname==='127.0.0.1'&&location.hash==='#usb';
+const isDF=name=>/icspring|DF100|32e6:9211/i.test(name);
+let waitingUSB=false;
+function waitUSB(){
+ waitingUSB=true;
+ $('camera').textContent='重试外接摄像头';
+ $('camState').textContent='1　等待外接摄像头';
+ status('未检测到 icspring camera · 请检查 USB 连接',true);
+ msg('外接摄像头尚未就绪。插好后将自动重试，也可以点「刷新设备」。');
+}
 function preferred(list){
- return list.find(d=>isDF(d.label))||list.find(d=>/OBSBOT/i.test(d.label));
+ return list.find(d=>isDF(d.label))||!usbOnly&&list.find(d=>/OBSBOT/i.test(d.label));
 }
 async function inputs(){
  const all=await navigator.mediaDevices.enumerateDevices();
  return all.filter(d=>d.kind==='videoinput'&&d.deviceId);
 }
 function renderInputs(list){
+ if(usbOnly)list=list.filter(d=>isDF(d.label));
  const track=!simulated&&stream?.getVideoTracks()[0];
  const id=track?.getSettings().deviceId;
  const active=track&&(list.find(d=>d.deviceId===id)||list.find(d=>track.label&&d.label===track.label));
  const options=list.map((d,i)=>new Option(d.label.trim()||'摄像头 '+(i+1),d.deviceId));
- if(!active)options.unshift(new Option(track?.label|| (track?'当前摄像头 · 名称不可用':'自动选外接摄像头'),''));
+ if(!active)options.unshift(new Option(track?.label|| (track?'当前摄像头 · 名称不可用':usbOnly?'仅外接 · icspring camera':'自动选外接摄像头'),''));
  devices.replaceChildren(...options);
  devices.selectedIndex=active?list.indexOf(active):0;
  devices.disabled=!!track&&!list.length;
 }
 let requestNo=0;
-async function refreshInputs(report=false){
+async function refreshInputs(report=false,retry=false){
  const before=requestNo;
  try{
   const list=await inputs();
   if(before!==requestNo||$('camera').disabled)return;
   renderInputs(list);
+  if(!stream&&(report||retry)&&waitingUSB&&preferred(list))return camera();
+  if(!stream&&report&&usbOnly)return camera();
   if(report)msg(list.length?'找到 '+list.length+' 个视频设备，可在上方切换。':'开启摄像头并授权后，刷新设备查看列表。');
  }catch{if(report)msg('设备列表暂不可用，请检查摄像头连接。')}
 }
 async function camera(id){
  if($('camera').disabled)return;
+ waitingUSB=false;
+ $('camera').textContent='开启摄像头';
  ++requestNo;
  $('camera').disabled=devices.disabled=$('rescan').disabled=$('simulate').disabled=true;
  stopCamera();setPlay(false);
@@ -442,6 +456,9 @@ async function camera(id){
   const open=id=>navigator.mediaDevices.getUserMedia({video:{width:{ideal:1920},height:{ideal:1080},...(id?{deviceId:{exact:id}}:{})},audio:false});
   let list=await inputs().catch(()=>[]);
   const wanted=id||preferred(list)?.deviceId;
+  // Edge may hide all device names until first permission. A permission
+  // stream is never attached to the preview before we verify its source.
+  if(!wanted&&list.some(d=>d.label))return waitUSB();
   stream=await open(wanted);
   list=await inputs().catch(()=>list);
   const best=preferred(list),initial=stream.getVideoTracks()[0];
@@ -449,12 +466,17 @@ async function camera(id){
    initial.stop();stream=await open(best.deviceId);
   }
   const track=stream.getVideoTracks()[0];
+  if(!isDF(track.label)&&(usbOnly||(!id&&!/OBSBOT/i.test(track.label)))){
+   stopCamera();waitUSB();return;
+  }
   video.srcObject=stream;await video.play();
   renderInputs(list);
   $('camera').textContent='关闭摄像头';$('align').disabled=false;
   track.onended=()=>{
    if(stream?.getVideoTracks()[0]!==track)return;
-   setPlay(false);stopCamera();refreshInputs();msg('摄像头已断开，重新插好后点击「开启摄像头」。');
+   setPlay(false);stopCamera();refreshInputs();
+   if(isDF(track.label))waitUSB();
+   else msg('摄像头已断开，重新插好后点击「开启摄像头」。');
   };
   if(isDF(track.label))$('mountMode').value='fixed';
   try{rotated=localStorage.getItem('angle-'+devices.value)==='true'}catch{}
@@ -463,6 +485,7 @@ async function camera(id){
   if(!list.length)msg('当前使用 '+(track.label||'默认摄像头')+'，请点「刷新设备」重新读取列表。');
  }catch(e){
   stopCamera();
+  if(e.name==='NotFoundError'||e.name==='OverconstrainedError')return waitUSB();
   msg(e.name==='NotAllowedError'?'请在 Edge 中允许摄像头访问。':e.name==='NotReadableError'?'无法读取摄像头，请关闭占用它的旧预览再试。':'摄像头打开失败，请刷新设备后重试。'+e.name);
  }finally{
   $('camera').disabled=$('rescan').disabled=$('simulate').disabled=false;
@@ -471,14 +494,15 @@ async function camera(id){
  }
 }
 $('camera').onclick=()=>{
- if(stream&&!simulated){setPlay(false);stopCamera();refreshInputs()}
+ if(stream&&!simulated){waitingUSB=false;setPlay(false);stopCamera();refreshInputs()}
  else camera();
 };
 devices.onchange=()=>camera(devices.value);
 $('rescan').onclick=()=>refreshInputs(true);
-navigator.mediaDevices?.addEventListener('devicechange',()=>refreshInputs());
+navigator.mediaDevices?.addEventListener('devicechange',()=>refreshInputs(false,true));
+setInterval(()=>{if(waitingUSB&&!stream&&!document.hidden)refreshInputs(false,true)},2000);
 refreshInputs();
-if(location.hostname==='127.0.0.1'&&location.hash==='#usb'){
+if(usbOnly){
  $('mountMode').value='fixed';
  resetTrack();
  camera();
@@ -598,7 +622,7 @@ function draw(i){
  const target=practice&&!loopingUntil?groups[group]:null,wait=target&&frame>=target.stop;
  const active=practice?(wait?target.keys:[]):notes.filter(n=>finger(n,i));
  const lit=new Map(active.map(n=>[finger(n,i),n]));
- $('message').textContent=loopingUntil?'准备再弹一次':stream&&!corners?(needsCenter?'追踪中断 · 对准中央 C 后点「已回中央 C」':autoRange()?'中央 C 放在画面中间 · 露出两侧琴键和前沿':'自动识别中 · 请移开双手，露出琴键前沿'):frame>=last?'本轮完成':wait?'请弹　'+active.map(pitch).join('  +  '):practice?'下一组　'+(target?.keys||[]).map(pitch).join('  +  '):active.length?active.map(pitch).join('　'):'月光　·　真人示范';
+ $('message').textContent=waitingUSB&&!stream&&!playing?'等待 icspring camera · 请检查 USB 连接':loopingUntil?'准备再弹一次':stream&&!corners?(needsCenter?'追踪中断 · 对准中央 C 后点「已回中央 C」':autoRange()?'中央 C 放在画面中间 · 露出两侧琴键和前沿':'自动识别中 · 请移开双手，露出琴键前沿'):frame>=last?'本轮完成':wait?'请弹　'+active.map(pitch).join('  +  '):practice?'下一组　'+(target?.keys||[]).map(pitch).join('  +  '):active.length?active.map(pitch).join('　'):'月光　·　真人示范';
  $('score').textContent=practice?'完成 '+correct+' 组　错键 '+misses+' 次':'';
  if(stream&&!corners)return;
  if(tracker&&!verified){$('message').textContent='定位中 · 暂时隐藏提示';return}
