@@ -34,7 +34,7 @@ for(const count of [15,22,29,43]){
   for(let y=Math.ceil(101+gap*2.5);y<100+gap*4;y++)image[y*width+x]=40;
  }
  const end=Math.ceil(100+gap*4);
- image.fill(120,end*width,(end+8)*width);
+ image.fill(192,end*width,(end+8)*width);
  const keyed=findKeyboard(image,width,height,lo,hi);
  assert(keyed?.seams&&Math.abs(keyed[3][1]*height-end)<3);
  const drift=keyed.map(([x,y])=>[x+gap*.12/width,y]);

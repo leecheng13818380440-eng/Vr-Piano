@@ -73,11 +73,12 @@ function findKeyboard(gray,w,h,low,high){
     if(x<gap*.4||x>=w-gap*.4)continue;
     let contrast=0;
     for(const s of [-.32,.32])contrast+=pixel(x+s*gap,v-2)-pixel(x+s*gap,v+1);
-    // Prefer the key lip over the darker lower edge of the case.
+    // Stop at the first sustained drop from the top surface to the
+    // vertical key face. The case below often casts a much deeper shadow.
     if(contrast>score){score=contrast;edge=v}
-    if(score>105&&v-edge>=2)break;
+    if(score>44&&v-edge>=2)break;
    }
-   if(score>65)front.push({u:p.u,edge});
+   if(score>44)front.push({u:p.u,edge});
   }
   if(front.length<pattern.length*.55)continue;
   const bottom=fit(front,p=>p.edge);
@@ -168,10 +169,15 @@ function keyboardProjection(ref,screen,count){
  function outline(x,isBlack){
   if(isBlack)return edges.get(Math.round(x));
   const l=Math.floor(x),r=l+1,left=edges.get(l),right=edges.get(r);
-  // Notch the white overlay around its raised neighbours.
+  // Intersect the seam with the actual end of a raised key. A fixed
+  // depth would leave triangular slivers between adjacent white keys.
+  function seamAt(i,tip){
+   const rear=point(i,0),front=point(i,1);
+   return mix(rear,front,Math.max(.4,Math.min(.85,(tip[1]-rear[1])/(front[1]-rear[1]))));
+  }
   return [left?left[1]:point(l,0),right?right[0]:point(r,0),
-   ...(right?[right[3],point(r,.66)]:[]),point(r,1),point(l,1),
-   ...(left?[point(l,.66),left[2]]:[])];
+   ...(right?[right[3],seamAt(r,right[3])]:[]),point(r,1),point(l,1),
+   ...(left?[seamAt(l,left[2]),left[2]]:[])];
  }
  return {point,keyPoint,outline};
 }

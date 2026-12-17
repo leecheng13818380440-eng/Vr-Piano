@@ -430,33 +430,58 @@ function hand(side,i,lit){
 }
 function notePoint(n,y){
  const x=center(n);
- return layout&&black(n)?layout.keyPoint(x-whites.indexOf(bounds()[0]),y):project(x/43,y);
+ if(!layout)return project(x/43,y);
+ const k=x-whites.indexOf(bounds()[0]);
+ if(black(n))return layout.keyPoint(k,y);
+ if(y===0){
+  const [a,b]=layout.outline(k,false);
+  return [(a[0]+b[0])/2,(a[1]+b[1])/2];
+ }
+ return project(x/43,y);
+}
+function noteColor(f){
+ return f>10||!f?'#ffcd56':colors[f>5?1:0];
 }
 function waterfall(){
- // Use the rear key edge as the strike line even on a tilted camera image.
- const start=indexAt(frame),horizon=2.4*fps;
+ const start=practice?group:indexAt(frame),horizon=2.4*fps;
  const [lo,hi]=bounds(),L=whites.indexOf(lo)/43,R=(whites.indexOf(hi)+1)/43;
  const top=Math.min(project(L,0)[1],project(R,0)[1]);
- const height=Math.min(h*.45,top-12);
- if(height<24||project(.5,1)[1]<project(.5,0)[1])return;
+ const height=Math.min(h*.45,top-rect.y-12);
+ const preview=new Map();
+ if(height<24||project(.5,1)[1]<project(.5,0)[1])return preview;
  ctx.save();ctx.lineCap='round';
- path([project(L,0),project(R,0)],null,'#b8fff4',2);
+ if(!stream)path([project(L,0),project(R,0)],null,'#b8fff4',2);
  for(let j=start;j<groups.length&&(segment.b===null||j<=segment.b)&&groups[j].stop-frame<horizon;j++){
-  const g=groups[j],distance=(g.stop-frame)/horizon;
+  const g=groups[j],distance=Math.max(0,g.stop-frame)/horizon;
   const y=height*distance;
   ctx.globalAlpha=Math.min(1,(1-distance)*5);
   const at=n=>{const [x,v]=notePoint(n,0);return [x,v-y]};
-  if(g.keys.length>1)path(g.keys.filter(n=>n>=lo&&n<=hi).map(at),null,'#ffd57b',j===start?2:1);
+  const visible=g.keys.filter(n=>n>=lo&&n<=hi);
+  if(visible.length>1)path(visible.map(at),null,'#ffd57b',j===start?2:1);
   for(const {n,end,f} of bars[j]){
    if(n<lo||n>hi)continue;
-   const [x,v]=at(n),width=scale*(black(n)?.34:.51);
+   const [x,v]=at(n),width=scale*(black(n)?.34:.51),color=noteColor(f);
    const len=Math.min(height-y,Math.max(4,(end-g.stop)*height/horizon-2));
-   ctx.fillStyle=f>10||!f?'#ffcd56':colors[f>5?1:0];
-   ctx.beginPath();ctx.roundRect(x-width/2,v-len,width,len,Math.min(4,width/2));ctx.fill();
+   const fade=ctx.createLinearGradient(x,v-len,x,v);
+   fade.addColorStop(0,color+'70');fade.addColorStop(.8,color);fade.addColorStop(1,'#f1fffe');
+   ctx.fillStyle=fade;
+   ctx.beginPath();ctx.roundRect(x-width/2,v-len,width,len,Math.min(5,width/2));ctx.fill();
    if(len>15&&width>=10&&f>0&&f<=10)text(String((f-1)%5+1),[x,v-8],'#071825',11);
+   if(stream&&j===start&&distance<.22){
+    const strength=(1-distance/.22)**2;
+    preview.set(n,{color,strength});
+    // Fade the remaining gap into the same key as the note approaches.
+    if(y>0){
+     const beam=ctx.createLinearGradient(x,v,x,v+y);
+     beam.addColorStop(0,color+'18');beam.addColorStop(1,color);
+     ctx.save();ctx.globalAlpha=.14+.58*strength;ctx.fillStyle=beam;
+     ctx.fillRect(x-width*.36,v,width*.72,y);ctx.restore();
+    }
+   }
   }
  }
  ctx.restore();
+ return preview;
 }
 function draw(i){
  ctx.clearRect(0,0,w,h);
@@ -471,17 +496,29 @@ function draw(i){
  const expected=target?.keys||active;
  if(expected.some(n=>n<lo||n>hi))$('message').textContent+='　'+(expected.some(n=>n<lo)?'← 低音在框外 ':'')+(expected.some(n=>n>hi)?'高音在框外 →':'');
  ctx.save();ctx.beginPath();ctx.rect(rect.x,rect.y,rect.W,rect.H);ctx.clip();
- if(!audit&&$('falls').checked)waterfall();
+ const preview=!audit&&!loopingUntil&&$('falls').checked?waterfall():null;
  const pt=(x,y)=>project(x/43,y);
  for(const n of [...whites,...notes.filter(black)]){
   if(n<lo||n>hi)continue;
   const b=black(n),x=center(n),dx=b?.225:.482,depth=b?.66:1;
   const f=finger(n,i),on=!audit&&active.includes(n),wrong=practice&&error?.n===n&&performance.now()-error.t<450;
-  const ink=wrong?'#ff473b':judge.held.has(n)?'#52ebad':on?f>10||!f?'#ffcd56':colors[f>5?1:0]:stream?(b?'#07182f44':'#dbf3ff17'):(b?'#142034':'#dee7f1');
-  if(stream)ctx.globalAlpha=(wrong||judge.held.has(n)||on) ? .64 : .55;
-  path(layout?.outline(x-whites.indexOf(lo),b)??[pt(x-dx,0),pt(x+dx,0),pt(x+dx,depth),pt(x-dx,depth)],ink,stream?'#8de4f787':'#091522',1);
-  ctx.globalAlpha=1;
-  if(!b&&n%12===0)text(pitch(n),pt(x,.916),stream?'white':'#34516a',Math.max(10,scale*.37));
+  const held=judge.held.has(n),cue=preview?.get(n);
+  if(stream&&!wrong&&!held&&!on&&!cue)continue;
+  const ink=wrong?'#ff473b':held?'#52ebad':on?noteColor(f):cue?cue.color:b?'#142034':'#dee7f1';
+  const poly=layout?.outline(x-whites.indexOf(lo),b)??[pt(x-dx,0),pt(x+dx,0),pt(x+dx,depth),pt(x-dx,depth)];
+  if(stream){
+   const [u,v]=notePoint(n,0),end=notePoint(n,depth);
+   const glow=ctx.createLinearGradient(u,v,...end);
+   glow.addColorStop(0,ink);glow.addColorStop(.15,ink+'dd');glow.addColorStop(1,ink+'65');
+   ctx.globalAlpha=wrong||held||on ? .83 : .14+.4*cue.strength;
+   path(poly,glow,null);
+   ctx.globalAlpha=1;
+   const [a,z]=poly;
+   path([a,z],null,ink,Math.max(2,scale*.06));
+  }else{
+   path(poly,ink,'#091522',1);
+   if(!b&&n%12===0)text(pitch(n),pt(x,.916),'#34516a',Math.max(10,scale*.37));
+  }
  }
  // Keep MIDI feedback visible above fingers covering the key tops.
  if(stream)for(const n of judge.held.keys()){
@@ -504,7 +541,14 @@ function draw(i){
  for(const n of active){
   if(n<lo||n>hi)continue;
   const f=finger(n,i);if(!f||f>10)continue;
-  const q=notePoint(n,0);q[1]-=scale*(black(n)?1.6:.68);
+  const q=notePoint(n,0);
+  if(stream&&(preview?.has(n)||judge.held.has(n)))continue;
+  if(stream){
+   const r=Math.min(14,Math.max(6,scale*.18));
+   ctx.beginPath();ctx.arc(q[0],q[1]-r-2,r,0,Math.PI*2);ctx.fillStyle=noteColor(f);ctx.fill();
+   text(String((f-1)%5+1),[q[0],q[1]-r-2],'#071825',r*1.4);continue;
+  }
+  q[1]-=scale*(black(n)?1.6:.68);
   ctx.beginPath();ctx.arc(...q,scale*.54,0,7);ctx.fillStyle=colors[f>5?1:0];ctx.fill();
   text(String((f-1)%5+1),q,'#081626',scale*.72);
  }
