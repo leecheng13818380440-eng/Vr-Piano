@@ -52,6 +52,18 @@ for(const count of [15,22,29,43]){
   const err=Math.hypot(p[0]*width-320-x,p[1]*height-165-y);
   console.log(count,x,result.score,err.toFixed(2));assert(err<3);
  }
+ for(const hands of [[[170,420]],[[100,285],[340,525]],[[145,495]]]){
+  const held=new Chest(ref,width,height,plane,count);
+  for(let frame=0;frame<8;frame++){
+   const im=scene(frame,frame/2);
+   for(const [l,r] of hands)for(let v=148;v<255;v++)im.fill(144,v*width+l,v*width+r);
+   const out=held.update(im);
+   assert(out,'hands '+count+' '+frame);
+   const q=projector(out.plane)(.5,.5);
+   assert(Math.hypot(q[0]*width-320-frame,q[1]*height-165-frame/2)<4,'drift '+count);
+  }
+  assert(held.update(ref));
+ }
  assert(!t.update(new Uint8Array(width*height).fill(127)));
  for(let k=0;k<8;k++)assert(!t.update(scene(0,0,0,1,300)));
  assert(t.update(ref));

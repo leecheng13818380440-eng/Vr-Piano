@@ -160,7 +160,7 @@ function scan(t){
  if(!plane||!prev||plane.some(([x,y],i)=>Math.hypot(x-prev[i][0],y-prev[i][1])>.04))return;
  const next=new Chest(gray,sample.width,sample.height,plane,whites.indexOf(hi)-whites.indexOf(lo)+1);
  if(next.quality(gray,next.origin)<4)return;
- reference=plane;tracker=chest()?next:null;verified=true;corners=plane;candidate=null;
+ next.lastGood=t;reference=plane;tracker=chest()?next:null;verified=true;corners=plane;candidate=null;
  mapPlane();refresh();status('已识别 · 请核对中央 C');
  showRange();
 }
@@ -182,6 +182,9 @@ function track(t){
  checkAt=t;lastVideo=video.currentTime;
  const result=tracker.update(capture());
  if(!result){
+  if(verified&&tracker.lost<=3&&t-tracker.lastGood<160){
+   status('短暂遮挡 · 保持上次位置',true);return;
+  }
   if(playing)setPlay(false);
   verified=false;status('追踪丢失 · 已暂停，正在重新定位',true);
   if(tracker.lost>=10){
@@ -189,10 +192,11 @@ function track(t){
    msg('请移开双手，回到原来的取景位置。识别后点击播放继续。');return;
   }
  }else{
+  tracker.lastGood=t;
   const recovered=!verified&&tracker.wasLost;
   verified=true;corners=result.plane;mapPlane();
   if(recovered)msg('已找回琴键。确认绿色按键位置后，再点击播放。');
-  status((simulated?'模拟 · ':'')+(reference.seams?'键缝追踪　':'追踪中　')+result.score+'/6 区匹配　·　按中央 C 检查绿色高亮');
+  status(result.partial?'局部遮挡 · 可见琴键追踪中':(simulated?'模拟 · ':'')+(reference.seams?'键缝追踪　':'追踪中　')+result.score+'/6 区匹配　·　按中央 C 检查绿色高亮');
  }
  tracker.wasLost=!verified;
 }
@@ -398,8 +402,17 @@ function draw(i){
   const b=black(n),x=center(n),dx=b?.225:.482,depth=b?.66:1;
   const f=finger(n,i),on=active.includes(n),wrong=practice&&error?.n===n&&performance.now()-error.t<450;
   const ink=wrong?'#ff473b':judge.held.has(n)?'#52ebad':on?f>10||!f?'#ffcd56':colors[f>5?1:0]:stream?(b?'#07182f44':'#dbf3ff17'):(b?'#142034':'#dee7f1');
+  if(stream)ctx.globalAlpha=(wrong||judge.held.has(n)||on) ? .64 : .55;
   path(layout?.outline(x-whites.indexOf(lo),b)??[pt(x-dx,0),pt(x+dx,0),pt(x+dx,depth),pt(x-dx,depth)],ink,stream?'#8de4f787':'#091522',1);
+  ctx.globalAlpha=1;
   if(!b&&n%12===0)text(pitch(n),pt(x,.916),stream?'white':'#34516a',Math.max(10,scale*.37));
+ }
+ // Keep MIDI feedback visible above fingers covering the key tops.
+ if(stream)for(const n of judge.held.keys()){
+  if(n<lo||n>hi)continue;
+  const [x,y]=notePoint(n,0),r=Math.max(4,Math.min(scale*.18,14));
+  ctx.beginPath();ctx.arc(x,y-r-3,r,0,Math.PI*2);
+  ctx.fillStyle='#52ebad';ctx.fill();ctx.lineWidth=2;ctx.strokeStyle='#093e38';ctx.stroke();
  }
  for(const n of active){
   if(n<lo||n>hi)continue;
