@@ -1,7 +1,9 @@
 const layer=document.createElement('canvas'),brush=layer.getContext('2d');
 const $=id=>document.getElementById(id), cv=$('c'), ctx=cv.getContext('2d'), video=$('video');
-const data=new DataView(bytes.buffer), groups=groupNotes(bytes), judge=new Judge();
-const segment=new Segment(), bars=waterfallData(bytes,groups);
+const data=new DataView(bytes.buffer), judge=new Judge();
+const segment=new Segment(), {tracks,owner}=splitHands(bytes,groupNotes(bytes));
+let part='both', {groups,bars}=tracks.both;
+let loopStart=null,loopEnd=null;
 let audit=null,reading=null,nextCheck=0,corrections=0;
 const historyLog=[];
 let lastEvent='',lastSample=-Infinity;
@@ -128,13 +130,13 @@ function rewind(){
  error=null;silence();loopingUntil=0;
 }
 function marker(){return Math.min(groups.length-1,indexAt(Math.floor(frame)))}
-$('a').onclick=()=>{setPlay(false);segment.start(marker());refresh();msg('已设起点。拖动进度，点 B 终点。')};
+$('a').onclick=()=>{setPlay(false);segment.start(marker());loopStart=groups[segment.a].stop;loopEnd=null;refresh();msg('已设起点。拖动进度，点 B 终点。')};
 $('b').onclick=()=>{
  setPlay(false);
  if(!segment.finish(marker()))return msg('终点需要在起点之后。');
- rewind();refresh();msg('已选好循环范围。点播放或开始跟练。');
+ loopEnd=groups[segment.b].stop;rewind();refresh();msg('已选好循环范围。点播放或开始跟练。');
 };
-$('clear').onclick=()=>{segment.clear();loopingUntil=0;refresh();msg('已取消循环。')};
+$('clear').onclick=()=>{segment.clear();loopStart=loopEnd=null;loopingUntil=0;refresh();msg('已取消循环。')};
 $('speed').oninput=()=>{$('rate').textContent=$('speed').value+'%'};
 let frame=0, group=0, playing=false, practice=false, error=null, correct=0, misses=0, now=0;
 let stream=null, midi=null,port=null,corners=null,w=0,h=0,scale=1,rect,project;
@@ -166,7 +168,7 @@ function silence(){for(const n of voices.keys())release(n)}
 function sound(i){
  if(!audio)return;
  for(let n=27;n<=100;n++){
-  if(!bytes[4+i*400+312+n-21]){release(n);continue}
+  if(!finger(n,i)){release(n);continue}
   if(voices.has(n))continue;
   const source=audio.createBufferSource(),gain=audio.createGain(),k=Math.min(16,Math.max(0,Math.round((n-42)/3)));
   source.buffer=samples[k];source.playbackRate.value=2**((n-42-3*k)/12);
@@ -189,6 +191,19 @@ function seek(i){
  if(group<0)group=groups.length;
  correct=misses=0;error=null;
 }
+function choosePart(key){
+ if(key===part)return;
+ const track=tracks[key];
+ const a=loopStart===null?null:track.groups.findIndex(g=>g.stop>=loopStart);
+ const b=loopEnd===null?null:track.groups.findLastIndex(g=>g.stop<=loopEnd);
+ if(a===-1||(b!==null&&a>b))return msg('选定范围没有这一手的音，请扩大范围或清除循环。');
+ endAudit();part=key;({groups,bars}=track);
+ segment.a=a;segment.b=b;
+ seek(Math.floor(frame));refresh();
+ for(const button of $('hands').children)button.setAttribute('aria-pressed',String(button.dataset.part===key));
+ msg(({left:'左手',right:'右手',both:'双手'})[part]+' · 共 '+groups.length+' 组，已暂停。'+(practice?'按开始跟练。':'按播放听示范。'));
+}
+for(const button of $('hands').children)button.onclick=()=>choosePart(button.dataset.part);
 function mode(p){
  practice=p;seek(Math.floor(frame));$('demo').classList.toggle('on',!p);$('practice').classList.toggle('on',p);
  msg(p?'跟练会停在目标键。和弦请在 120 毫秒内一起弹下。':'左手粉色，右手蓝色。金色键的指法暂不确定。');
@@ -552,7 +567,9 @@ function path(p,fill,stroke,width=1){
 function text(t,[x,y],fg,size){
  ctx.font='bold '+size+'px Arial';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillStyle=fg;ctx.fillText(t,x,y);
 }
-function finger(n,i){return bytes[4+i*400+312+n-21]}
+function finger(n,i){
+ if(part!=='both'&&(n<28||owner[i*73+n-28]!== (part==='left'?1:2)))return 0;
+ return bytes[4+i*400+312+n-21]}
 function hand(side,i,lit){
  const p=[];
  for(let j=0;j<26;j++){
@@ -650,7 +667,25 @@ function waterfall(){
  ctx.restore();
  return preview;
 }
+let lastCue='';
+function showCue(){
+ const start=practice?group:indexAt(frame);
+ const end=segment.b??groups.length-1;
+ const show=$('hints').checked&&!audit&&!loopingUntil&&(!stream||corners)&&(!tracker||verified)&&start<=end&&
+  (practice||playing)&&groups[start].stop-frame<=fps*2.4;
+ $('cue').hidden=!show;$('message').hidden=!!show;
+ if(!show)return;
+ const due=practice&&frame>=groups[start].stop;
+ const key=[part,start,end,due].join('/');
+ if(key===lastCue)return;
+ lastCue=key;
+ const label=j=>bars[j].map(({n,f})=>f>10?'<strong>'+pitch(n)+'</strong>':
+  '<span class="'+(f<=5?'pink':'blue')+'">'+(f<=5?'左':'右')+((f-1)%5+1)+' · '+pitch(n)+'</span>').join(' + ');
+ $('cue').innerHTML='<b>'+(due?'请弹':'准备')+(bars[start].length>1?'齐奏':'')+'</b>'+label(start)+
+  (start<end?'<small>下一组　'+label(start+1)+'</small>':'');
+}
 function draw(i){
+ showCue();
  ctx.clearRect(0,0,w,h);
  const target=practice&&!loopingUntil?groups[group]:null,wait=target&&frame>=target.stop;
  const active=practice?(wait?target.keys:[]):notes.filter(n=>finger(n,i));
@@ -666,6 +701,9 @@ function draw(i){
  const upcoming=groups[practice?group:indexAt(frame)];
  const previewGroup=upcoming&&upcoming.stop-frame<fps*1.4&&(segment.b===null||upcoming.stop<=groups[segment.b].stop);
  const expected=audit||loopingUntil?[]:[...active,...(previewGroup?upcoming.keys:[])];
+ if(expected.some(n=>n<lo||n>hi)){
+  $('cue').hidden=true;$('message').hidden=false;
+ }
  if(expected.some(n=>n<lo))$('message').textContent+='　← '+pitch(Math.min(...expected))+' 往左';
  if(expected.some(n=>n>hi))$('message').textContent+='　往右 '+pitch(Math.max(...expected))+' →';
  ctx.save();ctx.beginPath();
@@ -742,7 +780,8 @@ function draw(i){
   const left=whites.indexOf(lo)/43,right=(whites.indexOf(hi)+1)/43;
   path([project(left,0),project(right,0),project(right,1),project(left,1)],null,null);
   if(tracker)ctx.clip();
-  hand(0,i,lit);hand(1,i,lit);
+  if(part!=='right')hand(0,i,lit);
+  if(part!=='left')hand(1,i,lit);
  }
  ctx.restore();
 }

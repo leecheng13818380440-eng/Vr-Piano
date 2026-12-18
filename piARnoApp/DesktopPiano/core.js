@@ -99,3 +99,39 @@ function waterfallData(bytes,groups){
   return {n,end,f:bytes[4+400*g.stop+312+n-21]};
  }));
 }
+
+// Keep each sustained note with its attack hand. Missing finger tags are
+// assigned by captured fingertip position, without fabricating a finger number.
+function splitHands(bytes,all){
+ const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ const owner=new Uint8Array((last+1)*73);
+ const tracks={both:all,left:[],right:[]};
+ for(const g of all){
+  const parts=[[],[]];
+  for(const n of g.keys){
+   const offset=i=>4+i*400+312+n-21;
+   let start=g.stop;
+   while(start>g.start&&bytes[offset(start-1)])start--;
+   const f=bytes[offset(start)];
+   let side=f<=5?0:1;
+   if(f>10){
+    let best=Infinity;
+    for(let hand=0;hand<2;hand++)for(let j=5;j<=25;j+=5){
+     const x=center(60)+view.getInt16(4+start*400+156*hand+j*6,true)/236;
+     const d=Math.abs(center(n)-x);
+     if(d<best){side=hand;best=d}
+    }
+   }
+   parts[side].push(n);
+   for(let i=start;i<=last&&bytes[offset(i)];i++)owner[i*73+n-28]=side+1;
+  }
+  for(const [side,key] of ['left','right'].entries()){
+   if(parts[side].length)tracks[key].push({...g,keys:parts[side]});
+  }
+ }
+ for(const key of Object.keys(tracks)){
+  const groups=tracks[key];
+  tracks[key]={groups,bars:waterfallData(bytes,groups)};
+ }
+ return {tracks,owner};
+}
