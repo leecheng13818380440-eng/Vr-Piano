@@ -135,7 +135,7 @@ public:
     }
 
     bool draw(HandSurface& mesh,int side,double cursor,const OVR::Matrix4f& model,V eye,unsigned pressed=0,
-              const std::array<float,5>& approach={},const V* targets=nullptr) {
+              const std::array<float,5>& approach={},const V* targets=nullptr,bool guide=false) {
         if(positions.empty() || (targets && frames!=16309)) return false;
         const auto& hand=hands[side];
         const double time=std::clamp(cursor,0.,double(frames-1));
@@ -198,6 +198,20 @@ public:
                 float body=tint[j]*diffuse+20.f;
                 float color=body+(accent[j]*(.82f+.18f*diffuse)-body)*pigment+shine;
                 mesh.colors.push_back(uint8_t(std::clamp(color,0.f,255.f)));
+            }
+            if(guide){
+                // Keep the middle of the hand clear. Only the distal pad and
+                // the silhouette need enough contrast to read over the camera.
+                float pad=0;
+                if(digit&&level>0){
+                    float d=(v-positions[tip[digit-1]]).LengthSq();
+                    float u=std::clamp((.000625f-d)/.000525f,0.f,1.f);
+                    pad=level*u*u*(3-2*u);
+                }
+                float outline=(digit?126.f:82.f)*rim;
+                float opacity=(digit?10.f:3.f)+outline+level*15.f+pad*135.f;
+                mesh.colors.push_back(uint8_t(std::min(180.f,opacity)*fade));
+                continue;
             }
             const float baseAlpha=(digit?116.f:84.f)+rim*64.f;
             mesh.colors.push_back(uint8_t((baseAlpha+(252.f-baseAlpha)*weight)*fade));

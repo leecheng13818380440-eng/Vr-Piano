@@ -96,7 +96,8 @@ void controls(){
  box(v-6,H-95.5f,12,12,6,white);buttons.push_back({12,a-8,H-104,b-a+16,28});
  text(44,H-90,timer(t/c.fps),15);text(W-44,H-90,timer((c.frames.size()-1)/c.fps),15,muted);
  button(4,24,y,88,song->part==0?L"双手":song->part==1?L"左手":L"右手");
- button(9,122,y,104,L"幽灵手",follow?practiceHand:showHand);button(8,236,y,100,sheet?L"瀑布流":L"五线谱",sheet);
+ button(9,122,y,126,ghostMode()==Ghost::Light?L"幽灵手 · 轻":ghostMode()==Ghost::Full?L"幽灵手 · 全":L"幽灵手 · 关",ghostMode()!=Ghost::Off);
+ button(8,258,y,100,sheet?L"瀑布流":L"五线谱",sheet);
  if(follow){
   button(7,386,y,72,L"从头");
   button(16,W/2-182,y,94,L"上一组");

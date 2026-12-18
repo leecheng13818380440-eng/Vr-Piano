@@ -109,13 +109,17 @@ struct Song {
   timeline.capture(clip);timeline.meter(clip.sixteenths);clip.paused=true;
   return true;
  }
- void hands(HandSurface& out){
+ void hands(HandSurface& out,bool guide,const array<unsigned,2>* remaining){
   out.clear();auto& f=clip.frames[clip.index()];
   double sample=session.sourceFrames.empty()?clip.cursor:session.sourceTime(clip.cursor);
   for(int h=0;h<2;h++)if(!part||part==h+1){
    OVR::Vector3f eye{0,.65f,.24f};
-   if(mesh)skin.draw(out,h,sample/stride,OVR::Matrix4f::Identity(),eye,f.mask[h],clip.fingerLight(h));
-   else if(f.hand[h][1].LengthSq()>.000001f)skin.draw(out,h,0,OVR::Matrix4f::Identity(),eye,f.mask[h],clip.fingerLight(h),f.hand[h].data());
+   if(remaining&&!(*remaining)[h])continue;
+   unsigned pressed=remaining?(*remaining)[h]:f.mask[h];
+   auto approach=clip.fingerLight(h,remaining!=nullptr);
+   if(mesh||f.hand[h][1].LengthSq()>.000001f)
+    skin.draw(out,h,mesh?sample/stride:0,OVR::Matrix4f::Identity(),eye,pressed,approach,
+              mesh?nullptr:f.hand[h].data(),guide);
   }
  }
 };
@@ -126,7 +130,10 @@ HMIDIIN midi;
 HWAVEOUT audio;
 HWND host,view;
 HDC dc;HGLRC rc;
-bool follow=false,sheet=false,scrub=false,showHand=true,practiceHand=false,focusMode=true;
+bool follow=false,sheet=false,scrub=false,focusMode=true;
+enum class Ghost {Light,Full,Off};
+Ghost practiceHand=Ghost::Light,showHand=Ghost::Light;
+Ghost& ghostMode(){return follow?practiceHand:showHand;}
 bool captureTest=false; int speed=50,selection=0;
 vector<practice::Change> events;
 Keys held;
@@ -256,6 +263,15 @@ Prompt prompt(size_t offset){
   if(finger>0&&finger<=10)p.fingers[k]=(finger-1)%5+1;
  }
  return p;
+}
+array<unsigned,2> pendingFingers(const Prompt& p,const Keys& missing){
+ array<unsigned,2> mask{};
+ for(int k=28;k<=100;k++)if(missing[k]&&p.keys[k]){
+  // An unlabelled note may show a hand outline but never a guessed finger.
+  int digit=p.fingers[k];
+  mask[p.side[k]]|=digit?1u<<(digit-1):32u;
+ }
+ return mask;
 }
 Ink cueInk(int side){return side?Ink{57,193,255,255}:Ink{255,91,157,255};}
 // Use the same visual position on both sides of a group change. Travel is
@@ -470,9 +486,13 @@ void render(){
  triangles(draw);glLoadIdentity();
  glBegin(GL_QUADS);color(0x84dfff,.86f);glVertex2f(mid-507,0);glVertex2f(mid+507,0);
  color(0x84dfff,0);glVertex2f(mid+507,-3);glVertex2f(mid-507,-3);glEnd();
- if(follow?practiceHand:showHand){
-  song->hands(hands);
-  if(live)for(size_t i=3;i<hands.colors.size();i+=4)hands.colors[i]=BYTE(hands.colors[i]*.51f);
+ if(ghostMode()!=Ghost::Off){
+  bool guide=ghostMode()==Ghost::Light;
+  array<unsigned,2> pending{};
+  bool waiting=guide&&follow&&(j.waiting(c.cursor)||j.done());
+  if(waiting)pending=pendingFingers(focused?current:prompt(0),j.missing());
+  song->hands(hands,guide,waiting?&pending:nullptr);
+  if(live&&!guide)for(size_t i=3;i<hands.colors.size();i+=4)hands.colors[i]=BYTE(hands.colors[i]*.51f);
   // Project the piano plane, with elevation visible and only the nearest skin blended.
   glLoadIdentity();glTranslatef(0,-68,0);glScalef(1000,1000,1000);
   glRotatef(72,1,0,0);
@@ -667,7 +687,11 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
    case 16:case 17:if(follow)jumpGroup(int(song->judge.completed())+(wp==16?-1:1));break;
    case 18:if(follow)markLoop();break;
    case 8:sheet=!sheet;break;
-   case 9:if(follow)practiceHand=!practiceHand;else showHand=!showHand;break;
+   case 9:{
+    auto& mode=ghostMode();
+    mode=mode==Ghost::Light?Ghost::Full:mode==Ghost::Full?Ghost::Off:Ghost::Light;
+    break;
+   }
    case 14:
     level=level==Difficulty::Beginner?Difficulty::Normal:level==Difficulty::Normal?Difficulty::Strict:Difficulty::Beginner;
     song->judge.difficulty=level;song->judge.resetInput();events.clear();break;
@@ -759,7 +783,19 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    for(int i=0;i<7;i++){
     if(prompt(0).fingers[chord[i]]!=digits[i])throw runtime_error("chord finger");
     gate.update(clip,.05,true,false,{{chord[i],true}});
-    if(i==3){captureTest=true;render();fs::copy_file(root/"PianoNative.ppm",root/"ChordPreview.ppm",fs::copy_options::overwrite_existing);}
+    if(i==3){
+     auto pending=pendingFingers(prompt(0),gate.missing());
+     if(pending[0]||pending[1]!=11)throw runtime_error("guide finger mask");
+     captureTest=true;render();
+     if(hands.vertices.size()!=2380*3)throw runtime_error("completed hand visible");
+     int faint=0,bright=0;
+     for(size_t v=3;v<hands.colors.size();v+=4){
+      faint+=hands.colors[v]<40;bright+=hands.colors[v]>125;
+     }
+     if(faint<500||bright<3)throw runtime_error("ghost contrast");
+     log<<"guide OK "<<faint<<" faint, "<<bright<<" accents"<<endl;
+     fs::copy_file(root/"PianoNative.ppm",root/"ChordPreview.ppm",fs::copy_options::overwrite_existing);
+    }
     gate.update(clip,.05,true,false,{{chord[i],false}});
     if(i<6&&(prompt(0).keys.count()!=7||gate.missing().count()!=6-i))throw runtime_error("partial chord");
    }
@@ -828,8 +864,14 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    if(abs(corrected[edge]-fixture[edge])>.055f/43||corrected[edge-28]!=warped[edge-28])
     throw runtime_error("hand mesh continuity");
    log<<"key feedback and camera matte OK"<<endl;
-   focusMode=false;practiceHand=true;render();
-   practiceHand=false;focusMode=true;
+   focusMode=false;
+   for(auto expected:{Ghost::Full,Ghost::Off,Ghost::Light}){
+    SendMessage(host,WM_COMMAND,9,0);
+    if(ghostMode()!=expected)throw runtime_error("ghost switch");
+    render();
+   }
+   if(showHand!=Ghost::Light)throw runtime_error("independent ghost switch");
+   focusMode=true;
    log<<"focus OK"<<endl;
    {
     Song wedding;wedding.load(repertoire::weddingIndex);
@@ -854,7 +896,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     if(!song->judge.count())throw runtime_error("groups");
     song->clip.cursor=song->judge.stop();follow=true;sheet=false;render();
     if(draw.indices.empty()||glGetError()!=GL_NO_ERROR)throw runtime_error("render");
-    practiceHand=true;render();practiceHand=false;
+    practiceHand=Ghost::Full;render();practiceHand=Ghost::Light;
     if(hands.indices.empty()||glGetError()!=GL_NO_ERROR)throw runtime_error("hands");
     total+=song->mesh;log<<"ok\n";
    }
