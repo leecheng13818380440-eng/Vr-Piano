@@ -180,10 +180,15 @@ struct Prompt {
  array<int,128> fingers{},side{};
  double seconds=0;
 };
+struct PracticeLoop {
+ int a=-1,b=-1,round=1;
+ bool active() const {return a>=0&&b>=a;}
+ bool outside(int index) const {return active()&&(index<a||index>b);}
+} segment;
 Prompt prompt(size_t offset){
  auto& j=song->judge;auto& c=song->clip;
  size_t i=j.completed()+offset;Prompt p;
- if(i>=j.count())return p;
+ if(i>=j.count()||segment.outside(int(i)))return p;
  p.keys=j.groupKeys(i);
  int first=j.onset(i);
  p.seconds=max(0.,((offset?first:j.stop())-c.cursor)/c.fps);
@@ -212,10 +217,14 @@ struct RailMotion {
   float u=float(std::clamp(t,0.,1.));
   return u*u*(3-2*u);
  }
- void frame(size_t index,const Prompt& now,const Prompt& next){
+ float farY=0,farAlpha=1,previewStart=0;
+ static float spacing(const Prompt& from,const Prompt& to){
+  return std::clamp(float(to.seconds-from.seconds)*220.f,31.f,76.f);
+ }
+ void frame(size_t index,const Prompt& now,const Prompt& next,const Prompt& farNote={}){
   if(visible&&index==group+1){
    tail=last;tailY=y;tailHeight=31+22*emphasis;
-   start=previewY;initial=previewAlpha;duration=now.seconds;age=0;
+   start=previewY;initial=previewAlpha;previewStart=farAlpha;duration=now.seconds;age=0;
   }else if(!visible||index!=group){
    duration=0;age=1;tail={};
   }
@@ -224,22 +233,34 @@ struct RailMotion {
   float travel=progress+.58f*(ease(progress)-progress);
   y=duration>0?start*(1-travel):float(now.seconds)*rate;
   emphasis=max(ease(age/.14),ease(progress*2));
-  previewAlpha=ease(age/.18);
-  previewY=max(y+max(24.f,min(76.f,float(next.seconds-now.seconds)*220.f)),float(next.seconds)*rate);
+  float blend=max(ease(age/.18),ease(progress*1.6));
+  previewAlpha=previewStart+(1-previewStart)*blend;
+  farAlpha=.46f*blend;
+  previewY=max(y+spacing(now,next),float(next.seconds)*rate);
+  farY=max(previewY+spacing(next,farNote),float(farNote.seconds)*rate);
   group=index;last=now;visible=true;
  }
 } rails;
 void focusRails(const Prompt& now,const Prompt& next){
  draw.clear();
- rails.frame(song->judge.completed(),now,next);
+ auto farNote=prompt(2);
+ rails.frame(song->judge.completed(),now,next,farNote);
+ Keys played=now.keys&~song->judge.missing();
  auto bar=[&](const Prompt& p,float lo,float height,float strength,float opacity){
   if(lo>=330||opacity<=0||height<.1f)return;
   float h=min(330-lo,height);
   for(int k=28;k<=100;k++)if(p.keys[k]){
    auto ink=cueInk(p.side[k]);
-   ink[3]=BYTE((100+155*strength)*opacity);
+   if(&p==&now&&played[k]){ink={82,235,173,255};}
+   float alpha=(&p==&now&&played[k])?.32f:1.f;
+   ink[3]=BYTE((100+155*strength)*opacity*alpha*alpha);
    float width=sharp(k)?11.f:16.f;
    auto end=ink;end[3]=BYTE((25+55*strength)*opacity);
+   if(&p==&now&&!played[k]&&lo<25){
+    auto halo=ink;halo[3]=BYTE(36*(1-lo/25)*strength);
+    auto clear=halo;clear[3]=0;
+    draw.fadeStrip(lane(k),lo,width+6,lo+25,halo,clear);
+   }
    draw.glass(lane(k),lo+h*.5f,width,h,4,end,ink);
    Ink edge=ink;
    for(int i=0;i<3;++i)edge[i]=BYTE(ink[i]+(int(paper[i])-ink[i])*strength);
@@ -249,7 +270,8 @@ void focusRails(const Prompt& now,const Prompt& next){
  };
  float remain=1-RailMotion::ease(rails.age/.13);
  bar(rails.tail,rails.tailY*remain,rails.tailHeight*remain,1,remain);
- bar(next,rails.previewY,31,0,rails.previewAlpha);
+ bar(farNote,rails.farY,25,0,rails.farAlpha);
+ bar(next,rails.previewY,25+6*rails.previewAlpha,0,rails.previewAlpha);
  float e=rails.emphasis;
  bar(now,rails.y,31+22*e,e,rails.initial+(1-rails.initial)*e);
 }
@@ -307,7 +329,8 @@ void render(){
  glBegin(GL_LINES);
  for(int k=28;k<=100;k++)if(!sharp(k)){
   float x=lane(k)-11.8f;
-  color(0x709dd4,.18f);glVertex2f(x,0);color(0x709dd4,.045f);glVertex2f(x,332);
+  bool octave=k%12==0;
+  color(0x709dd4,octave?.32f:.105f);glVertex2f(x,0);color(0x709dd4,octave?.11f:.022f);glVertex2f(x,332);
  }
  glEnd();
  glScalef(1000,1000,1000);
@@ -359,6 +382,7 @@ void render(){
    }
   }
   if(held[k]||hits[k])col={82,235,173,255};
+  if(focused&&hits[k]&&!held[k]&&live)col[3]=95;
   if(cues.wrong[k])col={255,56,64,255};
   if(live&&!col[3])continue;
   if(live){
@@ -396,9 +420,10 @@ void render(){
   for(int k=28;k<=100;k++)if(current.keys[k]&&current.fingers[k]){
    float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
    if(hits[k])box(x-8,base-23,16,16,8,0x52ebad);
-   float radius=hits[k]?6.5f:8.f;
+   else box(x-8,base-23,16,16,8,0x0c1a2c);
+   float radius=hits[k]?6.5f:7.f;
    box(x-radius,base-15-radius,radius*2,radius*2,radius,ground);
-   text(x,base-15,to_wstring(current.fingers[k]),13,current.side[k]?0x74deff:0xff9dc9);
+   text(x,base-15,to_wstring(current.fingers[k]),13,hits[k]?green:current.side[k]?0x74deff:0xff9dc9);
   }
  }
  vector<pair<float,float>> used;
@@ -453,8 +478,24 @@ void seek(double where){
   j.seekPractice(c,n);
   if(j.stop()<where)n++;
  }
+ if(segment.outside(int(n)))segment={};
  j.seekPractice(c,n);c.cursor=follow?min(where,double(j.stop())):where;
  piano.silence();events.clear();
+}
+void jumpGroup(int n){
+ auto& j=song->judge;
+ n=std::clamp(n,0,int(j.count())-1);
+ if(segment.outside(n))segment={};
+ j.seekPractice(song->clip,size_t(n));
+ rails={};events.clear();piano.silence();
+}
+void markLoop(){
+ auto& j=song->judge;
+ int n=min(int(j.completed()),int(j.count())-1);
+ if(segment.active()){segment={};return;}
+ if(segment.a<0){segment.a=n;return;}
+ segment.b=max(n,segment.a);segment.a=min(n,segment.a);
+ jumpGroup(segment.a);
 }
 void update(double dt){
  auto& c=song->clip;auto& j=song->judge;
@@ -462,7 +503,10 @@ void update(double dt){
  if(follow&&!scrub){
   if(!c.paused)rails.age+=dt;
   j.update(c,dt,midi!=nullptr,false,events);
-  if(j.done()&&!c.paused)setRun(false);
+  if(segment.active()&&int(j.completed())>segment.b){
+   ++segment.round;
+   jumpGroup(segment.a);
+  }else if(j.done()&&!c.paused)setRun(false);
  }else if(!scrub&&!c.paused){
   c.advance(dt);
   if(c.cursor>=c.frames.size()-1){c.cursor=c.frames.size()-1;setRun(false);}
@@ -483,7 +527,7 @@ void loadChoice(int ix){
  setRun(false);
  try{
   auto next=make_unique<Song>();next->load(menu.at(ix).id);
-  rails={};song=move(next);selection=ix;events.clear();
+  segment={};rails={};song=move(next);selection=ix;events.clear();
  }catch(exception& e){MessageBoxW(host,wide(e.what()).c_str(),L"曲目加载失败",MB_OK);}
 
 }
@@ -523,22 +567,30 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
    events.push_back({key,down,GetTickCount64()*.001});
   }
  }return 0;
+ case WM_KEYDOWN:
+  if(follow&&(wp==VK_LEFT||wp==VK_RIGHT)){
+   SendMessage(win,WM_COMMAND,wp==VK_LEFT?16:17,0);return 0;
+  }
+  if(follow&&wp=='L'&&!(lp&(1L<<30))){markLoop();return 0;}
+  break;
  case WM_COMMAND:
   if(wp>100&&wp<=100+menu.size()){loadChoice(int(wp)-101);return 0;}
   switch(LOWORD(wp)){
    case 2:
     if(follow&&!midi){connect();if(!midi){MessageBoxW(win,L"请连接 Digital Piano 再点 MIDI 重连。",L"跟练",MB_OK);break;}}
-    if((follow&&song->judge.done())||song->clip.cursor>=song->clip.frames.size()-1)seek(0);
+    if(follow?song->judge.done():song->clip.cursor>=song->clip.frames.size()-1)seek(0);
     setRun(song->clip.paused);break;
-   case 3:follow=!follow;setRun(false);seek(song->clip.cursor);break;
+   case 3:segment={};follow=!follow;setRun(false);seek(song->clip.cursor);break;
    case 4:{
-    setRun(false);auto pos=song->clip.cursor;
+    segment={};setRun(false);auto pos=song->clip.cursor;
     if(!song->selectPart((song->part+1)%3))song->selectPart((song->part+2)%3);
     seek(pos);break;
    }
    case 5:speed=max(20,speed-5);break;
    case 6:speed=min(100,speed+5);break;
-   case 7:seek(0);break;
+   case 7:segment={};seek(0);break;
+   case 16:case 17:if(follow)jumpGroup(int(song->judge.completed())+(wp==16?-1:1));break;
+   case 18:if(follow)markLoop();break;
    case 8:sheet=!sheet;break;
    case 9:if(follow)practiceHand=!practiceHand;else showHand=!showHand;break;
    case 14:
@@ -628,7 +680,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    for(int i=0;i<7;i++){
     if(prompt(0).fingers[chord[i]]!=digits[i])throw runtime_error("chord finger");
     gate.update(clip,.05,true,false,{{chord[i],true}});
-    if(i==3){captureTest=true;render();}
+    if(i==3){captureTest=true;render();fs::copy_file(root/"PianoNative.ppm",root/"ChordPreview.ppm",fs::copy_options::overwrite_existing);}
     gate.update(clip,.05,true,false,{{chord[i],false}});
     if(i<6&&(prompt(0).keys.count()!=7||gate.missing().count()!=6-i))throw runtime_error("partial chord");
    }
@@ -643,6 +695,21 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    }
    SendMessage(host,WM_COMMAND,14,0);
    log<<"seven notes and timing OK"<<endl;
+   jumpGroup(53);markLoop();
+   SendMessage(host,WM_COMMAND,17,0);markLoop();
+   if(segment.a!=53||segment.b!=54||gate.completed()!=53||prompt(2).keys.any())throw runtime_error("loop markers");
+   for(int n=53;n<=54;n++){
+    clip.cursor=gate.stop();vector<practice::Change> keys;
+    for(int k=28;k<=100;k++)if(gate.target()[k]){keys.push_back({k,true});keys.push_back({k,false});}
+    gate.update(clip,.016,true,false,keys);
+   }
+   if(gate.completed()!=55)throw runtime_error("loop end");
+   update(.016);
+   if(segment.round!=2||gate.completed()!=53)throw runtime_error("loop rewind");
+   markLoop();if(segment.active())throw runtime_error("loop clear");
+   jumpGroup(54);SendMessage(host,WM_COMMAND,16,0);
+   if(gate.completed()!=53)throw runtime_error("previous group");
+   log<<"practice loop OK"<<endl;
    clip.paused=true;
    gate.seekPractice(song->clip,7);song->clip.cursor=gate.stop();
    auto input=[](int status,int k,int velocity){

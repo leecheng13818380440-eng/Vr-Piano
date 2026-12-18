@@ -57,6 +57,11 @@ wstring timer(double sec){
 void ortho(){
  glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,W,H,0,-1,1);glMatrixMode(GL_MODELVIEW);glLoadIdentity();
 }
+void tab(int id,float x,float y,float w,wstring title,bool active){
+ buttons.push_back({id,x,y-19,w,38});
+ if(active||hovered==id)box(x,y-18,w,36,9,active?0x254460:0x1a324c);
+ text(x+w/2,y,title,16,active?white:muted);
+}
 void controls(){
  ortho();buttons.clear();
  auto& c=song->clip;auto& j=song->judge;
@@ -64,29 +69,49 @@ void controls(){
  for(int a=0;a<5;a++){float len[]={16,28,36,22,12};box(24+a*6,38-len[a]/2,4,len[a],2,green);}
  text(65,37,L"piARno",24,white,0);
  button(1,182,38,276,menu[selection].title+L"   ▾");
- button(20,W/2-97,38,93,L"示范",!follow);button(21,W/2+4,38,93,L"跟练",follow);
- if(follow&&!sheet)button(13,W/2+115,38,104,focusMode?L"精简提示":L"完整提示",focusMode);
- if(follow)button(14,W/2-207,38,94,level==Difficulty::Beginner?L"入门  ↻":level==Difficulty::Normal?L"普通  ↻":L"严格  ↻",true);
- button(10,W-304,38,136,midi?L"●  MIDI 已连接":L"MIDI 重连",midi);
+ box(W/2-98,16,196,44,13,0x101f32);
+ tab(20,W/2-94,38,92,L"示范",!follow);tab(21,W/2+2,38,92,L"跟练",follow);
+ if(follow&&!sheet)button(13,W/2+112,38,106,focusMode?L"精简提示":L"完整提示");
+ if(follow)button(14,W/2-218,38,106,level==Difficulty::Beginner?L"入门  ↻":level==Difficulty::Normal?L"普通  ↻":L"严格  ↻");
+ if(midi){
+  buttons.push_back({10,W-298,18,138,40});
+  box(W-284,34,8,8,4,green);text(W-267,38,L"MIDI 已连接",15,hovered==10?white:muted,0);
+ }else button(10,W-298,38,132,L"MIDI 重连");
  button(15,W-156,38,132,camera.state==3?L"关闭对拍":camera.state==4?L"重试相机":camera.state?L"取消对拍":L"正面对拍",camera.state==3);
  float y=H-45;
  box(0,H-112,W,112,0,ground);
  double t=scrub?fraction*(c.frames.size()-1):c.cursor;
  float a=88,b=W-88,v=a+(b-a)*float(t/(c.frames.size()-1));
  box(a,H-92,b-a,5,2,0x30435e);if(v-a>=4)box(a,H-92,v-a,5,2,green);
- box(v-7,H-97,14,14,7,white);buttons.push_back({12,a-8,H-104,b-a+16,28});
+ if(follow&&segment.a>=0){
+  auto marker=[&](int n){return a+(b-a)*j.onset(n)/(c.frames.size()-1);};
+  float left=marker(segment.a),right=segment.active()?marker(segment.b):v;
+  float width=abs(right-left);
+  if(width>1)box(min(left,right),H-94,width,9,2,0x50bdcf);
+  box(left-2,H-101,4,23,2,0xffc56b);
+  if(segment.active())box(right-2,H-101,4,23,2,0xffc56b);
+ }
+ box(v-6,H-95.5f,12,12,6,white);buttons.push_back({12,a-8,H-104,b-a+16,28});
  text(44,H-90,timer(t/c.fps),15);text(W-44,H-90,timer((c.frames.size()-1)/c.fps),15,muted);
  button(4,24,y,88,song->part==0?L"双手":song->part==1?L"左手":L"右手");
  button(9,122,y,104,L"幽灵手",follow?practiceHand:showHand);button(8,236,y,100,sheet?L"瀑布流":L"五线谱",sheet);
- button(7,W/2-166,y,80,L"从头");button(2,W/2-75,y,150,c.paused?(follow?L"开始跟练":L"播放示范"):L"暂停",false,true);
- button(11,W/2+86,y,80,L"下一首");
+ if(follow){
+  button(7,386,y,72,L"从头");
+  button(16,W/2-182,y,94,L"上一组");
+  button(17,W/2+88,y,94,L"下一组");
+  button(18,961,y,145,segment.active()?L"取消循环":segment.a>=0?L"设终点 B":L"区间循环",segment.a>=0);
+ }else{
+  button(7,W/2-166,y,80,L"从头");
+  button(11,W/2+86,y,80,L"下一首");
+ }
+ button(2,W/2-75,y,150,c.paused?(follow?L"开始跟练":L"播放示范"):L"暂停",false,true);
  text(W-249,y,L"速度",16,muted);button(5,W-210,y,44,L"−");text(W-118,y,to_wstring(speed)+L"%",18);button(6,W-68,y,44,L"+");
  box(0,H-162,W,50,0,0x0c1a2c);
  wstring msg;
  if(camera.state==1||camera.state==2)msg=L"定位中 · 请露出键盘两端和前沿";
  else if(camera.state==4)msg=L"相机未连接 · 请关闭其他相机窗口后重试";
  else if(follow){
-  msg=to_wstring(j.completed())+L" / "+to_wstring(j.count())+L" 组";
+  msg=L"第 "+to_wstring(min(j.completed()+1,j.count()))+L" / "+to_wstring(j.count())+L" 组";
   if(c.paused||j.done())msg+=L"    错键 "+to_wstring(j.review.wrong)+L"    "+wide(j.review.score());
   if(j.done())msg+=L"     已完成";
   else{
@@ -97,18 +122,35 @@ void controls(){
     line+=wide(pitch(k));
    }
    wstring verb=j.retryChord()?L"松手重弹":!j.waiting(c.cursor)?L"准备":p.keys.count()>1?L"同时按":L"请按";
-   float x=W/2;
-   bool both=!notes[0].empty()&&!notes[1].empty();
-   if(!j.retryChord()&&j.waiting(c.cursor)&&j.target().count()>1){
-    if(level==Difficulty::Beginner)verb=p.keys==j.target()?L"可逐个按":L"还差";
-    else if(both)verb=L"双手同时按";
+   if(!j.retryChord()&&j.waiting(c.cursor)&&j.target().count()>1&&level==Difficulty::Beginner)
+    verb=p.keys==j.target()?L"可逐个按":L"还差 "+to_wstring(p.keys.count())+L" 音";
+   if(focusMode&&!sheet){
+    bool hands[2]={};
+    for(int k=28;k<=100;k++)if(j.target()[k])hands[p.side[k]]=true;
+    for(int h=0;h<2;h++)if(hands[h]){
+     float x=hands[0]&&hands[1]?W/2+(h?183:-183):W/2+132;
+     Color tint=h?0x65d4ff:0xff8eb5;
+     bool complete=notes[h].empty();
+     box(x-117,H-152,234,30,9,complete?0x103731:h?0x102d44:0x302139);
+     text(x-106,H-137,h?L"右手":L"左手",14,complete?green:tint,0);
+     text(x+18,H-137,complete?L"已按齐":notes[h],17,complete?green:white,.5f,180);
+    }
+    text(W/2-(hands[0]&&hands[1]?0:56),H-137,verb,16,white,.5,115);
+   }else{
+    text(W/2-110,H-137,verb,17,white,1);
+    bool both=!notes[0].empty()&&!notes[1].empty();
+    for(int h=0;h<2;h++)if(!notes[h].empty())
+     text(W/2-94+(both?h*208:0),H-137,(h?L"右手  ":L"左手  ")+notes[h],21,h?0x60ceff:0xff82b9,0,both?198:390);
    }
-   text(x-110,H-137,verb,17,white,1);
-   for(int h=0;h<2;h++)if(!notes[h].empty())
-    text(x-94+(both?h*208:0),H-137,(h?L"右手  ":L"左手  ")+notes[h],21,h?0x60ceff:0xff82b9,0,both?198:390);
+   wstring hint;
+   if(segment.active())hint=L"循环 "+to_wstring(segment.a+1)+L" – "+to_wstring(segment.b+1)+L" 组    第 "+to_wstring(segment.round)+L" 遍";
+   else if(segment.a>=0)hint=L"起点 "+to_wstring(segment.a+1)+L" 组    选好终点再按 L";
+   else if(c.paused)hint=L"← → 切换组     L 区间循环";
+   else if(j.wrong>=0)hint=L"错键  "+wide(pitch(j.wrong));
+   text(W-24,H-137,hint,14,segment.a>=0?green:muted,1,324);
   }
  }else msg=song->mesh?L"真人示范":L"模拟示范";
- text(24,H-137,msg,15,muted,0,W*.32f);
+ text(24,H-137,msg,15,muted,0,W*.27f);
  if(follow)return;
  text(W-153,H-139,L"●  左手",16,0xff82b9);text(W-65,H-139,L"●  右手",16,0x60ceff);
 }
