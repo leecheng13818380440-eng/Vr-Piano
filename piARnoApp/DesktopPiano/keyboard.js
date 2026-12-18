@@ -24,6 +24,30 @@ function findKeyboard(gray,w,h,low,high,expectedX=.5,facing=false,contrastLevel=
    const l=x++;while(x<w&&pixel(x,y)<=threshold)x++;
    if(l&&x<w&&x-l>=3&&x-l<w/count*.86)runs.push({x:(x+l-1)/2,size:x-l});
   }
+  // A sleeve can split the row. Fit a common pitch across both visible
+  // banks, retaining absolute indices instead of closing the occluded gap.
+  if(facing&&runs.length>=18){
+   let best=null;
+   for(const a of runs.slice(0,7))for(const b of runs.slice(-7))for(const bend of [0,.25,-.25,.5,-.5,.75,-.75,1,-1]){
+    const gap=(b.x-a.x)/(pattern.at(-1)-pattern[0]);
+    if(gap*count<w*.54||gap*count>w*1.08||a.x-pattern[0]*gap<-.08*w||
+       b.x+(count-pattern.at(-1))*gap>1.08*w)continue;
+    const row=[];
+    let residual=0,j=0;
+    for(const u of pattern){
+     const t=(u-pattern[0])/(pattern.at(-1)-pattern[0]);
+     const goal=a.x+(u-pattern[0]+4*t*(1-t)*bend)*gap;
+     while(j+1<runs.length&&runs[j].x<goal-gap*.32)j++;
+     const r=runs[j],err=Math.abs(r.x-goal)/gap;
+     if(err>.32||r.size<gap*.29||r.size>gap*.96)continue;
+     residual+=err;row.push({...r,u});
+    }
+    if(row.length<18||row.filter(p=>p.u<17).length<6||row.filter(p=>p.u>26).length<6)continue;
+    const cost=.22+residual/row.length+(pattern.length-row.length)*.045+Math.abs((a.x+b.x)/2/w-.5)*.4;
+    if(!best||cost<best.cost)best={row,y,threshold,gap,cost};
+   }
+   if(best)candidates.push(best);
+  }
   for(let start=0;start+pattern.length<=runs.length;start++){
    const row=runs.slice(start,start+pattern.length);
    const gap=(row.at(-1).x-row[0].x)/(pattern.at(-1)-pattern[0]);
@@ -53,9 +77,9 @@ function findKeyboard(gray,w,h,low,high,expectedX=.5,facing=false,contrastLevel=
    }
    const [[a,b],[c,d]]=ends;
    if(d-b<gap*1.45||d-b>gap*5.3||Math.abs(c-a)>(d-b)*(facing?1.25:.55))continue;
-   lines.push({size:row[i].size,u:pattern[i],top:b,tip:d,x:v=>row[i].x+(v-y)*(c-a)/(d-b)});
+   lines.push({size:row[i].size,u:row[i].u??pattern[i],top:b,tip:d,x:v=>row[i].x+(v-y)*(c-a)/(d-b)});
   }
-  if(lines.length<pattern.length*.8)continue;
+  if(lines.length<(facing?18:pattern.length*.8))continue;
   // Fit each edge against key position. Median slopes reject glare and key seams.
   function fit(rows,get){
    const slopes=[];
@@ -65,7 +89,7 @@ function findKeyboard(gray,w,h,low,high,expectedX=.5,facing=false,contrastLevel=
   }
   const top=fit(lines,p=>p.top),tip=fit(lines,p=>p.tip);
   const consistent=lines.filter(p=>Math.abs(p.top-top(p.u))<gap*.34&&Math.abs(p.tip-tip(p.u))<gap*.34);
-  if(consistent.length<pattern.length*.75)continue;
+  if(consistent.length<(facing?18:pattern.length*.75))continue;
   const front=[];
   for(const p of consistent){
    const depth=tip(p.u)-top(p.u);
@@ -89,11 +113,11 @@ function findKeyboard(gray,w,h,low,high,expectedX=.5,facing=false,contrastLevel=
   function edgePoint(edge,u){
    // Local extrapolation near either end handles oblique perspectives.
    const near=consistent.filter(p=>u?p.u>count*.46:p.u<count*.54);
-   const x=fit(near,p=>p.x(edge(p.u)))(u);
+   const x=fit(facing&&near.length<11?consistent:near,p=>p.x(edge(p.u)))(u);
    return [x/w,edge(u)/h];
   }
   const plane=[edgePoint(top,0),edgePoint(top,count),edgePoint(bottom,count),edgePoint(bottom,0)];
-  if(plane.some(p=>p.some(v=>!Number.isFinite(v)||v<-.012||v>1.012))||!valid(plane))continue;
+  if(plane.some(p=>p.some(v=>!Number.isFinite(v)||v<(facing?-.06:-.012)||v>(facing?1.06:1.012)))||!valid(plane))continue;
   // Sample the exposed white-key gaps below the black tips. Reject
   // isolated shadows and use a smooth global estimate for missing gaps.
   const seams=[];
@@ -275,7 +299,7 @@ function followRange(gray,w,h,ref,pose,lo,hi,attempt=0){
 // A tilted keyboard can have no horizontal scan line crossing every octave.
 // Shear only the detection buffer, then return all landmarks in camera space.
 function findFacingKeyboard(gray,w,h,pass=0){
- for(const slope of [0,-.09,.09,-.18,.18,-.27,.27]){
+ for(const slope of [0,-.045,.045,-.09,.09,-.18,.18,-.27,.27]){
   let pixels=gray;
   if(slope){
    pixels=new Uint8Array(gray.length);

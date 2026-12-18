@@ -5,19 +5,20 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
  try{
  const p=await b.newPage({viewport:{width:1320,height:900}});
  p.on('pageerror',e=>console.log(e.message));
- await p.route('http://127.0.0.1:18473/',r=>r.fulfill({path:'D:/piARnoBuild/PianoChest.html',contentType:'text/html'}));
+ await p.route('http://127.0.0.1:18473/',r=>r.fulfill({path:process.env.FRONT_HTML||'D:/piARnoBuild/PianoChest.html',contentType:'text/html'}));
  await p.addInitScript(src=>{
  const m=navigator.mediaDevices;
  m.enumerateDevices=async()=>[{kind:'videoinput',deviceId:'new',label:'icspring camera (2993:0858)'}];
  m.getUserMedia=async()=>{
  const c=document.createElement('canvas');c.width=1280;c.height=720;const g=c.getContext('2d');
  const img=await createImageBitmap(new Blob([Uint8Array.from(atob(src.split(",")[1]),s=>s.charCodeAt(0))],{type:"image/png"}));
- const tilted=img.width===2742;
+ const sleeve=img.width===2546,tilted=img.width===2742||sleeve;
  if(tilted){c.width=1920;c.height=1080;g.setTransform(-1,0,0,-1,c.width,c.height)}
- setInterval(()=>{g.drawImage(img,...(tilted?[245,239]:[124,18]),2114,1190,0,0,c.width,c.height);if(window.cover)g.fillRect(300,380,700,240)},70);
+ setInterval(()=>{g.drawImage(img,...(sleeve?[153,208]:tilted?[245,239]:[124,18]),2114,1190,0,0,c.width,c.height);if(window.cover)g.fillRect(300,380,700,240)},70);
  const s=c.captureStream(15);Object.defineProperty(s.getVideoTracks()[0],'label',{value:'icspring camera (2993:0858)'});return s};
  },'data:image/png;base64,'+fs.readFileSync(process.argv[2]).toString('base64'));
  await p.goto('http://127.0.0.1:18473/#front');
+ await p.waitForFunction(()=>video.readyState>=2);
  await p.waitForFunction(()=>!!corners,null,{timeout:7500});
  if(process.env.SAVE_FRONT_GEOMETRY){
   const geometry=await p.evaluate(()=>({points:Array.from(corners),keys:[...reference.keys],seams:reference.seams}));
