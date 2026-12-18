@@ -16,6 +16,6 @@ for %%t in (PerformanceScoreTest MoonPracticeTest) do (
 if errorlevel 1 exit /b 1
 "%OUT%\MoonPracticeTest.exe" "%OUT%\assets\moon81.bin"
 if errorlevel 1 exit /b 1
-start "" /wait "%OUT%\PianoStudio.exe" --test
+start "" /wait "%OUT%\PianoStudioVR.exe" --test
 if errorlevel 1 exit /b 1
 findstr /B PASS "%OUT%\NativeTest.log"

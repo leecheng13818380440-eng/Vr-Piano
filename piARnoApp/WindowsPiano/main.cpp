@@ -122,7 +122,7 @@ unique_ptr<Song> song;
 GrandPiano piano;
 HMIDIIN midi;
 HWAVEOUT audio;
-HWND host,view,works,transport,modeBtn,partBtn,tempo,progress,status;
+HWND host,view;
 HDC dc;HGLRC rc;
 bool follow=false,sheet=false,scrub=false,showHand=true;
 bool captureTest=false; int speed=50,selection=0;
@@ -167,15 +167,12 @@ template<class Mesh>void triangles(const Mesh& mesh){
 }
 Drawing draw;
 HandSurface hands;
-GLuint fontBase;
 string pitch(int k){
  static const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
  return names[k%12]+to_string(k/12-1);
 }
-void label(float x,float y,string v){
- glColor4ub(248,252,255,255);glRasterPos2f(x,y);glListBase(fontBase);glCallLists(GLsizei(v.size()),GL_UNSIGNED_BYTE,v.data());
-}
-struct Tag{float x,y;string text;};
+#include "Studio.h"
+struct Tag{float x,y;wstring value;float size;};
 void render(){
  RECT r;GetClientRect(view,&r);if(!r.right||!r.bottom)return;
  auto& c=song->clip;auto& j=song->judge;
@@ -184,9 +181,37 @@ void render(){
  glClearColor(.035f,.069f,.12f,1);glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
  glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
  glEnableClientState(GL_VERTEX_ARRAY);glEnableClientState(GL_COLOR_ARRAY);
- glMatrixMode(GL_PROJECTION);glLoadIdentity();
- glOrtho(lane(28)-23,lane(100)+23,-250,332,-1000,1000);
- glMatrixMode(GL_MODELVIEW);glLoadIdentity();glScalef(1000,1000,1000);
+ using namespace studio;
+ unit=r.right/1440.f;W=1440;H=r.bottom/unit;
+ float top=76,bottom=H-112,base=top+(bottom-top)*.59f;
+ auto plane=[&]{
+  glMatrixMode(GL_PROJECTION);glLoadIdentity();
+  glOrtho(lane(28)-23,lane(100)+23,-250,332,-1000,1000);
+  glMatrixMode(GL_MODELVIEW);glLoadIdentity();
+ };
+ int seam=int(r.bottom-base*unit),high=r.bottom-int(top*unit)-seam;
+ auto runway=[&]{
+  glViewport(0,seam-250*high/332,r.right,582*high/332);
+  plane();
+ };
+ runway();
+ const float mid=(lane(28)+lane(100))*.5f;
+ auto projectRamp=[&]{
+  glTranslatef(mid,0,0);
+  const float tilt[]={1,0,0,0,0,1.62f,0,.62f/330,0,0,1,0,0,0,0,1};
+  glMultMatrixf(tilt);glTranslatef(-mid,0,0);
+ };
+ projectRamp();
+ glBegin(GL_QUADS);
+ color(0x132941);glVertex2f(mid-520,0);glVertex2f(mid+520,0);
+ color(0x0c192e);glVertex2f(mid+520,332);glVertex2f(mid-520,332);glEnd();
+ glBegin(GL_LINES);
+ for(int k=28;k<=100;k++)if(!sharp(k)){
+  float x=lane(k)-11.8f;
+  color(0x709dd4,.18f);glVertex2f(x,0);color(0x709dd4,.045f);glVertex2f(x,332);
+ }
+ glEnd();
+ glScalef(1000,1000,1000);
  Cues cues;Keys hits;
  if(follow){
   cues.follow(j,c.cursor,c.fps,c.speed(),j.count());
@@ -196,13 +221,27 @@ void render(){
  auto& pose=c.frames[c.index()];
  vector<Tag> tags;
  draw.waterfall(song->timeline,t,lane,[&](const Note& n,float x,float y,float,bool digit){
-  string v=digit?to_string(n.finger):pitch(n.midi);
-  tags.push_back({x-3.f*v.size(),y-4,v});
+  wstring v=digit?to_wstring(n.finger):wide(pitch(n.midi));
+  float f=1/(1+.62f*y/330);
+  float span=(lane(100)-lane(28)+46);
+  float room=(sharp(n.midi)?11:17)*W/span*f;
+  // Keep accidentals legible even at the far end of the perspective plane.
+  if(sharp(n.midi)&&!digit)v.pop_back();
+  float size=std::clamp(room/(.56f*v.size()),digit?12.f:12.5f,digit?14.f:16.f);
+  if(digit&&high/unit<330) return;
+  tags.push_back({W*.5f+(x-mid)*f*W/span,base-y*f*1.62f*high/(332*unit),v,size});
  },follow?&hits:nullptr,cues);
+ // Reinforce saturated rails against the opaque monitor background.
+ for(size_t k=0;k<draw.colors.size();k+=4){
+  auto* v=draw.colors.data()+k;
+  if(v[3]<100)continue;
+  if(v[2]>v[0]*2&&v[2]>112)v[1]=BYTE(min(255,int(v[1])+32));
+  if(v[0]>v[2]&&v[2]>v[1]*2)v[1]=BYTE(min(255,int(v[1])+28));
+ }
  triangles(draw);
- glLoadIdentity();
+ glViewport(0,int(112*unit),r.right,int((seam-112*unit)*582/250));
+ plane();
  bool live=camera.draw();
- for(auto& a:tags)label(a.x,a.y,a.text);
  glScalef(1000,1000,1000);
  draw.clear();
  for(int b=0;b<2;b++)for(int k=28;k<=100;k++)if(sharp(k)==bool(b)){
@@ -213,12 +252,18 @@ void render(){
   if(cues.wrong[k])col=rose;
   if(live&&!col[3])continue;
   if(live)col[3]=165;
-  draw.box(lane(k),b?-43:-68,b?13:22.6f,b?84:134,col);
+  if(!live&&b)draw.box(lane(k),-45,15,88,{6,12,23,204});
+  Ink low=col;
+  for(int i=0;i<3;i++)low[i]=BYTE(col[i]*(b?.56f:.88f));
+  draw.fadeStrip(lane(k),b?-86:-135,b?13:22.6f,0,low,col);
+  if(!live){
+   draw.box(lane(k),b?-82:-133,b?11:21,2,b?Ink{88,100,121,170}:Ink{249,253,255,206});
+   if(b)draw.box(lane(k),-40,10,77,{53,66,89,BYTE(col[0]==21?120:24)});
+  }
  }
  triangles(draw);glLoadIdentity();
- for(int k=36;k<=96;k+=12){glColor3ub(52,72,98);glRasterPos2f(lane(k)-6,-128);auto s=pitch(k);glCallLists(2,GL_UNSIGNED_BYTE,s.data());}
- glScalef(1000,1000,1000);
- if(follow){draw.landing(cues,lane);triangles(draw);}
+ glBegin(GL_QUADS);color(0x84dfff,.86f);glVertex2f(mid-507,0);glVertex2f(mid+507,0);
+ color(0x84dfff,0);glVertex2f(mid+507,-3);glVertex2f(mid-507,-3);glEnd();
  if(showHand){
   song->hands(hands);
   // Project the piano plane, with elevation visible and only the nearest skin blended.
@@ -228,9 +273,28 @@ void render(){
   glColorMask(1,1,1,1);glDepthFunc(GL_EQUAL);triangles(hands);glDisable(GL_DEPTH_TEST);
  }
  if(sheet){
-  draw.staff(song->timeline,t);
+  runway();draw.staff(song->timeline,t);
   glLoadIdentity();glTranslatef(0,166,0);glScalef(900,900,900);triangles(draw);
  }
+ glViewport(0,0,r.right,r.bottom);ortho();
+ vector<pair<float,float>> used;
+ if(!sheet)for(auto& a:tags){
+  if(a.y+6>base||a.y<top+6)continue;
+  bool occupied=false;
+  for(auto [x,y]:used)if(abs(a.x-x)<16&&abs(a.y-y)<13)occupied=true;
+  if(occupied)continue;
+  used.emplace_back(a.x,a.y);
+  if(a.value.size()>1){
+   float width=a.size*1.35f+4;
+   box(a.x-width/2,a.y-a.size*.55f,width,a.size*1.1f,4,0x102036);
+  }else text(a.x+.6f,a.y+1,a.value,a.size,0x081a32);
+  text(a.x,a.y,a.value,a.size);
+ }
+ for(int k=36;k<=96;k+=12){
+  float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
+  text(x,base+(bottom-base)*.49f,wide(pitch(k)),13,live?white:0x36516d);
+ }
+ controls();
  if(captureTest){
   vector<unsigned char> rgb(r.right*r.bottom*3);glPixelStorei(GL_PACK_ALIGNMENT,1);
   glReadPixels(0,0,r.right,r.bottom,GL_RGB,GL_UNSIGNED_BYTE,rgb.data());
@@ -242,7 +306,6 @@ void render(){
 }
 void setRun(bool run){
  song->clip.paused=!run;piano.silence();
- SetWindowTextW(transport,run?L"暂停":follow?L"开始跟练":L"播放示范");
 }
 void seek(double where){
  auto& c=song->clip;auto& j=song->judge;
@@ -267,30 +330,7 @@ void update(double dt){
   else piano.keys(c.frames[c.index()].keys);
  }
  events.clear();sound();
- if(!scrub)SendMessage(progress,TBM_SETPOS,TRUE,LPARAM(10000*c.cursor/(c.frames.size()-1)));
- wstring info=midi?L"钢琴已连接    ":L"未连接 MIDI    ";
- if(camera.state==1)info+=L"相机启动中    ";
- if(camera.state==2)info+=L"寻找琴键 · 露出两端    ";
- if(camera.state==3)info+=L"73 键已定位    ";
- if(camera.state==4)info+=L"相机不可用 · 关闭其他相机窗口后重试    ";
- if(!audio)info+=L"无音频输出    ";
- info+=to_wstring(int(c.cursor/c.fps))+L" / "+to_wstring(int(c.frames.size()/c.fps))+L" 秒     ";
- if(follow){
-  info+=to_wstring(j.completed())+L" / "+to_wstring(j.count())+L" 组    "+wide(j.review.score())+L"    错键 "+to_wstring(j.review.wrong);
-  if(j.waiting(c.cursor)){
-   info+=j.retryChord()?L"    请松手重弹 ":L"    请弹 ";
-   for(int k=28;k<=100;k++)if(j.missing()[k])info+=wide(pitch(k))+L" ";
-  }
-  if(j.done())info+=L"    已完成";
- }else info+=song->mesh?L"真人动作示范":L"模拟示范";
- static wstring prev;if(info!=prev){SetWindowTextW(status,info.c_str());InvalidateRect(status,nullptr,TRUE);prev=info;}
  render();
-}
-void syncButtons(){
- SetWindowTextW(partBtn,song->part==0?L"双手":song->part==1?L"左手":L"右手");
- SetWindowTextW(modeBtn,follow?L"切到示范":L"切到跟练");
- SetWindowTextW(tempo,(to_wstring(speed)+L"%").c_str());
- SendMessage(works,CB_SETCURSEL,selection,0);
 }
 void loadChoice(int ix){
  setRun(false);
@@ -298,15 +338,37 @@ void loadChoice(int ix){
   auto next=make_unique<Song>();next->load(menu.at(ix).id);
   song=move(next);selection=ix;events.clear();
  }catch(exception& e){MessageBoxW(host,wide(e.what()).c_str(),L"曲目加载失败",MB_OK);}
- syncButtons();
+
 }
 LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
  switch(msg){
  case WM_GETMINMAXINFO:((MINMAXINFO*)lp)->ptMinTrackSize={1180,620};return 0;
- case WM_SIZE:if(view&&wp!=SIZE_MINIMIZED){
-  int w=LOWORD(lp),h=HIWORD(lp);MoveWindow(view,0,56,w,h-130,TRUE);
-  MoveWindow(progress,15,h-72,w-30,29,TRUE);MoveWindow(status,25,h-39,w-50,31,TRUE);
- }return 0;
+ case WM_ERASEBKGND:return 1;
+ case WM_MOUSEMOVE:{
+  using namespace studio;
+  hovered=hit(lp);
+  if(scrub)fraction=std::clamp((GET_X_LPARAM(lp)/unit-88)/(W-176),0.f,1.f);
+  return 0;
+ }
+ case WM_LBUTTONDOWN:{
+  using namespace studio;
+  pressed=hit(lp);if(pressed)SetCapture(win);
+  if(pressed==12){scrub=true;piano.silence();SendMessage(win,WM_MOUSEMOVE,0,lp);}
+  return 0;
+ }
+ case WM_CAPTURECHANGED:studio::pressed=0;scrub=false;return 0;
+ case WM_LBUTTONUP:{
+  using namespace studio;
+  int id=pressed;
+  if(scrub)seek(fraction*(song->clip.frames.size()-1));
+  ReleaseCapture();pressed=0;scrub=false;
+  if(id&&id==hit(lp)){
+   if(id==1)pick(win);
+   else if(id==20||id==21){if(follow!=(id==21))SendMessage(win,WM_COMMAND,3,0);}
+   else SendMessage(win,WM_COMMAND,id,0);
+  }
+  return 0;
+ }
  case MM_MIM_DATA:if(HMIDIIN(wp)==midi){
   int key=(lp>>8)&127,type=lp&240;
   if(type==144||type==128){
@@ -314,14 +376,8 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
    events.push_back({key,down,GetTickCount64()*.001});
   }
  }return 0;
- case WM_HSCROLL:if(HWND(lp)==progress){
-  scrub=LOWORD(wp)==TB_THUMBTRACK;
-  if(scrub)piano.silence();
-  else if(LOWORD(wp)!=TB_ENDTRACK)seek(SendMessage(progress,TBM_GETPOS,0,0)*.0001*(song->clip.frames.size()-1));
- }return 0;
  case WM_COMMAND:
-  if(LOWORD(wp)==1&&HIWORD(wp)==CBN_SELCHANGE)loadChoice(int(SendMessage(works,CB_GETCURSEL,0,0)));
-  if(HIWORD(wp)!=BN_CLICKED)return 0;
+  if(wp>100&&wp<=100+menu.size()){loadChoice(int(wp)-101);return 0;}
   switch(LOWORD(wp)){
    case 2:
     if(follow&&!midi){connect();if(!midi){MessageBoxW(win,L"请连接 Digital Piano 再点 MIDI 重连。",L"跟练",MB_OK);break;}}
@@ -336,44 +392,26 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
    case 5:speed=max(20,speed-5);break;
    case 6:speed=min(100,speed+5);break;
    case 7:seek(0);break;
-   case 8:sheet=!sheet;SetWindowTextW(HWND(lp),sheet?L"瀑布流":L"五线谱");break;
-   case 9:showHand=!showHand;SetWindowTextW(HWND(lp),showHand?L"隐藏手":L"显示手");break;
+   case 8:sheet=!sheet;break;
+   case 9:showHand=!showHand;break;
    case 10:connect();break;
-   case 15:if(camera.state&&camera.state!=4){camera.shutdown();SetWindowTextW(HWND(lp),L"正面对拍");}else{camera.start();SetWindowTextW(HWND(lp),L"关相机");}break;
+   case 15:if(camera.state&&camera.state!=4){camera.shutdown();}else{camera.start();}break;
    case 11:loadChoice((selection+1)%menu.size());break;
   }
-  syncButtons();return 0;
- case WM_CTLCOLORSTATIC:SetTextColor(HDC(wp),RGB(137,238,222));SetBkMode(HDC(wp),TRANSPARENT);return (LRESULT)GetClassLongPtr(win,GCLP_HBRBACKGROUND);
+ return 0;
  case WM_CLOSE:PostQuitMessage(0);return 0;
  }
  return DefWindowProcW(win,msg,wp,lp);
 }
 void initWindow(HINSTANCE inst){
  InitCommonControls();SetProcessDPIAware();
- WNDCLASSW wc{};wc.lpfnWndProc=proc;wc.lpszClassName=L"NativePiano";wc.hInstance=inst;
+ WNDCLASSW wc{};wc.style=CS_OWNDC;wc.lpfnWndProc=proc;wc.lpszClassName=L"NativePiano";wc.hInstance=inst;
  wc.hCursor=LoadCursor(nullptr,IDC_ARROW);wc.hbrBackground=CreateSolidBrush(RGB(12,24,41));RegisterClassW(&wc);
- wc.style=CS_OWNDC;wc.lpfnWndProc=DefWindowProcW;wc.lpszClassName=L"PianoGL";RegisterClassW(&wc);
  host=CreateWindowW(L"NativePiano",L"piARno   /   Windows 钢琴练习室",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,1360,850,nullptr,nullptr,inst,nullptr);
- HFONT ui=CreateFontW(-17,0,0,0,FW_MEDIUM,0,0,0,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Microsoft YaHei UI");
- int x=14;
- auto add=[&](int id,int width,const wchar_t* text,const wchar_t* cls=L"BUTTON",DWORD style=0){
-  auto handle=CreateWindowW(cls,text,WS_CHILD|WS_VISIBLE|style,x,10,width,id==1?650:36,host,HMENU(INT_PTR(id)),inst,nullptr);
-  x+=width+7;SendMessage(handle,WM_SETFONT,WPARAM(ui),TRUE);return handle;
- };
- works=add(1,230,L"",L"COMBOBOX",CBS_DROPDOWNLIST|WS_VSCROLL);
- for(auto& row:menu)SendMessageW(works,CB_ADDSTRING,0,LPARAM(row.title.c_str()));
- transport=add(2,94,L"播放示范");modeBtn=add(3,94,L"切到跟练");partBtn=add(4,62,L"双手");
- add(5,36,L"−");tempo=add(0,52,L"50%",L"STATIC",SS_CENTER|SS_CENTERIMAGE);add(6,36,L"+");
- add(7,62,L"从头");add(8,76,L"五线谱");add(9,76,L"隐藏手");add(10,92,L"MIDI 重连");add(11,68,L"下一首");add(15,92,L"正面对拍");
- progress=add(12,400,L"",TRACKBAR_CLASSW,TBS_NOTICKS);SendMessage(progress,TBM_SETRANGE,FALSE,MAKELONG(0,10000));
- status=add(13,500,L"",L"STATIC",SS_CENTERIMAGE);
- view=add(14,500,L"",L"PianoGL");
+ view=host;
  dc=GetDC(view);PIXELFORMATDESCRIPTOR fmt{};fmt.nSize=sizeof fmt;fmt.nVersion=1;
  fmt.dwFlags=PFD_DRAW_TO_WINDOW|PFD_SUPPORT_OPENGL|PFD_DOUBLEBUFFER;fmt.iPixelType=PFD_TYPE_RGBA;fmt.cColorBits=32;fmt.cDepthBits=24;
  if(!SetPixelFormat(dc,ChoosePixelFormat(dc,&fmt),&fmt)||!(rc=wglCreateContext(dc))||!wglMakeCurrent(dc,rc))throw runtime_error("OpenGL");
- fontBase=glGenLists(128);SelectObject(dc,CreateFontW(-13,0,0,0,FW_BOLD,0,0,0,ANSI_CHARSET,0,0,0,0,L"Arial"));
- wglUseFontBitmapsW(dc,0,128,fontBase);
- RECT r;GetClientRect(host,&r);SendMessage(host,WM_SIZE,0,MAKELPARAM(r.right,r.bottom));syncButtons();
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
  wchar_t path[MAX_PATH];GetModuleFileNameW(nullptr,path,MAX_PATH);root=fs::path(path).parent_path();
@@ -396,7 +434,17 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     if(!input.read((char*)gray.data(),gray.size())||!camera.detect(gray))throw runtime_error("detector");
     log<<"camera fixture OK"<<endl;
    }
-   captureTest=true;song->clip.cursor=240;render();int total=0;
+   captureTest=true;song->clip.cursor=240;render();
+   // Exercise the same client-coordinate mapping and capture path as a drag.
+   auto at=[](int x,int y){return MAKELPARAM(int(studio::unit*x),int(studio::unit*y));};
+   int bar=int(studio::H-90);
+   SendMessage(host,WM_LBUTTONDOWN,0,at(200,bar));
+   SendMessage(host,WM_MOUSEMOVE,0,at(720,bar));
+   if(!scrub||song->clip.cursor!=240)throw runtime_error("scrub preview");
+   SendMessage(host,WM_LBUTTONUP,0,at(720,bar));
+   if(scrub||abs(song->clip.cursor-8154)>30)throw runtime_error("scrub release");
+   log<<"scrub OK"<<endl;
+   int total=0;
    for(auto& row:menu){
     log<<row.id<<" "<<flush; song=make_unique<Song>();song->load(row.id);
     if(!song->judge.count())throw runtime_error("groups");
@@ -422,6 +470,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    }
    log<<"PASS "<<menu.size()<<" entries, "<<total<<" meshes, "<<completed<<" groups"<<endl;return 0;
   }
+  if(wcsstr(cmd,L"--preview"))seek(240);
   ShowWindow(host,SW_SHOWMAXIMIZED);connect();
   WAVEFORMATEX wave{WAVE_FORMAT_PCM,1,48000,96000,2,16,0};
   waveOutOpen(&audio,WAVE_MAPPER,&wave,0,0,CALLBACK_NULL);

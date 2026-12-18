@@ -1,0 +1,113 @@
+#pragma once
+#include <map>
+#include <windowsx.h>
+namespace studio {
+using Color=unsigned;
+constexpr Color white=0xf0f6ff,muted=0x9eb5cf,green=0x59efd0,panel=0x192c44,ground=0x091425;
+float W,H,unit,ratio;
+struct Hit {int id;float x,y,w,h;};
+vector<Hit> buttons;
+int hovered=0,pressed=0;
+float fraction=0;
+void color(Color c,float a=1){glColor4ub(c>>16,c>>8,c,BYTE(255*a));}
+void box(float x,float y,float w,float h,float radius,Color c){
+ color(c);glBegin(GL_TRIANGLE_FAN);
+ for(int k=0;k<4;k++)for(int j=0;j<=8;j++){
+  float a=(k+j/8.f)*1.57079633f;
+  glVertex2f(x+(k==0||k==3?w-radius:radius)+radius*cosf(a),y+(k<2?h-radius:radius)+radius*sinf(a));
+ }
+ glEnd();
+}
+struct Texture{GLuint id;int w,h;};
+map<pair<int,wstring>,Texture> cache;
+void text(float x,float y,const wstring& s,float size,Color c=white,float align=.5f,float limit=2000){
+ if(s.empty())return;
+ int px=max(18,int(size*unit*1.6f));
+ if(cache.size()>400){for(auto& e:cache)glDeleteTextures(1,&e.second.id);cache.clear();}
+ auto& tx=cache[{px,s}];
+ if(!tx.id){
+  HDC mem=CreateCompatibleDC(nullptr);
+  HFONT font=CreateFontW(-px,0,0,0,600,0,0,0,DEFAULT_CHARSET,0,0,ANTIALIASED_QUALITY,0,L"Microsoft YaHei UI");
+  auto old=SelectObject(mem,font);SIZE sz{};GetTextExtentPoint32W(mem,s.c_str(),int(s.size()),&sz);
+  BITMAPINFO bi{};auto& b=bi.bmiHeader;b.biSize=sizeof b;b.biWidth=tx.w=sz.cx+4;b.biHeight=-(tx.h=sz.cy+4);b.biPlanes=1;b.biBitCount=32;
+  void* ptr=nullptr;auto bitmap=CreateDIBSection(mem,&bi,DIB_RGB_COLORS,&ptr,nullptr,0);
+  auto prev=SelectObject(mem,bitmap);PatBlt(mem,0,0,tx.w,tx.h,BLACKNESS);SetBkMode(mem,TRANSPARENT);SetTextColor(mem,RGB(255,255,255));
+  TextOutW(mem,2,2,s.c_str(),int(s.size()));GdiFlush();
+  vector<BYTE> alpha(tx.w*tx.h);for(size_t i=0;i<alpha.size();i++)alpha[i]=((BYTE*)ptr)[4*i+1];
+  glGenTextures(1,&tx.id);glBindTexture(GL_TEXTURE_2D,tx.id);glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+  glTexImage2D(GL_TEXTURE_2D,0,GL_ALPHA,tx.w,tx.h,0,GL_ALPHA,GL_UNSIGNED_BYTE,alpha.data());
+  SelectObject(mem,prev);SelectObject(mem,old);DeleteObject(bitmap);DeleteObject(font);DeleteDC(mem);
+ }
+ float f=min(size/px,limit/tx.w),w=tx.w*f,h=tx.h*f;x-=align*w;y-=h/2;
+ glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,tx.id);color(c);glBegin(GL_QUADS);
+ glTexCoord2f(0,0);glVertex2f(x,y);glTexCoord2f(1,0);glVertex2f(x+w,y);
+ glTexCoord2f(1,1);glVertex2f(x+w,y+h);glTexCoord2f(0,1);glVertex2f(x,y+h);
+ glEnd();glDisable(GL_TEXTURE_2D);
+}
+void button(int id,float x,float y,float w,wstring s,bool active=false,bool primary=false){
+ buttons.push_back({id,x,y-20,w,40});
+ if(id==pressed)y+=2;
+ box(x,y-20,w,40,11,primary?(hovered==id?0x9affea:green):hovered==id?0x304969:active?0x194449:panel);
+ text(x+w/2,y,s,16,primary?ground:active?green:white,.5,w-10);
+}
+wstring timer(double sec){
+ int t=int(sec);return to_wstring(t/60)+L":"+(t%60<10?L"0":L"")+to_wstring(t%60);
+}
+void ortho(){
+ glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,W,H,0,-1,1);glMatrixMode(GL_MODELVIEW);glLoadIdentity();
+}
+void controls(){
+ ortho();buttons.clear();
+ auto& c=song->clip;auto& j=song->judge;
+ box(0,0,W,76,0,ground);box(0,75,W,1,0,0x233952);
+ for(int a=0;a<5;a++){float len[]={16,28,36,22,12};box(24+a*6,38-len[a]/2,4,len[a],2,green);}
+ text(65,37,L"piARno",24,white,0);
+ button(1,182,38,276,menu[selection].title+L"   ▾");
+ button(20,W/2-97,38,93,L"示范",!follow);button(21,W/2+4,38,93,L"跟练",follow);
+ button(10,W-304,38,136,midi?L"●  MIDI 已连接":L"MIDI 重连",midi);
+ button(15,W-156,38,132,camera.state==3?L"关闭对拍":camera.state==4?L"重试相机":camera.state?L"取消对拍":L"正面对拍",camera.state==3);
+ float y=H-45;
+ box(0,H-112,W,112,0,ground);
+ double t=scrub?fraction*(c.frames.size()-1):c.cursor;
+ float a=88,b=W-88,v=a+(b-a)*float(t/(c.frames.size()-1));
+ box(a,H-92,b-a,5,2,0x30435e);if(v-a>=4)box(a,H-92,v-a,5,2,green);
+ box(v-7,H-97,14,14,7,white);buttons.push_back({12,a-8,H-104,b-a+16,28});
+ text(44,H-90,timer(t/c.fps),15);text(W-44,H-90,timer((c.frames.size()-1)/c.fps),15,muted);
+ button(4,24,y,88,song->part==0?L"双手":song->part==1?L"左手":L"右手");
+ button(9,122,y,104,L"幽灵手",showHand);button(8,236,y,100,sheet?L"瀑布流":L"五线谱",sheet);
+ button(7,W/2-166,y,80,L"从头");button(2,W/2-75,y,150,c.paused?(follow?L"开始跟练":L"播放示范"):L"暂停",false,true);
+ button(11,W/2+86,y,80,L"下一首");
+ text(W-249,y,L"速度",16,muted);button(5,W-210,y,44,L"−");text(W-118,y,to_wstring(speed)+L"%",18);button(6,W-68,y,44,L"+");
+ wstring msg;
+ if(camera.state==1||camera.state==2)msg=L"定位中 · 请露出键盘两端和前沿";
+ else if(camera.state==4)msg=L"相机未连接 · 请关闭其他相机窗口后重试";
+ else if(follow){
+  msg=to_wstring(j.completed())+L" / "+to_wstring(j.count())+L" 组     错键 "+to_wstring(j.review.wrong)+L"     "+wide(j.review.score());
+  if(j.waiting(c.cursor)){
+   msg+=j.retryChord()?L"     请松手重弹 ":L"     请弹 ";
+   for(int k=28;k<=100;k++)if(j.missing()[k])msg+=wide(pitch(k))+L"  ";
+  }
+  if(j.done())msg+=L"     已完成";
+ }else msg=song->mesh?L"真人示范":L"模拟示范";
+ text(24,H-139,msg,16,white,0,W*.46f);
+ text(W-153,H-139,L"●  左手",16,0xff82b9);text(W-65,H-139,L"●  右手",16,0x60ceff);
+}
+int hit(LPARAM l){
+ float x=GET_X_LPARAM(l)/unit,y=GET_Y_LPARAM(l)/unit;
+ for(auto& b:buttons)if(x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h)return b.id;
+ return 0;
+}
+void pick(HWND win){
+ HMENU main=CreatePopupMenu();
+ for(int category:{0,1000,2000,3000}){
+  HMENU sub=CreatePopupMenu();
+  for(int i=0;i<int(menu.size());i++)if(menu[i].id/1000==category/1000)
+   AppendMenuW(sub,MF_STRING|(i==selection?MF_CHECKED:0),i+1,menu[i].title.c_str());
+  AppendMenuW(main,MF_POPUP,UINT_PTR(sub),category==0?L"曲目":category==1000?L"真人课":category==2000?L"基础":L"双手");
+ }
+ POINT p{LONG(182*unit),LONG(61*unit)};ClientToScreen(win,&p);
+ int ix=TrackPopupMenu(main,TPM_RETURNCMD,p.x,p.y,0,win,nullptr);DestroyMenu(main);
+ if(ix)SendMessage(win,WM_COMMAND,100+ix,0);
+}
+}

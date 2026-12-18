@@ -21,6 +21,10 @@
 
 ## 接手进度
 
+### Windows 透视瀑布流与练习界面
+- 原生入口改为 PianoStudioVR.exe。复用 PerformanceScore 的瀑布流几何，Windows 增加透视投影和随窗口缩放的音名、指号，移除空落键框。Studio.h 绘制上方模式与设备、下方播放控制及拖动进度。--preview 暂停在月光第 240 帧。旧版 EXE 保留。
+- --test 已通过 99 项渲染、874 组模拟 MIDI、进度条拖动与遮挡定位样本。已启动并确认 MIDI、音频打开。待用户实测 4K 下的远端音名、密集和弦和对拍效果。未修改 Quest 判定或安装包。
+
 ### Windows 原生练习室首版
 
 - WindowsPiano/main.cpp 直接编译 Quest 的 RecitalSkin、HandSurface、PerformanceScore、MoonPractice、PianoLeap、GrandPiano、RecordedLessons 等源文件。平台层为 Win32 / OpenGL、WinMM 与 Media Foundation。正面对拍以匿名管道调用同一份 DesktopPiano/core.js 和 keyboard.js，在本机传灰度帧。BasicClip.h 供 Windows 和网页导出器共用。
