@@ -219,6 +219,22 @@ void focusRails(const Prompt& now,const Prompt& next){
 
 #include "Studio.h"
 struct Tag{float x,y;wstring value;float size;};
+// Match the camera overlay: white keys narrow between the raised black keys.
+// Keep the key front translucent so the player's fingers remain visible.
+void keyGlow(int k,Ink ink){
+ const bool black=sharp(k);
+ const float x=lane(k),depth=black?86.f:135.f;
+ const float l=black?6.5f:(k>28&&sharp(k-1)?4.9f:11.3f);
+ const float r=black?6.5f:(k<100&&sharp(k+1)?4.9f:11.3f);
+ const float center=x+(r-l)*.5f;
+ auto fade=[&](float ratio){Ink c=ink;c[3]=BYTE(ink[3]*ratio);return c;};
+ const auto knee=fade(.87f),end=fade(.40f);
+ const auto shoulder=fade(.87f-.47f*(86/depth-.15f)/.85f);
+ draw.fadeStrip(center,-depth*.15f,l+r,0,knee,ink);
+ draw.fadeStrip(center,-86,l+r,-depth*.15f,shoulder,knee);
+ if(!black)draw.fadeStrip(x,-depth,22.6f,-86,end,shoulder);
+ draw.box(center,-.8f,l+r,1.6f,ink);
+}
 void render(){
  RECT r;GetClientRect(view,&r);if(!r.right||!r.bottom)return;
  auto& c=song->clip;auto& j=song->judge;
@@ -304,10 +320,14 @@ void render(){
     else for(int q=0;q<3;q++)col[q]=BYTE((col[q]+(b?25:228))/2);
    }
   }
-  if(held[k])col=mint;
+  if(held[k])col={82,235,173,255};
   if(cues.wrong[k])col=rose;
   if(live&&!col[3])continue;
-  if(live&&col[3]>165)col[3]=165;
+  if(live){
+   col[3]=min(col[3],BYTE(212));
+   keyGlow(k,col);
+   continue;
+  }
   if(!live&&b)draw.box(lane(k),-45,15,88,{6,12,23,204});
   Ink low=col;
   for(int i=0;i<3;i++)low[i]=BYTE(col[i]*(b?.56f:.88f));
@@ -335,7 +355,7 @@ void render(){
  glViewport(0,0,r.right,r.bottom);ortho();
  if(focused&&!sheet&&current.seconds<.65){
   // One small number per target, spaced at the minimum half-key interval.
-  for(int k=28;k<=100;k++)if(current.keys[k]&&current.fingers[k]){
+  for(int k=28;k<=100;k++)if(current.keys[k]&&current.fingers[k]&&!held[k]){
    float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
    box(x-7.6f,base-24,15.2f,18,7,ground);
    text(x,base-15,to_wstring(current.fingers[k]),13,current.side[k]?0x74deff:0xff9dc9);
@@ -344,6 +364,11 @@ void render(){
  vector<pair<float,float>> used;
  if(!sheet)for(auto& a:tags){
   if(a.y+6>base||a.y<top+6)continue;
+  if(a.y>base-28&&held.any()){
+   bool covered=false;
+   for(int k=28;k<=100;k++)if(held[k]&&abs(a.x-(W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46)))<18)covered=true;
+   if(covered)continue;
+  }
   bool occupied=false;
   for(auto [x,y]:used)if(abs(a.x-x)<16&&abs(a.y-y)<13)occupied=true;
   if(occupied)continue;
@@ -357,6 +382,12 @@ void render(){
  if(!focused||c.paused)for(int k=36;k<=96;k+=12){
   float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
   text(x,base+(bottom-base)*.49f,wide(pitch(k)),13,live?white:0x36516d);
+ }
+ // Render after the hands and labels, even when paused or reading the score.
+ for(int k=28;k<=100;k++)if(held[k]){
+  float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
+  box(x-7,base-16,14,14,7,0x093e38);
+  box(x-5,base-14,10,10,5,0x52ebad);
  }
  controls();
  if(captureTest){
@@ -524,7 +555,19 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     if(prompt(0).keys!=gate.target()||prompt(1).keys!=gate.groupKeys(i+1))throw runtime_error("focus groups");
    }
    gate.seekPractice(song->clip,7);song->clip.cursor=gate.stop();
+   auto input=[](int status,int k,int velocity){
+    SendMessage(host,MM_MIM_DATA,WPARAM(midi),status|(k<<8)|(velocity<<16));
+   };
+   input(144,60,85);input(144,73,62);input(144,75,64);
+   if(held.count()!=3||!held[60]||!held[73]||!held[75])throw runtime_error("held chord");
    captureTest=true;render();
+   input(128,73,0);input(144,60,0);
+   if(held.count()!=1||!held[75])throw runtime_error("release");
+   input(128,75,0);events.clear();
+   if(held.any())throw runtime_error("stuck glow");
+   draw.clear();keyGlow(60,mint);keyGlow(73,mint);
+   if(draw.indices.empty()||draw.vertices.size()!=84)throw runtime_error("key contours");
+   log<<"key feedback OK"<<endl;
    focusMode=false;practiceHand=true;render();
    practiceHand=false;focusMode=true;
    log<<"focus OK"<<endl;
