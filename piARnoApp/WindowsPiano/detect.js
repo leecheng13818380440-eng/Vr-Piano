@@ -47,22 +47,34 @@ function facingGrid(plane,gray){
    if(hits.filter(h=>Math.abs(d-h)<.115).length>=5)seams.push({k,d});
   }
  }
+ // A single smooth seam field for the white surface. Local linear fits
+ // preserve the slope at the ends and bridge gaps under hands without steps.
  const front=tip.map((d,k)=>{
-  const near=seams.filter(s=>Math.abs(s.k-k)<=4);
+  const near=seams.slice().sort((a,b)=>Math.abs(a.k-k)-Math.abs(b.k-k)).slice(0,8);
   const fallback=median(tip.slice(Math.max(0,k-3),k+4));
-  if(near.length<3)return fallback;
-  const base=median(near.map(s=>s.d)),hit=near.find(s=>s.k===k);
-  return hit&&Math.abs(hit.d-base)<.16 ? .7*hit.d+.3*base : base;
+  if(near.length<3||Math.abs(near[0].k-k)>7)return fallback;
+  const slopes=[];
+  for(const a of near)for(const b of near)if(b.k-a.k>=2)slopes.push((b.d-a.d)/(b.k-a.k));
+  const slope=Math.max(-.055,Math.min(.055,median(slopes)));
+  const base=median(near.map(a=>a.d+(k-a.k)*slope));
+  const hit=near.find(a=>a.k===k);
+  return hit&&Math.abs(hit.d-base)<.11 ? .45*hit.d+.55*base : base;
  });
+ // Each black key is raised and slightly off its white seam. Finish that
+ // warp at the measured lip, not halfway down the exposed white keys.
+ const lip=median(anchors.map(({k})=>12*project.inverse(...plane.keys.get(k).tip)[1]));
+ if(!(lip>6&&lip<9))return null;
+ const boundary=Math.min(8.55,Math.max(6.6,lip+.08));
  const coords=[];
  for(let row=0;row<=20;row++){
   let previous;
   for(let k=0;k<=43;k++){
-   const d=row<=7?rear[k]+(tip[k]-rear[k])*row/7:
-    tip[k]+(front[k]-tip[k])*Math.min(1,(row-7)/3);
+   const depth=row<=7?boundary*row/7:row===8?boundary+.48:
+    row<12?boundary+.48+(12-boundary-.48)*(row-8)/4:row;
+   const d=row<=7&&plane.keys.has(k)?rear[k]+(tip[k]-rear[k])*row/7:front[k];
    if(!Number.isFinite(d)||Math.abs(d)>1.25||k&&Math.abs(d-previous)>.53)return null;
    previous=d;
-   coords.push(...project((k+d)/43,row/12));
+   coords.push(...project((k+d)/43,depth/12));
   }
  }
  return coords.every(Number.isFinite)&&validPianoPattern(coords,gray)?coords:null;

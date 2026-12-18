@@ -31,5 +31,37 @@ for(const file of process.argv.slice(2)){
    assert(Math.abs(x(row,k)-seen)<.25,'black key '+k+' '+side);
   }
  }
+ // Locate dark seam valleys in the original camera frame, independently
+ // of calibration. Measure lateral travel in fractions of a white key.
+ const drift=[];
+ for(let k=2;k<=41;k++){
+  const errors=[];
+  for(let row=8;row<=11;row++){
+   const i=2*(44*row+k),cx=grid[i]*640,cy=grid[i+1]*360;
+   const step=(grid[i+2]-grid[i-2])*320;
+   for(let y=Math.ceil(cy-1);y<=cy+1;y++){
+    const j=y*640;
+    let best=15,center;
+    for(let x=Math.round(cx)-4;x<=Math.round(cx)+4;x++){
+     if(x<2||x>=638)continue;
+     const n=j+x;
+     const score=Math.min(gray[n-2],gray[n+2])-gray[n]-2*Math.abs(x-cx);
+     if(score<=best)continue;
+     const a=gray[n-1]-gray[n],b=gray[n+1]-gray[n];
+     if(a<0||b<0||a+b===0)continue;
+     best=score;center=x+.5*(a-b)/(a+b);
+    }
+    if(center!==undefined)errors.push({row,x:(center-cx)/step});
+   }
+  }
+  if(!errors.some(p=>p.row===8)||!errors.some(p=>p.row===11)||errors.length<5)continue;
+  const xs=errors.map(e=>e.x);
+  drift.push(Math.max(...xs)-Math.min(...xs));
+ }
+ drift.sort((a,b)=>a-b);
+ console.log(path.basename(file),drift.length,'visible seams, median travel',drift[drift.length>>1]?.toFixed(3));
+ if(drift.length>=12)assert(drift[drift.length>>1]<.09,'curved white seams');
+ for(let k=1;k<43;k++)for(let row=9;row<=12;row++)
+  assert(Math.abs(x(row,k)-x(8,k))<1e-5,'white surface must be rectilinear');
  console.log('PASS',path.basename(file),plane.measured.size,'observed black keys');
 }

@@ -12,7 +12,35 @@
 using Microsoft::WRL::ComPtr;
 struct Camera {
  using Grid=array<float,44*21*2>;
- Grid grid{};
+ Grid grid{},displayGrid{};
+ // The key bed has two different planes. A finger spanning them must not
+ // inherit the sideways step at the black lip. Both passes share this mesh.
+ static void handMesh(const vector<BYTE>& image,int width,int height,const Grid& src,Grid& dest){
+  dest=src;
+  for(int k=1;k<43;k++){
+   int lip=2*(44*7+k);
+   int cx=int((1-src[lip])*width),cy=int((1-src[lip+1])*height);
+   int dx=max(1,int((src[lip+2]-src[lip-2])*width/12));
+   int dy=max(1,int(abs(src[lip+88+1]-src[lip+1])*height*.6f));
+   int coverage=0;
+   for(int y=-4;y<=4;y++)for(int x=-3;x<=3;x++){
+    int u=cx+x*dx,v=cy+y*dy;
+    if(u>=0&&u<width&&v>=0&&v<height)coverage+=image[4*(v*width+u)+3];
+   }
+   float blend=std::clamp((coverage/16065.f-.028f)*3.6f,0.f,1.f);
+   if(blend==0)continue;
+   // Interpolate between the rear and white face in camera coordinates.
+   int start=2*k,end=start+88*12;
+   float depth=src[end+1]-src[start+1];
+   if(abs(depth)<.001f)continue;
+   for(int row=1;row<12;row++){
+    int i=start+88*row;
+    float t=(src[i+1]-src[start+1])/depth;
+    float straight=src[start]+(src[end]-src[start])*t;
+    dest[i]+=blend*(straight-src[i]);
+   }
+  }
+ }
  atomic<int> state{0}; // off, starting, finding, locked, error
  atomic<bool> stop{false};
  mutex lock;
@@ -210,7 +238,7 @@ struct Camera {
   if(!foreground){
    lock_guard<mutex> guard(lock);
    if(pixels.empty())return false;
-   if(dirty){glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,w,h,0,0x80E1,GL_UNSIGNED_BYTE,pixels.data());dirty=false;}
+   if(dirty){if(mode==3)handMesh(pixels,w,h,grid,displayGrid);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,w,h,0,0x80E1,GL_UNSIGNED_BYTE,pixels.data());dirty=false;}
   }
   if(!foreground)glDisable(GL_BLEND);
   glEnable(GL_TEXTURE_2D);
@@ -218,10 +246,14 @@ struct Camera {
    glBegin(GL_TRIANGLE_STRIP);
    for(int i=0;i<=43;i++)for(int y=row;y<=row+1;y++){
     int k=2*(44*y+i);
-    float shade=mode==3&&y>12?1.f-.072f*(y-12):1.f;
+    float shade=mode==3&&y>12?1.f-.026f*(y-12):1.f;
     glColor3f(shade,shade,shade);
-    glTexCoord2f(1-(mode==3?grid[k]:i/43.f),1-(mode==3?grid[k+1]:y/20.f));
-    glVertex2f(lane(28)-11.8f+i*23.6f,-136.f*y/12);
+    glTexCoord2f(1-(mode==3?displayGrid[k]:i/43.f),1-(mode==3?displayGrid[k+1]:y/20.f));
+    // Row 7 is the detected black lip, row 8 starts the white surface.
+    float depth=y<=7?7.55f*y/7:y<=12?8.03f+(y-8)*.9925f:float(y);
+    // Expand the palm region gradually below the keys without moving the front.
+    if(mode==3&&depth>12)depth+=.034f*(depth-12)*(depth-12);
+    glVertex2f(lane(28)-11.8f+i*23.6f,-136.f*depth/12);
    }
    glEnd();
   }

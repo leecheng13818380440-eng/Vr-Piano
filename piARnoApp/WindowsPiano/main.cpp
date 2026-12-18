@@ -341,8 +341,8 @@ void keyGlow(int k,Ink ink){
  const float r=black?6.5f:(k<100&&sharp(k+1)?4.9f:11.3f);
  const float center=x+(r-l)*.5f;
  auto fade=[&](float ratio){Ink c=ink;c[3]=BYTE(ink[3]*ratio);return c;};
- const auto knee=fade(.79f),end=fade(.29f);
- const auto shoulder=fade(.79f-.50f*(86/depth-.15f)/.85f);
+ const auto knee=fade(.62f),end=fade(.11f);
+ const auto shoulder=fade(.62f-.51f*(86/depth-.15f)/.85f);
  draw.fadeStrip(center,-depth*.15f,l+r,0,knee,ink);
  draw.fadeStrip(center,-86,l+r,-depth*.15f,shoulder,knee);
  if(!black)draw.fadeStrip(x,-depth,22.6f,-86,end,shoulder);
@@ -350,7 +350,7 @@ void keyGlow(int k,Ink ink){
  // A soft center and a thin rim keep the key texture visible.
  draw.fadeStrip(center,-depth*.52f,(l+r)*.68f,-2,fade(0),fade(.32f));
  draw.fadeStrip(center,-depth*.26f,(l+r)*.32f,-1,fade(0),fade(.26f));
- draw.box(black?center:x,-depth+1,black?11.f:20.f,1.3f,fade(.72f));
+ draw.box(black?center:x,-depth+1,black?11.f:20.f,1.3f,fade(.19f));
 }
 void render(){
  RECT r;GetClientRect(view,&r);if(!r.right||!r.bottom)return;
@@ -362,7 +362,7 @@ void render(){
  glEnableClientState(GL_VERTEX_ARRAY);glEnableClientState(GL_COLOR_ARRAY);
  using namespace studio;
  unit=r.right/1440.f;W=1440;H=r.bottom/unit;
- float top=76,bottom=H-112,base=top+(bottom-top)*.59f;
+ float top=76,bottom=H-112,base=top+(bottom-top)*(camera.state==3?.515f:.59f);
  auto plane=[&]{
   glMatrixMode(GL_PROJECTION);glLoadIdentity();
   glOrtho(lane(28)-23,lane(100)+23,-250,332,-1000,1000);
@@ -454,7 +454,7 @@ void render(){
   if(cues.wrong[k])col={255,56,64,255};
   if(live&&!col[3])continue;
   if(live){
-   col[3]=min(col[3],BYTE(212));
+   col[3]=BYTE(min(col[3],BYTE(212))*.57f);
    keyGlow(k,col);
    continue;
   }
@@ -472,6 +472,7 @@ void render(){
  color(0x84dfff,0);glVertex2f(mid+507,-3);glVertex2f(mid-507,-3);glEnd();
  if(follow?practiceHand:showHand){
   song->hands(hands);
+  if(live)for(size_t i=3;i<hands.colors.size();i+=4)hands.colors[i]=BYTE(hands.colors[i]*.51f);
   // Project the piano plane, with elevation visible and only the nearest skin blended.
   glLoadIdentity();glTranslatef(0,-68,0);glScalef(1000,1000,1000);
   glRotatef(72,1,0,0);
@@ -819,6 +820,13 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    auto* keyPixel=shot.data()+4*(150*640+160);
    auto* handPixel=shot.data()+4*(150*640+320);
    if(abs(keyPixel[0]-keyPixel[2])>3||keyPixel[3]>5||handPixel[3]<220)throw runtime_error("balance and foreground");
+   Camera::Grid warped=fixture;
+   for(int k=0;k<44;k++)warped[2*(44*7+k)]+=(k%2?.15f:-.15f)/43;
+   Camera::Grid corrected;
+   camera.handMesh(shot,640,360,warped,corrected);
+   const int edge=2*(44*7+21);
+   if(abs(corrected[edge]-fixture[edge])>.055f/43||corrected[edge-28]!=warped[edge-28])
+    throw runtime_error("hand mesh continuity");
    log<<"key feedback and camera matte OK"<<endl;
    focusMode=false;practiceHand=true;render();
    practiceHand=false;focusMode=true;
