@@ -1,15 +1,81 @@
-// Appended to the same detection code as the desktop camera page at build time.
-// One anonymous pipe per calibration. No camera images written to disk.
+// Model the deviations from a single homography in white-key units.
+// The native mesh samples integer key boundaries at 44 columns. Raised
+// black keys and the white fronts need different horizontal corrections.
+function facingGrid(plane,gray){
+ const project=projector(plane),median=a=>a.sort((x,y)=>x-y)[a.length>>1];
+ const anchors=[];
+ for(const k of plane.measured){
+  const key=plane.keys.get(k);
+  const rear=project.inverse(...key.rear)[0]*43-k;
+  const tip=project.inverse(...key.tip)[0]*43-k;
+  if(Math.abs(rear-tip)<.42)anchors.push({k,rear,tip});
+ }
+ if(anchors.length<16)return null;
+ const at=(k,side)=>{
+  // Physical black keys within a pair/triple lean away from each other.
+  // Remove that systematic offset before interpolating under a hand.
+  const shift=i=>[.12,0,-.14,0,.14,0,-.12][i%7];
+  const near=anchors.slice().sort((a,b)=>Math.abs(a.k-k)-Math.abs(b.k-k)).slice(0,5);
+  const baseline=median(near.map(a=>a[side]-shift(a.k)));
+  const expected=baseline+(plane.keys.has(k)?shift(k):0);
+  const hit=near.find(a=>a.k===k);
+  return hit&&Math.abs(hit[side]-expected)<.24?hit[side]:expected;
+ };
+ const rear=[],tip=[],seams=[];
+ for(let k=0;k<=43;k++){
+  rear.push(at(k,'rear'));tip.push(at(k,'tip'));
+  // Re-sample exposed seams around the corrected position. The original
+  // seam indices may be a whole key off when perspective bends at the ends.
+  if(k===0||k===43)continue;
+  const expected=k+median(anchors.slice().sort((a,b)=>Math.abs(a.k-k)-Math.abs(b.k-k)).slice(0,5).map(a=>a.tip));
+  const hits=[];
+  for(let row=0;row<10;row++){
+   const y=.72+.025*row,[u,v]=project(expected/43,y),j=Math.round(v*360);
+   if(j<0||j>=360)continue;
+   const width=640*(project((expected+1)/43,y)[0]-u),r=Math.max(2,Math.round(.18*width));
+   let score=11,best;
+   for(let x=Math.round(u*640-.42*width);x<=u*640+.42*width;x++){
+    if(x<r||x>=640-r)continue;
+    const i=j*640+x;
+    const contrast=Math.min(gray[i-r],gray[i+r])-gray[i]-14*Math.abs(x-u*640)/width;
+    if(contrast>score){score=contrast;best=x}
+   }
+   if(best!==undefined)hits.push(project.inverse(best/640,j/360)[0]*43-k);
+  }
+  if(hits.length>=5){
+   const d=median(hits);
+   if(hits.filter(h=>Math.abs(d-h)<.115).length>=5)seams.push({k,d});
+  }
+ }
+ const front=tip.map((d,k)=>{
+  const near=seams.filter(s=>Math.abs(s.k-k)<=4);
+  const fallback=median(tip.slice(Math.max(0,k-3),k+4));
+  if(near.length<3)return fallback;
+  const base=median(near.map(s=>s.d)),hit=near.find(s=>s.k===k);
+  return hit&&Math.abs(hit.d-base)<.16 ? .7*hit.d+.3*base : base;
+ });
+ const coords=[];
+ for(let row=0;row<=20;row++){
+  let previous;
+  for(let k=0;k<=43;k++){
+   const d=row<=7?rear[k]+(tip[k]-rear[k])*row/7:
+    tip[k]+(front[k]-tip[k])*Math.min(1,(row-7)/3);
+   if(!Number.isFinite(d)||Math.abs(d)>1.25||k&&Math.abs(d-previous)>.53)return null;
+   previous=d;
+   coords.push(...project((k+d)/43,row/12));
+  }
+ }
+ return coords.every(Number.isFinite)?coords:null;
+}
+
+
 const frame=require('node:fs').readFileSync(0);
 if(frame.length!==640*360)process.exit(2);
 for(let i=0;i<3;i++){
  const plane=findFacingKeyboard(new Uint8Array(frame),640,360,i);
  if(!plane)continue;
- const projectCamera=projector(plane);
- const coords=[];
- for(let row=0;row<=20;row++)for(let k=0;k<=43;k++)
-  coords.push(...projectCamera(k/43,row/12));
- if(coords.every(Number.isFinite)){
+ const coords=facingGrid(plane,frame);
+ if(coords){
   process.stdout.write(Buffer.from(new Float32Array(coords).buffer));
   break;
  }

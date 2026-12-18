@@ -164,6 +164,7 @@ function findKeyboard(gray,w,h,low,high,expectedX=.5,facing=false,contrastLevel=
    rear:[p.x(top(p.u))/w,top(p.u)/h],tip:[p.x(p.tip)/w,p.tip/h],width:p.size/w
   }]));
   if(facing){
+   plane.measured=new Set(plane.keys.keys());
    // Complete occluded black keys using the fitted rows, including both ends.
    const rearX=fit(consistent,p=>p.x(top(p.u))),tipX=fit(consistent,p=>p.x(tip(p.u)));
    const width=median(consistent.map(p=>p.size))/w;
