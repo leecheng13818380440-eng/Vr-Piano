@@ -1,5 +1,5 @@
 'use strict';
-const fps=60000/1001, last=16308;
+const fps=60000/1001;let last=16308;
 const notes=Array.from({length:73},(_,i)=>28+i);
 const black=n=>[1,3,6,8,10].includes(n%12);
 const whites=notes.filter(n=>!black(n));

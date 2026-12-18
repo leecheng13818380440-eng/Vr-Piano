@@ -41,21 +41,44 @@ main:fullscreen #tip,main:fullscreen details{display:none}
 #cue{position:absolute;bottom:2%;left:50%;transform:translateX(-50%);background:#081523ed;border:1px solid #34516a;border-radius:13px;padding:9px 16px;pointer-events:none;width:max-content;max-width:96%;text-align:center;font-size:clamp(14px,1.3vw,21px)}
 #cue b{color:#7af1d3;margin-right:10px}#cue small{display:inline-block;margin-left:16px;border-left:1px solid #41627d;padding-left:16px}
 #cue strong{color:#ffdc8b;font-weight:500}
+#tools{margin-top:10px;gap:7px;border-top:1px solid #22354a;padding-top:10px}
+#tools button,#flow{font-size:14px;padding:6px 12px}
+#work{font-size:17px;color:white;max-width:320px}
+#tempo{color:#9dc3de;font-size:14px}
+#sheet{margin:auto;position:relative;width:min(100%,72vh);aspect-ratio:790/270;overflow:hidden;border-radius:10px}
+#cursor{position:absolute;top:4%;height:92%;width:3px;box-shadow:0 0 6px #8369ff;background:#7454edaa}
+main #sheet:not([hidden])+#stage{max-height:37vh}
+#detail{font-weight:400}
+#journal{border:1px solid #35506e;border-radius:17px;background:#101d30;color:#f0f7ff;width:min(620px,94vw)}
+#journal::backdrop{background:#030915ab}
+#entries button{display:block;width:100%;margin:7px 0;text-align:left}
+#entries small{display:block;margin-top:5px}
+#tempo{font-size:13px}
 </style><main>
-<header><div><h1><b>piARno</b>月光　<small>德彪西 · 真人双手</small></h1></div>
+<header><div><h1><b>piARno</b><select id="work" aria-label="名曲研习与真人课程"></select> <small id="detail">德彪西</small></h1></div>
 <nav><button id="camera">开启摄像头</button><select id="devices" aria-label="视频设备"><option value="">自动选外接摄像头</option></select><button id="rescan">刷新设备</button><button id="rotate" hidden>旋转 180°</button><button id="align" disabled>重新识别</button><button id="preset" hidden>用截图机位</button><button id="lower" hidden>低八度</button><button id="higher" hidden>高八度</button><button id="midi">连接钢琴</button><button id="wide">全屏</button></nav></header>
 <div class="line" id="mount"><select id="mountMode" aria-label="机位"><option value="chest">胸戴追踪 · 测试</option><option value="fixed">固定机位</option><option value="front">正面对拍</option></select><select id="span" aria-label="拍摄范围"><option value="auto">自动跟随 · 73 键</option><option value="48,72">中间两组　C3 – C5</option><option value="48,84">中间三组　C3 – C6</option><option value="36,84">中间四组　C2 – C6</option><option value="28,100">全部 73 键</option></select><button id="simulate">模拟晃动</button><button id="verify" hidden>核对八度</button><button id="sweep" hidden>逐键核对</button><strong id="lock">镜头向下，低音在左。拍清中央 C 两侧各一组琴键。</strong></div>
 <div id="checks"><span id="camState">1　摄像头未开启</span><span id="planeState">2　虚拟键盘</span><span id="rangeState"></span><span id="portState">3　等待钢琴</span><span id="accuracy" role="status"></span><strong id="lastNote">按键检测　—</strong></div>
+<div id="sheet" hidden><canvas id="paper" width="1580" height="540"></canvas><canvas id="scoreGlow" width="1580" height="540"></canvas><i id="cursor"></i></div>
 <section id="stage"><video id="video" muted autoplay playsinline></video><canvas id="c"></canvas><div id="message"></div><div id="cue" hidden></div></section>
 <div class="line" id="timeline"><span id="time"></span><input id="seek" type="range" min="0" max="16308" value="0" aria-label="演奏位置"><button id="a">A 起点</button><button id="b" disabled>B 终点</button><button id="clear" disabled>清除循环</button></div>
-<footer><nav><button id="play">▶ 播放</button><button id="reset">从头开始</button><button id="demo" class="on">示范</button><button id="practice">跟练</button><div id="hands" role="group" aria-label="练习手别"><button data-part="both" aria-pressed="true">双手</button><button data-part="left" aria-pressed="false" class="pink">左手</button><button data-part="right" aria-pressed="false" class="blue">右手</button></div><label>速度 <input type="range" min="20" max="100" value="50" id="speed"><output id="rate">50%</output></label></nav>
+<footer><nav><button id="play">▶ 播放</button><button id="reset">从头开始</button><button id="demo" class="on">示范</button><button id="practice">跟练</button><button id="free">自由弹</button><div id="hands" role="group" aria-label="练习手别"><button data-part="both" aria-pressed="true">双手</button><button data-part="left" aria-pressed="false" class="pink">左手</button><button data-part="right" aria-pressed="false" class="blue">右手</button></div><label>速度 <input type="range" min="20" max="100" value="50" id="speed"><output id="rate">50%</output></label></nav>
 <div class="line"><label><input id="falls" type="checkbox" checked>瀑布流</label><label><input type="checkbox" checked id="hints">预告</label><label>幽灵手 <input type="range" min="0" max="100" value="78" id="opacity"></label></div></footer>
+<div id="tools" class="line">
+<select id="flow" aria-label="跟练判定"><option value="strict">严格跟弹</option><option value="flow">连续演奏</option></select>
+<button id="audition" hidden>看示范</button><button id="resume" disabled>续练</button><button id="drill" disabled>练错段</button><button id="forget" hidden>清除错段</button>
+<button id="previous">上一小节</button><button id="next">下一小节</button>
+<label><input type="checkbox" id="sheetToggle">双手谱</label><label><input type="checkbox" id="sight">独立读谱</label><span id="tempo"></span><label><input type="checkbox" id="beat">节拍器</label>
+<button id="history">练习记录</button>
+<dialog id="journal"><form method="dialog"><button style="float:right">关闭</button></form><h2>最近练习</h2><div id="entries"></div></dialog>
+</div>
 <footer><div id="msg" role="status">可以直接播放。开启摄像头后自动识别，请先移开双手。</div><span id="score"></span></footer>
-<div id="tip">P-121　·　空格播放或暂停　·　跟练按 MIDI 判断音高，和弦同时弹下　·　金色音按指尖位置估算手别　·　画面仅在本机显示<br>动作来自 FürElise #81 · Wang 等，SIGGRAPH Asia 2024 · CC BY-NC 4.0 仅限非商业用途 · 平面投影与估算指法</div><details id="diagnostics"><summary>追踪日志 · 仅保留本页最近 600 条，不录视频</summary>
+<div id="tip">P-121　·　空格播放或暂停　·　跟练按 MIDI 判断音高，和弦同时弹下　·　金色音按指尖位置估算手别　·　画面仅在本机显示<br><span id="credit">真人动作 · FürElise #81</span> · Wang 等，SIGGRAPH Asia 2024 · CC BY-NC 4.0 仅限非商业用途 · 平面投影与估算指法</div><details id="diagnostics"><summary>追踪日志 · 仅保留本页最近 600 条，不录视频</summary>
 <button id="exportTrack">保存追踪日志</button><pre id="recent" style="overflow:auto"></pre></details>
 </main>
+<script id="library" type="application/json">/*LIBRARY*/</script>
 <script>/*CORE*/
 /*CHEST*/
 /*KEYS*/
-const bytes=Uint8Array.from(atob('/*DATA*/'),c=>c.charCodeAt(0));
+let bytes=Uint8Array.from(atob('/*DATA*/'),c=>c.charCodeAt(0));
 /*APP*/</script></html>

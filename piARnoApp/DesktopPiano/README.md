@@ -1,6 +1,6 @@
 # 电脑摄像头跟练 · 2026-12-14
 
-在 piARnoApp 目录运行 `python DesktopPiano/build.py D:/piARnoBuild D:/piARnoBuild/PianoChest.html`。需先备好本地授权的 assets/moon81.bin，见根目录 1.19 记录。输出内嵌第 81 号的关节、键位、音色与许可，限非商业用途，不提交生成文件。
+在 piARnoApp 目录运行 `python DesktopPiano/build.py D:/piARnoBuild D:/piARnoBuild/PianoChest.html`。需要 Python 3、支持 C++17 的 g++、完整的 Quest 本地 assets 目录和仓库中的谱面与课程头文件。构建过程在临时目录导出课程与谱面，内嵌曲库、音色与许可，限非商业用途，不提交生成文件。
 
 用 Edge 打开，直接播放可看虚拟键盘。点击开启摄像头，授权后优先选 OBSBOT。镜头拍全所选音域并移开双手，等待自动识别。画面不录制，音符由 Web MIDI 读取 Digital Piano。点击连接钢琴，允许 MIDI，点跟练再开始。和弦容差 120 毫秒。拖动进度或切换模式重置本轮计数。
 
@@ -57,3 +57,9 @@
 
 - USB 入口核对实际视频轨道名称，仅预览 icspring、DF100 或 32e6:9211。设备缺失时等待重连。若 Edge 在授权前隐藏设备名称，可能短暂请求默认流以获取列表，不显示不匹配的画面。普通入口仍支持手动切换。
 - Edge 模拟测试通过仅内置设备、返回错误视频源、热插拔和自动重连。已更新并打开 USB 固定机位。Windows 复查时 DF100 为非在场设备，DirectShow 未列出该相机，仍需重新连接后实机确认。
+
+## 练习室
+
+左上曲名切换曲目和课程。跟练可选严格或连续。练错段会转入严格跟练，循环该组及前后各两组。临时看示范后可返回原位置。双手谱保留两个声部，独立读谱在跟练时隐藏示范手、预告和落键提示。成绩、错段和进度按曲目与手别保存到浏览器本地，使用同一快捷方式进入。
+
+在本目录配置 Playwright 和 Edge 后，运行 `node libraryTest.js file:///D:/piARnoBuild/PianoChest.html` 验证曲库与跟练流程，再运行 `node handsTest.js` 和 `node cameraTest.js`。Quest 谱面绘制入口有改动时需同步检查 library.py 的提取规则。
