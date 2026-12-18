@@ -130,6 +130,23 @@ bool follow=false,sheet=false,scrub=false,showHand=true,practiceHand=false,focus
 bool captureTest=false; int speed=50,selection=0;
 vector<practice::Change> events;
 Keys held;
+struct KeyLight {
+ double down=-10,up=-10;
+ float peak=0,released=0;
+ float intensity(double t)const{
+  if(up>=down){
+   float f=float(std::clamp(1-(t-up)/.21,0.,1.));
+   return released*f*f;
+  }
+  float elapsed=float(max(0.,t-down));
+  return peak*(.68f+.32f*min(1.f,elapsed/.032f))*(1-.22f*min(1.f,elapsed/.14f));
+ }
+ void change(bool on,int velocity,double t){
+  if(on){down=t;up=-10;peak=.74f+.26f*velocity/127.f;}
+  else if(down>up){released=intensity(t);up=t;}
+ }
+};
+array<KeyLight,128> lights{};
 struct Block{WAVEHDR header{};short pcm[480];};
 Block blocks[6];
 void sound(){
@@ -147,7 +164,7 @@ void sound(){
 }
 void connect(){
  if(midi){midiInStop(midi);midiInReset(midi);midiInClose(midi);midi=nullptr;}
- events.clear();held.reset();song->judge.resetInput();
+ events.clear();held.reset();lights={};song->judge.resetInput();
  for(UINT i=0;i<midiInGetNumDevs();i++){
   MIDIINCAPSW caps{};
   if(midiInGetDevCapsW(i,&caps,sizeof caps))continue;
@@ -287,12 +304,16 @@ void keyGlow(int k,Ink ink){
  const float r=black?6.5f:(k<100&&sharp(k+1)?4.9f:11.3f);
  const float center=x+(r-l)*.5f;
  auto fade=[&](float ratio){Ink c=ink;c[3]=BYTE(ink[3]*ratio);return c;};
- const auto knee=fade(.87f),end=fade(.40f);
- const auto shoulder=fade(.87f-.47f*(86/depth-.15f)/.85f);
+ const auto knee=fade(.79f),end=fade(.29f);
+ const auto shoulder=fade(.79f-.50f*(86/depth-.15f)/.85f);
  draw.fadeStrip(center,-depth*.15f,l+r,0,knee,ink);
  draw.fadeStrip(center,-86,l+r,-depth*.15f,shoulder,knee);
  if(!black)draw.fadeStrip(x,-depth,22.6f,-86,end,shoulder);
  draw.box(center,-.8f,l+r,1.6f,ink);
+ // A soft center and a thin rim keep the key texture visible.
+ draw.fadeStrip(center,-depth*.52f,(l+r)*.68f,-2,fade(0),fade(.32f));
+ draw.fadeStrip(center,-depth*.26f,(l+r)*.32f,-1,fade(0),fade(.26f));
+ draw.box(black?center:x,-depth+1,black?11.f:20.f,1.3f,fade(.72f));
 }
 void render(){
  RECT r;GetClientRect(view,&r);if(!r.right||!r.bottom)return;
@@ -367,7 +388,9 @@ void render(){
  triangles(draw);
  glViewport(0,int(112*unit),r.right,int((seam-112*unit)*582/250));
  plane();
+ const bool calibrated=camera.state==3;
  bool live=camera.draw();
+ const double lightTime=GetTickCount64()*.001;
  glScalef(1000,1000,1000);
  draw.clear();
  for(int b=0;b<2;b++)for(int k=28;k<=100;k++)if(sharp(k)==bool(b)){
@@ -381,8 +404,16 @@ void render(){
     else for(int q=0;q<3;q++)col[q]=BYTE((col[q]+(b?25:228))/2);
    }
   }
-  if(held[k]||hits[k])col={82,235,173,255};
-  if(focused&&hits[k]&&!held[k]&&live)col[3]=95;
+  if(live)col[3]=min(col[3],BYTE(b?172:142));
+  if(hits[k])col={82,235,173,BYTE(live?72:255)};
+  float amount=lights[k].intensity(lightTime);
+  if(held[k]||amount>.01f){
+   float mix=held[k]?1.f:amount;
+   Ink tint={70,245,172,255};
+   if(!live||col[3])for(int i=0;i<3;i++)tint[i]=BYTE(col[i]+(tint[i]-col[i])*mix);
+   tint[3]=live?max(col[3],BYTE(213*amount)):255;
+   col=tint;
+  }
   if(cues.wrong[k])col={255,56,64,255};
   if(live&&!col[3])continue;
   if(live){
@@ -410,6 +441,8 @@ void render(){
   glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);glColorMask(0,0,0,0);triangles(hands);
   glColorMask(1,1,1,1);glDepthFunc(GL_EQUAL);triangles(hands);glDisable(GL_DEPTH_TEST);
  }
+ // Reuse the exact texture of the base pass, even if the worker has a newer frame.
+ if(live&&calibrated){glLoadIdentity();camera.draw(true);}
  if(sheet){
   runway();draw.staff(song->timeline,t);
   glLoadIdentity();glTranslatef(0,166,0);glScalef(900,900,900);triangles(draw);
@@ -564,7 +597,9 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
   int key=(lp>>8)&127,type=lp&240;
   if(type==144||type==128){
    bool down=type==144&&((lp>>16)&127);held[key]=down;
-   events.push_back({key,down,GetTickCount64()*.001});
+   double time=GetTickCount64()*.001;
+   lights[key].change(down,(lp>>16)&127,time);
+   events.push_back({key,down,time});
   }
  }return 0;
  case WM_KEYDOWN:
@@ -727,8 +762,25 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    input(128,75,0);events.clear();
    if(held.any())throw runtime_error("stuck glow");
    draw.clear();keyGlow(60,mint);keyGlow(73,mint);
-   if(draw.indices.empty()||draw.vertices.size()!=84)throw runtime_error("key contours");
-   log<<"key feedback OK"<<endl;
+   if(draw.indices.empty()||draw.vertices.size()!=156)throw runtime_error("key contours");
+   KeyLight pulse;
+   pulse.change(true,100,1.);
+   if(pulse.intensity(1.03)<=pulse.intensity(1.))throw runtime_error("attack");
+   pulse.change(false,0,1.2);
+   if(!(pulse.intensity(1.2)>pulse.intensity(1.3)&&pulse.intensity(1.3)>0&&pulse.intensity(1.42)==0))throw runtime_error("release fade");
+   Camera::KeyImage filter;
+   Camera::Grid fixture{};
+   vector<BYTE> shot(640*360*4);
+   for(int i=0;i<640*360;i++){shot[i*4]=230;shot[i*4+1]=180;shot[i*4+2]=138;}
+   for(int i=0;i<44*21;i++){fixture[i*2]=float(i%44)/43;fixture[i*2+1]=float(i/44)/20;}
+   for(int y=100;y<210;y++)for(int x=280;x<360;x++){
+    auto* q=shot.data()+(y*640+x)*4;q[0]=124;q[1]=104;q[2]=115;
+   }
+   filter.process(shot,640,360,fixture);
+   auto* keyPixel=shot.data()+4*(150*640+160);
+   auto* handPixel=shot.data()+4*(150*640+320);
+   if(abs(keyPixel[0]-keyPixel[2])>3||keyPixel[3]>5||handPixel[3]<220)throw runtime_error("balance and foreground");
+   log<<"key feedback and camera matte OK"<<endl;
    focusMode=false;practiceHand=true;render();
    practiceHand=false;focusMode=true;
    log<<"focus OK"<<endl;
