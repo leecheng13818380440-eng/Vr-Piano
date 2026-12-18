@@ -187,7 +187,7 @@ void pick(HWND win){
  HMENU main=CreatePopupMenu();
  for(int category:{0,1000,2000,3000}){
   HMENU sub=CreatePopupMenu();
-  for(int i=0;i<int(menu.size());i++)if(menu[i].id/1000==category/1000)
+  for(int i=0;i<int(menu.size());i++)if(menu[i].id/1000==category/1000||(category==0&&menu[i].id>=4000))
    AppendMenuW(sub,MF_STRING|(i==selection?MF_CHECKED:0),i+1,menu[i].title.c_str());
   AppendMenuW(main,MF_POPUP,UINT_PTR(sub),category==0?L"曲目":category==1000?L"真人课":category==2000?L"基础":L"双手");
  }

@@ -45,9 +45,17 @@ string readSmall(string name){
 #include "../DesktopPiano/BasicClip.h"
 struct Choice{int id;wstring title;};
 vector<Choice> menu;
+vector<fs::path> localScores;
 void catalog(){
+ error_code ec;
+ for(auto& f:fs::directory_iterator(root/"Practice",ec))
+  if(f.path().extension()==L".practice"&&f.is_regular_file())localScores.push_back(f.path());
+ sort(localScores.begin(),localScores.end());
+ if(localScores.size()>999)localScores.resize(999);
  for(int i=0;i<repertoire::count;i++)if(!repertoire::study(i))
   menu.push_back({i,L"曲目   "+wide(repertoire::list[i].title)});
+ for(size_t i=0;i<localScores.size();i++)
+  menu.push_back({4000+int(i),localScores[i].stem().wstring()});
  for(int i=0;i<int(desktop::E::Count);i++)menu.push_back({2000+i,L"基础   "+wide(desktop::basics[i])});
  for(int i=0;i<recorded::count;i++)menu.push_back({1000+i,L"真人课   "+to_wstring(i+1)+L"   "+wide(recorded::list[i].title)});
  for(int i=0;i<coordination::count;i++)menu.push_back({3000+i,L"双手   "+wide(coordination::pieces[i].title)});
@@ -69,6 +77,7 @@ struct OverlayOpacity {
  }
  void save()const{ofstream(root/"GhostOpacity.txt")<<palm<<" "<<tip<<" "<<key<<"\n";}
 } opacity;
+#include "LocalScore.h"
 struct Song {
  Mapping file,adapted;
  RecitalSkin skin;
@@ -84,7 +93,8 @@ struct Song {
   int i=lesson?recorded::asset(lesson->source):id;
   size_t offset=0,samples=0;
   bool ok=true;
-  if(id>=3000)coordination::build(src,id-3000);
+  if(id>=4000)loadLocalScore(src,localScores.at(id-4000));
+  else if(id>=3000)coordination::build(src,id-3000);
   else if(id>=2000)src=desktop::basic(id-2000,readSmall);
   else if(lesson&&lesson->source==recorded::Chopin100){
    ok=src.load(readSmall("chopin.leap"));file.open(root/"assets/chopin.skin");offset=4;samples=360;ok=ok&&file.size>=4&&!memcmp(file.data,"SKN1",4);
@@ -999,6 +1009,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     if(draw.indices.empty()||glGetError()!=GL_NO_ERROR)throw runtime_error("render");
     practiceHand=Ghost::Full;render();practiceHand=Ghost::Light;
     if(hands.indices.empty()||glGetError()!=GL_NO_ERROR)throw runtime_error("hands");
+    if(row.id>=4000){
+     log<<"groups "<<song->judge.count()<<" ";
+     for(int p:{1,2})if(song->selectPart(p))log<<"part "<<p<<" groups "<<song->judge.count()<<" ";
+    }
     total+=song->mesh;log<<"ok\n";
    }
    song=make_unique<Song>();song->load(0);auto& j=song->judge;auto& c=song->clip;
@@ -1011,7 +1025,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     j.update(c,.05,true,false,changes);
    }
    sheet=true;render();
-   if(menu.size()!=99||total!=70||j.completed()!=MoonParts::total(MoonParts::Both)||j.review.wrong||glGetError())throw runtime_error("practice");
+   if(menu.size()!=99+localScores.size()||total!=70||j.completed()!=MoonParts::total(MoonParts::Both)||j.review.wrong||glGetError())throw runtime_error("practice");
    const auto completed=j.completed();
    for(int part:{1,2}){
     if(!song->selectPart(part)||j.count()!=MoonParts::total(MoonParts::Part(part)))throw runtime_error("split");
@@ -1020,7 +1034,11 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    log<<"PASS "<<menu.size()<<" entries, "<<total<<" meshes, "<<completed<<" groups"<<endl;return 0;
   }
   if(wcsstr(cmd,L"--preview"))seek(240);
-  if(wcsstr(cmd,L"--chord")){follow=true;song->judge.seekPractice(song->clip,53);}
+  if(wcsstr(cmd,L"--practice")&&!localScores.empty()){
+   for(int i=0;i<int(menu.size());++i)if(menu[i].id==4000){
+    loadChoice(i);follow=true;jumpGroup(0);break;
+   }
+  }else if(wcsstr(cmd,L"--chord")){follow=true;song->judge.seekPractice(song->clip,53);}
   else if(wcsstr(cmd,L"--focus")){follow=true;seek(0);song->clip.cursor=song->judge.stop();}
   int piece,part,group,percent;
   if(swscanf(cmd,L"--resume %d %d %d %d",&piece,&part,&group,&percent)==4){
