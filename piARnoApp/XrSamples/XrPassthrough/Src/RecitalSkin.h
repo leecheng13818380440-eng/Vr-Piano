@@ -115,6 +115,7 @@ class RecitalSkin {
         }
     }
 public:
+    static constexpr unsigned strikeColor=0xffdc38;
     static constexpr unsigned demoColor(int side){return side?0x009fff:0xff297f;}
     static constexpr int fingertip(int f){return tip[f];}
     bool load(const void* bytes,size_t length,size_t samples=360) {
@@ -206,7 +207,11 @@ public:
                     // Tint the glass and its rim with the same hue as the key.
                     float key=float((demoColor(side)>>(16-8*j))&255);
                     float glass=key*(.27f+.20f*diffuse+.55f*edge)+5.f;
-                    if(down)glass+=(key-glass)*(.42f+.58f*cap);
+                    if(down){
+                        glass+=(key-glass)*.42f;
+                        float strike=float((strikeColor>>(16-8*j))&255);
+                        glass+=(strike-glass)*cap;
+                    }
                     color=glass+rim*(down?0.f:58.f);
                 }
                 mesh.colors.push_back(uint8_t(std::clamp(color,0.f,255.f)));

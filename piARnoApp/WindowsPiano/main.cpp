@@ -303,6 +303,28 @@ Prompt prompt(size_t offset){
  }
  return p;
 }
+// Demo playback advances independently of the follow-mode judge.
+Prompt previewGroup(){
+ auto& j=song->judge;auto& c=song->clip;
+ if(follow)return prompt(1);
+ size_t lo=0,hi=j.count();
+ while(lo<hi){
+  auto m=(lo+hi)/2;
+  if(j.onset(m)<=c.cursor)lo=m+1;else hi=m;
+ }
+ Prompt p;
+ if(lo==j.count())return p;
+ p.seconds=(j.onset(lo)-c.cursor)/c.fps;
+ if(p.seconds>Cues::horizon)return {};
+ p.keys=j.groupKeys(lo);
+ for(int k=28;k<=100;k++)if(p.keys[k]){
+  int f=j.onset(lo);
+  int end=lo+1<j.count()?j.onset(lo+1):int(c.frames.size());
+  while(f+1<end&&!c.frames[f].keys[k])++f;
+  p.side[k]=MoonParts::handAt(c.frames[f],k)==MoonParts::Left?0:1;
+ }
+ return p;
+}
 array<unsigned,2> pendingFingers(const Prompt& p,const Keys& missing){
  array<unsigned,2> mask{};
  for(int k=28;k<=100;k++)if(missing[k]&&p.keys[k]){
@@ -392,6 +414,7 @@ void focusRails(const Prompt& now,const Prompt& next){
     draw.fadeStrip(lane(k),lo,width+6,lo+25,halo,clear);
    }
    draw.glass(lane(k),lo+h*.5f,width,h,4,end,ink);
+   draw.keyStripe(lane(k),lo,width,h,sharp(k),opacity);
    Ink edge=ink;
    for(int i=0;i<3;++i)edge[i]=BYTE(ink[i]+(int(paper[i])-ink[i])*strength);
    float lip=min(h,2.f);
@@ -401,7 +424,7 @@ void focusRails(const Prompt& now,const Prompt& next){
  };
  bar(rails.tail,0,53,1,1);
  bar(farNote,rails.farY,25,0,rails.farAlpha);
- bar(next,rails.previewY,25+6*rails.previewAlpha,0,rails.previewAlpha);
+ bar(next,rails.previewY,25+6*rails.previewAlpha,.48f,rails.previewAlpha);
  float e=rails.emphasis;
  bar(now,rails.y,31+22*e,e,rails.initial+(1-rails.initial)*e);
 }
@@ -479,7 +502,8 @@ void render(){
  const bool focused=follow&&focusMode;
  const Prompt current=focused?prompt(0):Prompt{};
  if(!focused)rails.visible=false;
- if(focused)focusRails(current,prompt(1));
+ const Prompt preview=previewGroup();
+ if(focused)focusRails(current,preview);
  else draw.waterfall(song->timeline,t,lane,[&](const Note& n,float x,float y,float,bool digit){
   wstring v=digit?to_wstring(n.finger):wide(pitch(n.midi));
   float f=1/(1+.62f*y/330);
@@ -554,6 +578,19 @@ void render(){
    if(b)draw.box(lane(k),-40,10,77,{53,66,89,BYTE(col[0]==21?120:24)});
   }
  }
+ // A hollow notch at the key front previews position only. It never crosses the strike line.
+ if(!sheet&&opacity.key>0)for(int k=28;k<=100;k++)if(preview.keys[k]&&!held[k]){
+  const float x=lane(k),y=sharp(k)?-80.f:-128.f,w=sharp(k)?9.f:17.f;
+  auto tint=cueInk(preview.side[k]);
+  float alpha=opacity.key*.01f;
+  tint[3]=BYTE(245*alpha);
+  for(int layer=0;layer<2;layer++){
+   Ink col=layer?tint:Ink{4,13,27,BYTE(220*alpha)};
+   float pad=layer?0.f:2.f;
+   draw.box(x,y,w+pad,2.3f+pad,col);
+   for(int sign:{-1,1})draw.box(x+sign*(w/2-1),y+4,2+pad,9+pad,col);
+  }
+ }
  triangles(draw);glLoadIdentity();
  glBegin(GL_QUADS);color(0x84dfff,.86f);glVertex2f(mid-507,0);glVertex2f(mid+507,0);
  color(0x84dfff,0);glVertex2f(mid+507,-3);glVertex2f(mid-507,-3);glEnd();
@@ -617,10 +654,10 @@ void render(){
    const auto* v=hands.vertices.data()+3*song->tipVertex[d];
    float x=W*.5f+(1000*v[0]-mid)*W/(lane(100)-lane(28)+46);
    float y=base+(68+1000*(.9510565f*v[2]-.309017f*v[1]))*(bottom-base)/250;
-   box(x-11,y-11,22,22,11,white,alpha);
+   box(x-11,y-11,22,22,11,ground,alpha);
    box(x-10,y-10,20,20,10,RecitalSkin::demoColor(d/5),alpha);
-   box(x-7.5f,y-7.5f,15,15,7.5f,ground,alpha);
-   text(x,y,to_wstring(d%5+1),13,white,.5f,16,alpha);
+   box(x-8,y-8,16,16,8,RecitalSkin::strikeColor,alpha);
+   text(x,y,to_wstring(d%5+1),13,ground,.5f,16,alpha);
   }
  }
  // Render after the hands and labels, even when paused or reading the score.
@@ -631,7 +668,7 @@ void render(){
   box(x-7,base-16,14,14,7,0x093e38);
   box(x-5,base-14,10,10,5,0x52ebad);
  }
- controls();
+ controls(preview);
  if(captureTest){
   vector<unsigned char> rgb(r.right*r.bottom*3);glPixelStorei(GL_PACK_ALIGNMENT,1);
   glReadPixels(0,0,r.right,r.bottom,GL_RGB,GL_UNSIGNED_BYTE,rgb.data());
@@ -886,6 +923,14 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     if(testRail.tail.keys.any())throw runtime_error("tail release");
     log<<"independent note tails OK"<<endl;
    }
+   follow=false;
+   for(size_t i=0;i<gate.count();i++){
+    clip.cursor=gate.onset(i);
+    auto p=previewGroup();
+    if(i+1==gate.count()?p.keys.any():(gate.onset(i+1)-clip.cursor<=Cues::horizon*clip.fps&&p.keys!=gate.groupKeys(i+1)))throw runtime_error("demo preview");
+   }
+   follow=true;
+   log<<"demo preview OK"<<endl;
    log<<"rail continuity OK "<<gate.count()<<endl;
    gate.seekPractice(clip,53);
    if(gate.difficulty!=Difficulty::Beginner||gate.target().count()!=7)throw runtime_error("beginner default");
@@ -1064,10 +1109,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
       if((v>=0)!=bool(frame.mask[d/5]&(1u<<(d%5))))throw runtime_error("demo finger mask");
       if(v>=0){
        int delta=int(hands.colors.at(4*v))-hands.colors.at(4*v+2);
-       if(d<5?delta<110:delta>-220)throw runtime_error("demo fingertip color");
+       if(delta<185||hands.colors.at(4*v+1)<205)throw runtime_error("demo fingertip color");
       }
      }
      fs::copy_file(root/"PianoNative.ppm",root/"DemoTips.ppm",fs::copy_options::overwrite_existing);
+     sheet=false;captureTest=true;render();
+     fs::copy_file(root/"PianoNative.ppm",root/"DemoRails.ppm",fs::copy_options::overwrite_existing);
      follow=true;sheet=false;
     }
     total+=song->mesh;log<<"ok\n";

@@ -463,6 +463,13 @@ struct Drawing {
         float progress=float(std::clamp(now/std::max(.001,song.length),0.,1.));
         box(-383+383*progress,-133,766*progress,3,{0,150,142,255});
     }
+    // White notes have a light rail. Sharps retain the hand hue around a dark core.
+    void keyStripe(float x,float lo,float w,float h,bool black,float opacity) {
+        if(h<5 || opacity<=0 || vertices.size()/3>65520)return;
+        Ink stripe=black?Ink{4,10,23,235}:Ink{244,252,255,185};
+        stripe[3]=uint8_t(stripe[3]*std::min(1.f,opacity));
+        box(black?x:x-w*.34f,lo+h/2,black?w*.58f:1.65f,h-3,stripe);
+    }
     static constexpr float runway=330, horizon=Cues::horizon;
     void compact(bool slider,int percent,bool adjusting) {
         clear();
@@ -581,6 +588,7 @@ struct Drawing {
                 box(x+w*.38f,lo+h*.52f,.9f,h-6,frost({100,196,255,105}));
                 box(x,hi-2,w-5,1.3f,frost({223,244,255,160}));
             }
+            keyStripe(x,lo,w,h,black,alpha);
             box(x,lo+std::min(h,2.f)/2,w-4,std::min(h,2.f),frost(paper));
             if(h>=11) {
                 const bool two=n.finger && h>=24;

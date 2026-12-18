@@ -79,7 +79,13 @@ void opacitySlider(int id,float y,int value,Color tint){
  box(opacityX+w-r,y-r,2*r,2*r,r,tint);
  text(opacityX+opacityWidth+12,y,to_wstring(value)+L"%",13,on?tint:muted,0);
 }
-void controls(){
+void controls(const Prompt& preview){
+ wstring upcoming;
+ if(!sheet&&preview.keys.any()){
+  upcoming=L"下一组";
+  for(int k=28;k<=100;k++)if(preview.keys[k])
+   upcoming+=(sharp(k)?L"  黑 ":L"  白 ")+wide(pitch(k));
+ }
  ortho();buttons.clear();
  auto& c=song->clip;auto& j=song->judge;
  box(0,0,W,76,0,ground);box(0,75,W,1,0,0x233952);
@@ -171,11 +177,13 @@ void controls(){
    else if(segment.a>=0)hint=L"起点 "+to_wstring(segment.a+1)+L" 组    选好终点再按 L";
    else if(c.paused)hint=L"← → 切换组     L 区间循环";
    else if(j.wrong>=0)hint=L"错键  "+wide(pitch(j.wrong));
+   if(!upcoming.empty()&&j.wrong<0&&!c.paused)hint=upcoming;
    text(W-24,H-137,hint,14,segment.a>=0?green:muted,1,324);
   }
  }else msg=song->mesh?L"真人示范":L"模拟示范";
  text(24,H-137,msg,15,muted,0,W*.27f);
  if(follow)return;
+ if(!upcoming.empty())text(W/2,H-137,upcoming,16,white,.5f,580);
  text(W-153,H-139,L"●  左手",16,0xff82b9);text(W-65,H-139,L"●  右手",16,0x60ceff);
 }
 int hit(LPARAM l){
