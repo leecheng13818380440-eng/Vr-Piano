@@ -162,15 +162,52 @@ void sound(){
   waveOutWrite(audio,&h,sizeof h);
  }
 }
+// WinMM can call us on its own thread. Only the frame thread touches the judge.
+struct NoteMessage {int key,velocity; double time;};
+struct MidiBatch {
+ array<NoteMessage,1024> data;
+ size_t count=0;
+ bool overflow=false;
+} incoming;
+SRWLOCK midiLock=SRWLOCK_INIT;
+int lastInput=-1;
+unsigned attacksReceived=0;
+void CALLBACK receiveMidi(HMIDIIN,UINT msg,DWORD_PTR,DWORD_PTR data,DWORD_PTR){
+ if(msg!=MIM_DATA && msg!=MIM_MOREDATA)return;
+ int type=data&240;
+ if(type!=144&&type!=128)return;
+ AcquireSRWLockExclusive(&midiLock);
+ if(incoming.count==incoming.data.size()){incoming.count=0;incoming.overflow=true;}
+ incoming.data[incoming.count++]={int(data>>8&127),type==144?int(data>>16&127):0,GetTickCount64()*.001};
+ ReleaseSRWLockExclusive(&midiLock);
+}
+void drainMidi(){
+ MidiBatch batch;
+ AcquireSRWLockExclusive(&midiLock);
+ batch.count=incoming.count;batch.overflow=incoming.overflow;
+ copy_n(incoming.data.begin(),batch.count,batch.data.begin());
+ incoming.count=0;incoming.overflow=false;
+ ReleaseSRWLockExclusive(&midiLock);
+ if(batch.overflow){held.reset();events.clear();lights={};song->judge.resetInput();}
+ for(size_t i=0;i<batch.count;i++){
+  auto e=batch.data[i];
+  bool down=e.velocity>0;
+  if(down){lastInput=e.key;++attacksReceived;}
+  held[e.key]=down;
+  lights[e.key].change(down,e.velocity,e.time);
+  events.push_back({e.key,down,e.time});
+ }
+}
 void connect(){
  if(midi){midiInStop(midi);midiInReset(midi);midiInClose(midi);midi=nullptr;}
+ incoming.count=0;incoming.overflow=false;lastInput=-1;attacksReceived=0;
  events.clear();held.reset();lights={};song->judge.resetInput();
  for(UINT i=0;i<midiInGetNumDevs();i++){
   MIDIINCAPSW caps{};
   if(midiInGetDevCapsW(i,&caps,sizeof caps))continue;
   wstring n=caps.szPname;
   if(n.find(L"Piano")==wstring::npos&&n.find(L"YAMAHA")==wstring::npos&&n.find(L"P-121")==wstring::npos)continue;
-  if(!midiInOpen(&midi,i,(DWORD_PTR)host,0,CALLBACK_WINDOW)){
+  if(!midiInOpen(&midi,i,(DWORD_PTR)receiveMidi,0,CALLBACK_FUNCTION)){
    if(!midiInStart(midi))return;
    midiInClose(midi);midi=nullptr;
   }
@@ -530,9 +567,12 @@ void markLoop(){
  segment.b=max(n,segment.a);segment.a=min(n,segment.a);
  jumpGroup(segment.a);
 }
+ofstream midiTrace;
 void update(double dt){
+ drainMidi();
  auto& c=song->clip;auto& j=song->judge;
  c.fineSpeed=speed*.01f;
+ const auto before=j.completed();
  if(follow&&!scrub){
   if(!c.paused)rails.age+=dt;
   j.update(c,dt,midi!=nullptr,false,events);
@@ -552,6 +592,14 @@ void update(double dt){
   const wchar_t* states[]={L"虚拟琴键",L"开启相机",L"正在定位",L"琴键已定位",L"相机未连接"};
   wstring title=wstring(L"piARno  /  Windows 钢琴练习室  ·  ")+states[mode%10]+(midi?L"  ·  MIDI 已连接":L"  ·  MIDI 未连接");
   SetWindowTextW(host,title.c_str());
+ }
+ if(midiTrace.is_open()&&(!events.empty()||before!=j.completed())){
+  midiTrace<<GetTickCount64()<<" ms group "<<before+1<<" -> "<<j.completed()+1
+           <<" follow="<<follow<<" paused="<<c.paused<<" waiting="<<j.waiting(c.cursor)<<" missing=";
+  auto missing=j.missing();
+  for(int k=0;k<128;k++)if(missing[k])midiTrace<<pitch(k)<<",";
+  for(auto e:events)midiTrace<<" "<<(e.down?"ON ":"OFF ")<<pitch(e.note);
+  midiTrace<<endl;
  }
  events.clear();sound();
  render();
@@ -593,15 +641,6 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
   }
   return 0;
  }
- case MM_MIM_DATA:if(HMIDIIN(wp)==midi){
-  int key=(lp>>8)&127,type=lp&240;
-  if(type==144||type==128){
-   bool down=type==144&&((lp>>16)&127);held[key]=down;
-   double time=GetTickCount64()*.001;
-   lights[key].change(down,(lp>>16)&127,time);
-   events.push_back({key,down,time});
-  }
- }return 0;
  case WM_KEYDOWN:
   if(follow&&(wp==VK_LEFT||wp==VK_RIGHT)){
    SendMessage(win,WM_COMMAND,wp==VK_LEFT?16:17,0);return 0;
@@ -752,7 +791,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    clip.paused=true;
    gate.seekPractice(song->clip,7);song->clip.cursor=gate.stop();
    auto input=[](int status,int k,int velocity){
-    SendMessage(host,MM_MIM_DATA,WPARAM(midi),status|(k<<8)|(velocity<<16));
+    receiveMidi(nullptr,MIM_DATA,0,status|(k<<8)|(velocity<<16),0);drainMidi();
    };
    input(144,60,85);input(144,73,62);input(144,75,64);
    if(held.count()!=3||!held[60]||!held[73]||!held[75])throw runtime_error("held chord");
@@ -784,6 +823,23 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    focusMode=false;practiceHand=true;render();
    practiceHand=false;focusMode=true;
    log<<"focus OK"<<endl;
+   {
+    Song wedding;wedding.load(repertoire::weddingIndex);
+    if(!wedding.selectPart(2))throw runtime_error("right hand");
+    auto& gate=wedding.judge;auto& clip=wedding.clip;
+    gate.seekPractice(clip,7);clip.paused=false;clip.fineSpeed=.55f;
+    if(gate.count()!=650||!gate.missing()[81])throw runtime_error("wedding target");
+    events.clear();
+    receiveMidi(nullptr,MIM_DATA,0,0x90|(82<<8)|(43<<16),0);
+    receiveMidi(nullptr,MIM_DATA,0,0x80|(82<<8),0);
+    drainMidi();gate.update(clip,.016,true,false,events);events.clear();
+    if(gate.completed()!=7)throw runtime_error("wrong note advanced");
+    receiveMidi(nullptr,MIM_DATA,0,0x90|(81<<8)|(61<<16),0);
+    receiveMidi(nullptr,MIM_DATA,0,0x90|(81<<8),0);
+    drainMidi();gate.update(clip,.016,true,false,events);events.clear();
+    if(gate.completed()!=8||held.any())throw runtime_error("A5 stalled");
+    log<<"MIDI wedding A5 group 8 -> 9 OK"<<endl;
+   }
    int total=0;
    for(auto& row:menu){
     log<<row.id<<" "<<flush; song=make_unique<Song>();song->load(row.id);
@@ -815,6 +871,15 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   if(wcsstr(cmd,L"--preview"))seek(240);
   if(wcsstr(cmd,L"--chord")){follow=true;song->judge.seekPractice(song->clip,53);}
   else if(wcsstr(cmd,L"--focus")){follow=true;seek(0);song->clip.cursor=song->judge.stop();}
+  int piece,part,group,percent;
+  if(swscanf(cmd,L"--resume %d %d %d %d",&piece,&part,&group,&percent)==4){
+   for(int i=0;i<int(menu.size());i++)if(menu[i].id==piece){
+    loadChoice(i);follow=true;speed=std::clamp(percent,20,100);
+    if(part>=0&&part<=2)song->selectPart(part);
+    jumpGroup(max(1,group)-1);setRun(true);break;
+   }
+  }
+  if(wcsstr(cmd,L"--trace-midi"))midiTrace.open(root/"PracticeMidi.log");
   ShowWindow(host,SW_SHOWMAXIMIZED);connect();
   if(wcsstr(cmd,L"--front"))camera.start();
   WAVEFORMATEX wave{WAVE_FORMAT_PCM,1,48000,96000,2,16,0};

@@ -76,7 +76,8 @@ void controls(){
  if(camera.state==3)button(19,W-484,38,110,L"重新定位");
  if(midi){
   buttons.push_back({10,W-298,18,138,40});
-  box(W-284,34,8,8,4,green);text(W-267,38,L"MIDI 已连接",15,hovered==10?white:muted,0);
+  box(W-284,34,8,8,4,green);wstring status=hovered==10?L"点击重连 MIDI":lastInput<0?L"MIDI 已连接":L"MIDI "+wide(pitch(lastInput))+L" · "+to_wstring(attacksReceived);
+  text(W-267,38,status,14,hovered==10?white:muted,0,116);
  }else button(10,W-298,38,132,L"MIDI 重连");
  button(15,W-156,38,132,camera.state==3?L"关闭对拍":camera.state==4?L"重试相机":camera.state?L"取消对拍":L"正面对拍",camera.state==3);
  float y=H-45;
