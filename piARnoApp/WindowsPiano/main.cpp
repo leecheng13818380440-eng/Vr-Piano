@@ -52,6 +52,8 @@ void catalog(){
  for(int i=0;i<recorded::count;i++)menu.push_back({1000+i,L"真人课   "+to_wstring(i+1)+L"   "+wide(recorded::list[i].title)});
  for(int i=0;i<coordination::count;i++)menu.push_back({3000+i,L"双手   "+wide(coordination::pieces[i].title)});
 }
+using Difficulty=MoonPractice::Difficulty;
+Difficulty level=Difficulty::Beginner;
 struct Song {
  Mapping file,adapted;
  RecitalSkin skin;
@@ -102,7 +104,7 @@ struct Song {
  }
  bool selectPart(int p){
   PianoLeap next;MoonParts::select(next,full,MoonParts::Part(p));
-  MoonPractice trial;trial.start(next);if(!trial.count())return false;
+  MoonPractice trial;trial.difficulty=level;trial.start(next);if(!trial.count())return false;
   clip=move(next);judge=move(trial);part=p;
   timeline.capture(clip);timeline.meter(clip.sixteenths);clip.paused=true;
   return true;
@@ -182,7 +184,7 @@ Prompt prompt(size_t offset){
  auto& j=song->judge;auto& c=song->clip;
  size_t i=j.completed()+offset;Prompt p;
  if(i>=j.count())return p;
- p.keys=offset?j.groupKeys(i):j.missing();
+ p.keys=j.groupKeys(i);
  int first=j.onset(i);
  p.seconds=max(0.,((offset?first:j.stop())-c.cursor)/c.fps);
  const int end=i+1<j.count()?j.onset(i+1):int(c.frames.size());
@@ -278,7 +280,7 @@ void render(){
  if(follow){
   cues.follow(j,c.cursor,c.fps,c.speed(),j.count());
   hits=j.target()&~j.missing();cues.partial=hits;
-  if(j.wrong>=0)cues.wrong.set(j.wrong);
+  for(int k=28;k<=100;k++)if(j.light(k)==MoonPractice::Light::Wrong)cues.wrong.set(k);
  }
  auto& pose=c.frames[c.index()];
  vector<Tag> tags;
@@ -320,8 +322,8 @@ void render(){
     else for(int q=0;q<3;q++)col[q]=BYTE((col[q]+(b?25:228))/2);
    }
   }
-  if(held[k])col={82,235,173,255};
-  if(cues.wrong[k])col=rose;
+  if(held[k]||hits[k])col={82,235,173,255};
+  if(cues.wrong[k])col={255,56,64,255};
   if(live&&!col[3])continue;
   if(live){
    col[3]=min(col[3],BYTE(212));
@@ -355,9 +357,11 @@ void render(){
  glViewport(0,0,r.right,r.bottom);ortho();
  if(focused&&!sheet&&current.seconds<.65){
   // One small number per target, spaced at the minimum half-key interval.
-  for(int k=28;k<=100;k++)if(current.keys[k]&&current.fingers[k]&&!held[k]){
+  for(int k=28;k<=100;k++)if(current.keys[k]&&current.fingers[k]){
    float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
-   box(x-7.6f,base-24,15.2f,18,7,ground);
+   if(hits[k])box(x-8,base-23,16,16,8,0x52ebad);
+   float radius=hits[k]?6.5f:8.f;
+   box(x-radius,base-15-radius,radius*2,radius*2,radius,ground);
    text(x,base-15,to_wstring(current.fingers[k]),13,current.side[k]?0x74deff:0xff9dc9);
   }
  }
@@ -386,6 +390,8 @@ void render(){
  // Render after the hands and labels, even when paused or reading the score.
  for(int k=28;k<=100;k++)if(held[k]){
   float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
+  if(focused&&!sheet&&current.seconds<.65&&current.fingers[k])continue;
+  if(cues.wrong[k]){box(x-5,base-14,10,10,5,0xff3840);continue;}
   box(x-7,base-16,14,14,7,0x093e38);
   box(x-5,base-14,10,10,5,0x52ebad);
  }
@@ -497,6 +503,9 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
    case 7:seek(0);break;
    case 8:sheet=!sheet;break;
    case 9:if(follow)practiceHand=!practiceHand;else showHand=!showHand;break;
+   case 14:
+    level=level==Difficulty::Beginner?Difficulty::Normal:level==Difficulty::Normal?Difficulty::Strict:Difficulty::Beginner;
+    song->judge.difficulty=level;song->judge.resetInput();events.clear();break;
    case 13:focusMode=!focusMode;break;
    case 10:connect();break;
    case 15:if(camera.state&&camera.state!=4){camera.shutdown();}else{camera.start();}break;
@@ -554,6 +563,30 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     gate.seekPractice(song->clip,i);
     if(prompt(0).keys!=gate.target()||prompt(1).keys!=gate.groupKeys(i+1))throw runtime_error("focus groups");
    }
+   auto& clip=song->clip;
+   clip.paused=false;
+   const int chord[]={49,54,58,61,66,70,75}, digits[]={5,3,2,1,1,2,4};
+   gate.seekPractice(clip,53);
+   if(gate.difficulty!=Difficulty::Beginner||gate.target().count()!=7)throw runtime_error("beginner default");
+   for(int i=0;i<7;i++){
+    if(prompt(0).fingers[chord[i]]!=digits[i])throw runtime_error("chord finger");
+    gate.update(clip,.05,true,false,{{chord[i],true}});
+    if(i==3){captureTest=true;render();}
+    gate.update(clip,.05,true,false,{{chord[i],false}});
+    if(i<6&&(prompt(0).keys.count()!=7||gate.missing().count()!=6-i))throw runtime_error("partial chord");
+   }
+   if(gate.completed()!=54)throw runtime_error("seven notes");
+   for(double gap:{.30,.45,.11,.15}){
+    if(gap==.30||gap==.11)SendMessage(host,WM_COMMAND,14,0);
+    gate.seekPractice(clip,53);
+    vector<practice::Change> presses;
+    for(int k:chord)presses.push_back({k,true,k==75?1+gap:1});
+    gate.update(clip,.01,true,false,presses);
+    if((gate.completed()==54)!=(gap==.30||gap==.11))throw runtime_error("difficulty timing");
+   }
+   SendMessage(host,WM_COMMAND,14,0);
+   log<<"seven notes and timing OK"<<endl;
+   clip.paused=true;
    gate.seekPractice(song->clip,7);song->clip.cursor=gate.stop();
    auto input=[](int status,int k,int velocity){
     SendMessage(host,MM_MIM_DATA,WPARAM(midi),status|(k<<8)|(velocity<<16));
@@ -600,7 +633,8 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    log<<"PASS "<<menu.size()<<" entries, "<<total<<" meshes, "<<completed<<" groups"<<endl;return 0;
   }
   if(wcsstr(cmd,L"--preview"))seek(240);
-  if(wcsstr(cmd,L"--focus")){follow=true;seek(0);song->clip.cursor=song->judge.stop();}
+  if(wcsstr(cmd,L"--chord")){follow=true;song->judge.seekPractice(song->clip,53);}
+  else if(wcsstr(cmd,L"--focus")){follow=true;seek(0);song->clip.cursor=song->judge.stop();}
   ShowWindow(host,SW_SHOWMAXIMIZED);connect();
   if(wcsstr(cmd,L"--front"))camera.start();
   WAVEFORMATEX wave{WAVE_FORMAT_PCM,1,48000,96000,2,16,0};

@@ -12,14 +12,14 @@ constexpr double chordWindow=.120;
 // Use MIDI receipt time, independent of playback speed and render batching.
 struct AttackTimes {
     double at[128]{};
-    bool together(Keys notes) const {
+    bool together(Keys notes,double window=chordWindow) const {
         if(notes.count()<2) return true;
         double first=1e30,last=0;
         for(int k=0;k<128;++k) if(notes[k]) {
             first=std::min(first,at[k]);
             last=std::max(last,at[k]);
         }
-        return last-first<=chordWindow+1e-8;
+        return last-first<=window+1e-8;
     }
 };
 struct Target { double time; Keys notes; };

@@ -101,6 +101,9 @@ public:
         if(!done() && missing()[note] && flash.light!=Light::Early) return Light::None;
         return held[note] || flash.left>0 ? flash.light : Light::None;
     }
+    enum class Difficulty { Beginner, Normal, Strict };
+    Difficulty difficulty=Difficulty::Strict;
+    double windowSeconds() const {return difficulty==Difficulty::Normal?.4:practice::chordWindow;}
     practice::Review review;
     bool enabled=false;
     int wrong=-1,earlyLifts=0;
@@ -238,7 +241,7 @@ public:
                     f.left=std::max(f.left,f.light==Light::Wrong?.30:.12);
                 held.reset(e.note);
                 // A short, complete chord may release before the next video frame.
-                if(hits[e.note] && missing().any()) {review.broken();discardChord();}
+                if(difficulty!=Difficulty::Beginner && hits[e.note] && missing().any()) {review.broken();discardChord();}
                 if(retry && (held & target()).none()) retry=false;
                 continue;
             }
@@ -252,7 +255,7 @@ public:
                 if(hits.none()) age=0;
                 attacks.at[e.note]=e.receivedAt>0?e.receivedAt:elapsed;
                 hits.set(e.note);
-                if(!attacks.together(hits)) {review.broken();discardChord();continue;}
+                if(difficulty!=Difficulty::Beginner && !attacks.together(hits,windowSeconds())) {review.broken();discardChord();continue;}
                 flash={Light::Correct,.40};
                 wrong=-1;
             } else {
@@ -261,7 +264,7 @@ public:
                 flash={Light::Wrong,.85};
             }
         }
-        if(hits.any() && missing().any() && age>practice::chordWindow) {review.broken();discardChord();}
+        if(difficulty!=Difficulty::Beginner && hits.any() && missing().any() && age>windowSeconds()) {review.broken();discardChord();}
         if(armed && waiting(clip.cursor) && missing().none()) {
             if(sustainLesson && next%2==0 && !held[target()[48]?48:55]) {
                 hits.reset();

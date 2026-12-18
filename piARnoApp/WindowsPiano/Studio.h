@@ -66,6 +66,7 @@ void controls(){
  button(1,182,38,276,menu[selection].title+L"   ▾");
  button(20,W/2-97,38,93,L"示范",!follow);button(21,W/2+4,38,93,L"跟练",follow);
  if(follow&&!sheet)button(13,W/2+115,38,104,focusMode?L"精简提示":L"完整提示",focusMode);
+ if(follow)button(14,W/2-207,38,94,level==Difficulty::Beginner?L"入门  ↻":level==Difficulty::Normal?L"普通  ↻":L"严格  ↻",true);
  button(10,W-304,38,136,midi?L"●  MIDI 已连接":L"MIDI 重连",midi);
  button(15,W-156,38,132,camera.state==3?L"关闭对拍":camera.state==4?L"重试相机":camera.state?L"取消对拍":L"正面对拍",camera.state==3);
  float y=H-45;
@@ -89,7 +90,7 @@ void controls(){
   if(c.paused||j.done())msg+=L"    错键 "+to_wstring(j.review.wrong)+L"    "+wide(j.review.score());
   if(j.done())msg+=L"     已完成";
   else{
-   auto p=prompt(0);wstring notes[2];
+   auto p=prompt(0);p.keys=j.missing();wstring notes[2];
    for(int k=28;k<=100;k++)if(p.keys[k]){
     auto& line=notes[p.side[k]];
     if(!line.empty())line+=L" + ";
@@ -98,7 +99,10 @@ void controls(){
    wstring verb=j.retryChord()?L"松手重弹":!j.waiting(c.cursor)?L"准备":p.keys.count()>1?L"同时按":L"请按";
    float x=W/2;
    bool both=!notes[0].empty()&&!notes[1].empty();
-   if(both&&p.keys.count()>1&&j.waiting(c.cursor))verb=L"双手同时按";
+   if(!j.retryChord()&&j.waiting(c.cursor)&&j.target().count()>1){
+    if(level==Difficulty::Beginner)verb=p.keys==j.target()?L"可逐个按":L"还差";
+    else if(both)verb=L"双手同时按";
+   }
    text(x-110,H-137,verb,17,white,1);
    for(int h=0;h<2;h++)if(!notes[h].empty())
     text(x-94+(both?h*208:0),H-137,(h?L"右手  ":L"左手  ")+notes[h],21,h?0x60ceff:0xff82b9,0,both?198:390);
