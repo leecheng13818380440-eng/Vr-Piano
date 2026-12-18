@@ -54,13 +54,20 @@ void catalog(){
 }
 using Difficulty=MoonPractice::Difficulty;
 Difficulty level=Difficulty::Beginner;
-struct HandOpacity {
- int palm=28,tip=74;
+struct OverlayOpacity {
+ int palm=28,tip=74,key=57;
  void load(){
-  int a,b;
-  if(ifstream(root/"GhostOpacity.txt")>>a>>b&&a>=0&&a<=100&&b>=0&&b<=100){palm=a;tip=b;}
+  ifstream in(root/"GhostOpacity.txt");
+  read(in);
  }
- void save()const{ofstream(root/"GhostOpacity.txt")<<palm<<" "<<tip<<"\n";}
+ void read(istream& in){
+  int a,b,c;
+  if(in>>a>>b&&a>=0&&a<=100&&b>=0&&b<=100){
+   palm=a;tip=b;
+   if(in>>c&&c>=0&&c<=100)key=c;
+  }
+ }
+ void save()const{ofstream(root/"GhostOpacity.txt")<<palm<<" "<<tip<<" "<<key<<"\n";}
 } opacity;
 struct Song {
  Mapping file,adapted;
@@ -456,6 +463,7 @@ void render(){
  draw.clear();
  for(int b=0;b<2;b++)for(int k=28;k<=100;k++)if(sharp(k)==bool(b)){
   Ink col=b?Ink{21,33,52,255}:Ink{218,231,244,255};
+  const Ink base=col;
   if(live)col[3]=0;
   if(follow?cues.targets[k]:pose.keys[k])col=accent(int(pose.finger[k])?int(pose.finger[k]-1)/5:-1);
   if(focused&&current.keys[k]&&current.seconds<=.6){
@@ -478,11 +486,12 @@ void render(){
   if(cues.wrong[k])col={255,56,64,255};
   if(live&&!col[3])continue;
   if(live){
-   col[3]=BYTE(min(col[3],BYTE(212))*.57f);
-   keyGlow(k,col);
+   col[3]=BYTE(min(col[3],BYTE(212))*opacity.key/100.f);
+   if(col[3])keyGlow(k,col);
    continue;
   }
-  if(!live&&b)draw.box(lane(k),-45,15,88,{6,12,23,204});
+  for(int i=0;i<3;i++)col[i]=BYTE((base[i]*(100-opacity.key)+col[i]*opacity.key+50)/100);
+  if(b)draw.box(lane(k),-45,15,88,{6,12,23,204});
   Ink low=col;
   for(int i=0;i<3;i++)low[i]=BYTE(col[i]*(b?.56f:.88f));
   draw.fadeStrip(lane(k),b?-86:-135,b?13:22.6f,0,low,col);
@@ -648,14 +657,14 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
  case WM_MOUSEMOVE:{
   using namespace studio;
   hovered=hit(lp);
-  if(pressed==22||pressed==23)adjustOpacity(pressed,lp);
+  if(pressed>=22&&pressed<=24)adjustOpacity(pressed,lp);
   if(scrub)fraction=std::clamp((GET_X_LPARAM(lp)/unit-88)/(W-176),0.f,1.f);
   return 0;
  }
  case WM_LBUTTONDOWN:{
   using namespace studio;
   pressed=hit(lp);if(pressed)SetCapture(win);
-  if(pressed==22||pressed==23)adjustOpacity(pressed,lp);
+  if(pressed>=22&&pressed<=24)adjustOpacity(pressed,lp);
   if(pressed==12){scrub=true;piano.silence();SendMessage(win,WM_MOUSEMOVE,0,lp);}
   return 0;
  }
@@ -663,7 +672,7 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
  case WM_LBUTTONUP:{
   using namespace studio;
   int id=pressed;
-  if(id==22||id==23){
+  if(id>=22&&id<=24){
    adjustOpacity(id,lp);
    if(!captureTesting)opacity.save();
    ReleaseCapture();pressed=0;return 0;
@@ -818,15 +827,28 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
       render();
      };
      auto alpha=[](int i){return hands.colors[4*i+3];};
-     drag(-13,248);
+     drag(-21,248);
      if(opacity.palm||opacity.tip!=defaults.tip||alpha(745)<100)throw runtime_error("tip isolation");
-     drag(13,248);
+     drag(0,248);
      for(size_t v=3;v<hands.colors.size();v+=4)if(hands.colors[v])throw runtime_error("zero opacity");
-     drag(-13,406);
+     drag(-21,406);
      if(opacity.palm!=100||opacity.tip||alpha(745))throw runtime_error("palm isolation");
-     drag(13,406);
+     drag(0,406);
      if(opacity.tip!=100||alpha(745)<150)throw runtime_error("tip maximum");
+     auto oldMode=ghostMode();
+     ghostMode()=Ghost::Off;render();
+     drag(21,248);
+     if(opacity.key||opacity.palm!=100||opacity.tip!=100)throw runtime_error("key isolation");
+     drag(21,406);
+     if(opacity.key!=100)throw runtime_error("key maximum");
+     ghostMode()=oldMode;
      opacity=defaults;render();
+     OverlayOpacity settings;
+     istringstream legacy("13 68"),saved("31 86 0");
+     settings.read(legacy);
+     if(settings.palm!=13||settings.tip!=68||settings.key!=57)throw runtime_error("legacy opacity");
+     settings.read(saved);
+     if(settings.key!=0)throw runtime_error("saved key opacity");
      log<<"opacity sliders OK"<<endl;
      log<<"guide OK "<<faint<<" faint, "<<bright<<" accents"<<endl;
      fs::copy_file(root/"PianoNative.ppm",root/"ChordPreview.ppm",fs::copy_options::overwrite_existing);
