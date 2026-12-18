@@ -280,18 +280,18 @@ struct PracticeLoop {
  bool active() const {return a>=0&&b>=a;}
  bool outside(int index) const {return active()&&(index<a||index>b);}
 } segment;
-Prompt prompt(size_t offset){
+Prompt groupPrompt(size_t i,bool current){
  auto& j=song->judge;auto& c=song->clip;
- size_t i=j.completed()+offset;Prompt p;
- if(i>=j.count()||segment.outside(int(i)))return p;
+ Prompt p;
+ if(i>=j.count()||(follow&&segment.outside(int(i))))return p;
  p.keys=j.groupKeys(i);
  int first=j.onset(i);
- p.seconds=max(0.,((offset?first:j.stop())-c.cursor)/c.fps);
+ p.seconds=max(0.,((current?j.stop():first)-c.cursor)/c.fps);
  const int end=i+1<j.count()?j.onset(i+1):int(c.frames.size());
  for(int k=28;k<=100;k++)if(p.keys[k]){
   int f=first;
   while(f+1<end&&!c.frames[f].keys[k])++f;
-  if(!offset){
+  if(current){
    int release=f+1;
    while(release<int(c.frames.size())&&c.frames[release].keys[k])++release;
    p.sustain[k]=(release-f)/double(c.fps);
@@ -303,27 +303,61 @@ Prompt prompt(size_t offset){
  }
  return p;
 }
-// Demo playback advances independently of the follow-mode judge.
-Prompt previewGroup(){
+Prompt prompt(size_t offset){
+ return groupPrompt(song->judge.completed()+offset,offset==0);
+}
+size_t upcomingIndex(){
  auto& j=song->judge;auto& c=song->clip;
- if(follow)return prompt(1);
+ if(follow)return j.completed()+1;
  size_t lo=0,hi=j.count();
  while(lo<hi){
   auto m=(lo+hi)/2;
   if(j.onset(m)<=c.cursor)lo=m+1;else hi=m;
  }
- Prompt p;
- if(lo==j.count())return p;
- p.seconds=(j.onset(lo)-c.cursor)/c.fps;
- if(p.seconds>Cues::horizon)return {};
- p.keys=j.groupKeys(lo);
- for(int k=28;k<=100;k++)if(p.keys[k]){
-  int f=j.onset(lo);
-  int end=lo+1<j.count()?j.onset(lo+1):int(c.frames.size());
-  while(f+1<end&&!c.frames[f].keys[k])++f;
-  p.side[k]=MoonParts::handAt(c.frames[f],k)==MoonParts::Left?0:1;
+ return lo;
+}
+Prompt previewGroup(){
+ auto p=groupPrompt(upcomingIndex(),false);
+ return !follow&&p.seconds>Cues::horizon?Prompt{}:p;
+}
+// Infer connected single notes only when they touch or overlap in the same hand.
+// A recorded performance does not provide the composer's phrase markings.
+bool connected(size_t i){
+ auto& j=song->judge;auto& c=song->clip;
+ if(!i||i>=j.count()||j.groupKeys(i).count()!=1||j.groupKeys(i-1).count()!=1)return false;
+ int a=0,b=0;
+ while(!j.groupKeys(i-1)[a])++a;
+ while(!j.groupKeys(i)[b])++b;
+ if(a==b||abs(a-b)>7)return false;
+ int first=j.onset(i-1),last=j.onset(i);
+ int f=c.frames[first].finger[a],g=c.frames[last].finger[b];
+ return first<last&&f&&g&&(f<=5)==(g<=5)&&c.frames[last-1].keys[a];
+}
+void joinChord(const Keys& keys,float y){
+ if(y<3||y>328||keys.count()<2)return;
+ int prev=-1;
+ for(int k=28;k<=100;k++)if(keys[k]){
+  if(prev>=0){
+   float mid=(lane(prev)+lane(k))*.5f;
+   auto l=registerInk(prev),r=registerInk(k);l[3]=r[3]=188;
+   draw.line(lane(prev),y,mid,y,2,l);draw.line(mid,y,lane(k),y,2,r);
+  }
+  prev=k;
  }
- return p;
+}
+void joinMelody(size_t i,float low,float high){
+ if(high<=low+3||high>=330||!connected(i))return;
+ auto& j=song->judge;
+ int a=0,b=0;
+ while(!j.groupKeys(i-1)[a])++a;
+ while(!j.groupKeys(i)[b])++b;
+ float x=lane(a),y=low;
+ for(int n=1;n<=12;n++){
+  float u=n/12.f;
+  float xx=lane(a)+(lane(b)-lane(a))*u*u*(3-2*u),yy=low+(high-low)*u;
+  auto col=registerInk(n<7?a:b);col[3]=160;
+  draw.line(x,y,xx,yy,1.8f,col);x=xx;y=yy;
+ }
 }
 array<unsigned,2> pendingFingers(const Prompt& p,const Keys& missing){
  array<unsigned,2> mask{};
@@ -334,7 +368,6 @@ array<unsigned,2> pendingFingers(const Prompt& p,const Keys& missing){
  }
  return mask;
 }
-Ink cueInk(int side){return side?Ink{57,193,255,255}:Ink{255,91,157,255};}
 // Use the same visual position on both sides of a group change. Travel is
 // tied to the score cursor, so pauses freeze it and speed changes stay in sync.
 struct RailMotion {
@@ -403,7 +436,7 @@ void focusRails(const Prompt& now,const Prompt& next){
   for(int k=28;k<=100;k++)if(p.keys[k]){
    float h=min(330-lo,&p==&rails.tail?rails.tailSize(k):height);
    if(h<.1f)continue;
-   auto ink=cueInk(p.side[k]);
+   auto ink=registerInk(k);
    if(&p==&now&&played[k]){ink={82,235,173,255};}
    ink[3]=BYTE((100+155*strength)*opacity*min(1.f,h/6));
    float width=sharp(k)?11.f:16.f;
@@ -422,6 +455,11 @@ void focusRails(const Prompt& now,const Prompt& next){
    if(strength>0&&lo>1)draw.fadeStrip(lane(k),0,3,lo,{ink[0],ink[1],ink[2],BYTE(18*strength*opacity)},{ink[0],ink[1],ink[2],BYTE(75*strength*opacity)});
   }
  };
+ joinChord(now.keys,rails.y);
+ joinChord(next.keys,rails.previewY);
+ joinChord(farNote.keys,rails.farY);
+ if(next.keys.any())joinMelody(upcomingIndex(),rails.y,rails.previewY);
+ if(farNote.keys.any())joinMelody(upcomingIndex()+1,rails.previewY,rails.farY);
  bar(rails.tail,0,53,1,1);
  bar(farNote,rails.farY,25,0,rails.farAlpha);
  bar(next,rails.previewY,25+6*rails.previewAlpha,.48f,rails.previewAlpha);
@@ -461,7 +499,7 @@ void render(){
  glEnableClientState(GL_VERTEX_ARRAY);glEnableClientState(GL_COLOR_ARRAY);
  using namespace studio;
  unit=r.right/1440.f;W=1440;H=r.bottom/unit;
- float top=76,bottom=H-112,base=top+(bottom-top)*(camera.state==3?.515f:.59f);
+ float top=136,bottom=H-112,base=top+(bottom-top)*(camera.state==3?.515f:.59f);
  auto plane=[&]{
   glMatrixMode(GL_PROJECTION);glLoadIdentity();
   glOrtho(lane(28)-23,lane(100)+23,-250,332,-1000,1000);
@@ -515,12 +553,14 @@ void render(){
   if(digit&&high/unit<330) return;
   tags.push_back({W*.5f+(x-mid)*f*W/span,base-y*f*1.62f*high/(332*unit),v,size});
  },follow?&hits:nullptr,cues);
- // Reinforce saturated rails against the opaque monitor background.
- for(size_t k=0;k<draw.colors.size();k+=4){
-  auto* v=draw.colors.data()+k;
-  if(focused||v[3]<100)continue;
-  if(v[2]>v[0]*2&&v[2]>112)v[1]=BYTE(min(255,int(v[1])+32));
-  if(v[0]>v[2]&&v[2]>v[1]*2)v[1]=BYTE(min(255,int(v[1])+28));
+ if(!focused){
+  size_t start=follow?j.completed():upcomingIndex();
+  for(size_t i=start;i<j.count()&&!segment.outside(int(i));++i){
+   auto y=[&](size_t n){return float(max(0.,(j.onset(n)-c.cursor)/c.fps)*330/Cues::horizon);};
+   if(y(i)>=330)break;
+   if(!follow||i>=start+cues.count+size_t(j.waiting(c.cursor)))joinChord(j.groupKeys(i),y(i));
+   if(i&&(!follow||i>start))joinMelody(i,y(i-1),y(i));
+  }
  }
  triangles(draw);
  glViewport(0,int(112*unit),r.right,int((seam-112*unit)*582/250));
@@ -534,9 +574,9 @@ void render(){
   Ink col=b?Ink{21,33,52,255}:Ink{218,231,244,255};
   const Ink base=col;
   if(live)col[3]=0;
-  if(follow?cues.targets[k]:pose.keys[k])col=accent(int(pose.finger[k])?int(pose.finger[k]-1)/5:-1);
+  if(follow?cues.targets[k]:pose.keys[k])col=registerInk(k);
   if(focused&&current.keys[k]&&current.seconds<=.6){
-   col=cueInk(current.side[k]);
+   col=registerInk(k);
    if(!j.waiting(c.cursor)){
     if(live)col[3]=80;
     else for(int q=0;q<3;q++)col[q]=BYTE((col[q]+(b?25:228))/2);
@@ -544,13 +584,6 @@ void render(){
   }
   if(live){
    col[3]=min(col[3],BYTE(b?208:198));
-   // Saturate the target on bright ivory without changing the waterfall.
-   if(!b&&col[2]>col[0]&&col[2]>col[1])col={12,118,250,col[3]};
-   else if(!b&&col[0]>col[2]&&col[2]>col[1])col={242,28,111,col[3]};
-  }
-  if(!follow&&pose.keys[k]&&pose.finger[k]>=1&&pose.finger[k]<=10){
-   auto rgb=RecitalSkin::demoColor((pose.finger[k]-1)/5);
-   col={BYTE(rgb>>16),BYTE(rgb>>8),BYTE(rgb),col[3]};
   }
   if(hits[k])col={82,235,173,BYTE(live?72:255)};
   float amount=lights[k].intensity(lightTime);
@@ -578,10 +611,15 @@ void render(){
    if(b)draw.box(lane(k),-40,10,77,{53,66,89,BYTE(col[0]==21?120:24)});
   }
  }
+ // Narrow register bands preserve the black/white surfaces and camera detail.
+ for(int k=28;k<=100&&opacity.key;k++){
+  Ink hue=registerInk(k);hue[3]=BYTE(2.15f*opacity.key);
+  draw.box(lane(k),sharp(k)?-85.f:-134.f,sharp(k)?12.f:22.f,3.6f,hue);
+ }
  // A hollow notch at the key front previews position only. It never crosses the strike line.
  if(!sheet&&opacity.key>0)for(int k=28;k<=100;k++)if(preview.keys[k]&&!held[k]){
   const float x=lane(k),y=sharp(k)?-80.f:-128.f,w=sharp(k)?9.f:17.f;
-  auto tint=cueInk(preview.side[k]);
+  auto tint=registerInk(k);
   float alpha=opacity.key*.01f;
   tint[3]=BYTE(245*alpha);
   for(int layer=0;layer<2;layer++){
@@ -928,6 +966,26 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     clip.cursor=gate.onset(i);
     auto p=previewGroup();
     if(i+1==gate.count()?p.keys.any():(gate.onset(i+1)-clip.cursor<=Cues::horizon*clip.fps&&p.keys!=gate.groupKeys(i+1)))throw runtime_error("demo preview");
+   }
+   {
+    Prompt chord;chord.keys.set(48).set(51).set(55).set(58);
+    if(studio::blackCount(chord)!=2||registerInk(48)==registerInk(55))throw runtime_error("pitch palette");
+    bool captured=false;
+    for(size_t i=1;i<gate.count();++i){
+     if(gate.groupKeys(i).count()!=4)continue;
+     clip.cursor=max(gate.onset(i-1),gate.onset(i)-24);
+     Prompt next=previewGroup();
+     if(studio::blackCount(next)!=2)continue;
+     if(next.keys!=gate.groupKeys(i))throw runtime_error("mixed chord preview");
+     sheet=false;captureTest=true;render();
+     fs::copy_file(root/"PianoNative.ppm",root/"RegisterChord.ppm",fs::copy_options::overwrite_existing);
+     sheet=true;captureTest=true;render();sheet=false;
+     fs::copy_file(root/"PianoNative.ppm",root/"RegisterScore.ppm",fs::copy_options::overwrite_existing);
+     captured=true;log<<"Moonlight mixed chord "<<i+1<<endl;
+     break;
+    }
+    if(!captured)throw runtime_error("missing Moonlight 2+2 chord");
+    log<<"mixed chord 2 white 2 black OK"<<endl;
    }
    follow=true;
    log<<"demo preview OK"<<endl;

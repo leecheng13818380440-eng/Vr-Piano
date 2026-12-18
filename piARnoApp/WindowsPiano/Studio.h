@@ -79,17 +79,57 @@ void opacitySlider(int id,float y,int value,Color tint){
  box(opacityX+w-r,y-r,2*r,2*r,r,tint);
  text(opacityX+opacityWidth+12,y,to_wstring(value)+L"%",13,on?tint:muted,0);
 }
-void controls(const Prompt& preview){
- wstring upcoming;
- if(!sheet&&preview.keys.any()){
-  upcoming=L"下一组";
-  for(int k=28;k<=100;k++)if(preview.keys[k])
-   upcoming+=(sharp(k)?L"  黑 ":L"  白 ")+wide(pitch(k));
+Color pitchColor(int k){
+ auto c=registerInk(k);
+ return unsigned(c[0])<<16|unsigned(c[1])<<8|c[2];
+}
+int blackCount(const Prompt& p){
+ int n=0;
+ for(int k=21;k<=108;k++)if(p.keys[k]&&sharp(k))++n;
+ return n;
+}
+void pitchStrip(const Prompt& p,bool legato){
+ box(0,76,W,60,0,0x0c1b2e);
+ text(24,105,L"低音",14,muted,0);
+ for(int n=0;n<6;n++){
+  int k=36+n*12;
+  float x=72+n*47.f;
+  box(x,92,45,6,2,pitchColor(k));
+  text(x+22,114,wide(pitch(k)),13,k==60?white:muted);
  }
+ text(365,105,L"高音",14,muted,0);
+ box(425,88,1,36,0,0x29415a);
+ const int count=int(p.keys.count()),black=blackCount(p);
+ text(451,94,count>1?L"下一组 · 和弦":legato?L"下一音 · 连奏":L"下一音",14,muted,0);
+ text(451,117,count?to_wstring(count-black)+L" 白   "+to_wstring(black)+L" 黑":L"—",16,white,0);
+ if(count){
+  float w=min(112.f,570.f/count);
+  int index=0;
+  for(int k=21;k<=108;k++)if(p.keys[k]){
+   float x=597+index++*w;
+   Color hue=pitchColor(k);
+   box(x,84,w-2,44,5,hue);
+   if(sharp(k))box(x+3,87,w-8,38,3,0x071221);
+   Color label=sharp(k)?white:0x04111f;
+   text(x+w/2-1,98,wide(pitch(k)),16,label,.5f,w-6);
+   wstring finger=p.side[k]?L"右":L"左";
+   if(p.fingers[k])finger+=to_wstring(p.fingers[k]);
+   text(x+w/2-1,117,finger,13,label,.5f,w-6);
+  }
+ }
+ box(1192,88,1,36,0,0x29415a);
+ box(1220,88,18,14,3,white);
+ text(1250,95,L"白键",14,white,0);
+ box(1325,88,18,14,3,white);box(1327,90,14,10,2,ground);
+ text(1355,95,L"黑键",14,white,0);
+ text(1220,118,L"横线同弹    曲线连奏",13,muted,0);
+}
+void controls(const Prompt& preview){
  ortho();buttons.clear();
  auto& c=song->clip;auto& j=song->judge;
  box(0,0,W,76,0,ground);box(0,75,W,1,0,0x233952);
  for(int a=0;a<5;a++){float len[]={16,28,36,22,12};box(24+a*6,38-len[a]/2,4,len[a],2,green);}
+ pitchStrip(preview,preview.keys.any()&&connected(upcomingIndex()));
  text(65,37,L"piARno",24,white,0);
  button(1,182,38,276,menu[selection].title+L"   ▾");
  box(W/2-98,16,196,44,13,0x101f32);
@@ -177,13 +217,12 @@ void controls(const Prompt& preview){
    else if(segment.a>=0)hint=L"起点 "+to_wstring(segment.a+1)+L" 组    选好终点再按 L";
    else if(c.paused)hint=L"← → 切换组     L 区间循环";
    else if(j.wrong>=0)hint=L"错键  "+wide(pitch(j.wrong));
-   if(!upcoming.empty()&&j.wrong<0&&!c.paused)hint=upcoming;
    text(W-24,H-137,hint,14,segment.a>=0?green:muted,1,324);
   }
  }else msg=song->mesh?L"真人示范":L"模拟示范";
  text(24,H-137,msg,15,muted,0,W*.27f);
  if(follow)return;
- if(!upcoming.empty())text(W/2,H-137,upcoming,16,white,.5f,580);
+
  text(W-153,H-139,L"●  左手",16,0xff82b9);text(W-65,H-139,L"●  右手",16,0x60ceff);
 }
 int hit(LPARAM l){

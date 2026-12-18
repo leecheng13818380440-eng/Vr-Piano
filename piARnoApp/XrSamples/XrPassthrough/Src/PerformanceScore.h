@@ -99,6 +99,15 @@ inline int step(int midi) {
     return midi/12*7+degree[midi%12]-35; // C4 = 0
 }
 inline bool sharp(int midi) {return step(midi)==step(midi-1);}
+// Register anchors at successive Cs. Same pitch has the same hue in either staff.
+inline Ink registerInk(int midi){
+    constexpr Ink anchors[]={{105,85,202,255},{106,111,252,255},{45,165,249,255},
+        {32,211,188,255},{172,218,84,255},{255,171,65,255},{255,110,83,255},{255,91,139,255}};
+    int offset=std::clamp(midi-24,0,83),i=offset/12,t=offset%12;
+    Ink c=anchors[i];
+    for(int j=0;j<3;++j)c[j]=uint8_t((c[j]*(12-t)+anchors[i+1][j]*t+6)/12);
+    return c;
+}
 struct Window {
     double start,now;
     explicit Window(double t):start(std::floor(t/3.2)*3.2-.28),now(t) {}
@@ -445,8 +454,12 @@ struct Drawing {
                                 oval(x+9,y+(pos%2==0?4:0),1.8f,1.8f,print);
                             bool active=n->start<=now && now<n->end;
                             z=5;
-                            if(active)oval(x,y,9,7.4f,accent(n->side));
-                            z=6;glyph(c.len>=16?0xE0A2:c.len>=8?0xE0A3:0xE0A4,x-(c.len>=16?8.4f:5.9f),y,.04f,print);
+                            auto hue=registerInk(n->midi);
+                            if(active)oval(x,y,9,7.4f,hue);
+                            else {
+                                for(int channel=0;channel<3;channel++)hue[channel]=uint8_t(hue[channel]*.53f);
+                            }
+                            z=6;glyph(c.len>=16?0xE0A2:c.len>=8?0xE0A3:0xE0A4,x-(c.len>=16?8.4f:5.9f),y,.04f,active?print:hue);
                             if(n->finger && lane<3 && n->start>=bar.start-.003){
                                 float fy=staffId?std::max(83.f,std::max(c.hi,beam)+14):std::min(-73.f,std::min(c.lo,beam)-13);
                                 digit(n->finger,c.x,std::clamp(fy+(staffId?1:-1)*lane*12,-118.f,116.f),9.6f,print);
@@ -532,7 +545,13 @@ struct Drawing {
             link[3]=uint8_t(cues.intensity*(i?145:230)*std::min(1.f,(runway-y)/80));
             int prev=-1;
             for(int k=28;k<=100;++k)if(a.keys[k]){
-                if(prev>=0)line(keyX(prev),y,keyX(k),y,i?1.6f:2.6f,link);
+                if(prev>=0){
+                    auto l=registerInk(prev),r=registerInk(k);
+                    l[3]=r[3]=link[3];
+                    float center=(keyX(prev)+keyX(k))*.5f;
+                    line(keyX(prev),y,center,y,i?1.6f:2.6f,l);
+                    line(center,y,keyX(k),y,i?1.6f:2.6f,r);
+                }
                 prev=k;
             }
         }
@@ -565,7 +584,7 @@ struct Drawing {
             if(h<.5f) continue;
             bool black=sharp(n.midi);
             float w=black?11.f:17.f;
-            Ink c=n.side==0?Ink{237,28,112,251}:n.side==1?Ink{0,130,244,251}:accent(n.side);
+            Ink c=registerInk(n.midi);
             if(!lit[n.midi] && lo<107) {
                 lit.set(n.midi);
                 hand[n.midi]=c;
