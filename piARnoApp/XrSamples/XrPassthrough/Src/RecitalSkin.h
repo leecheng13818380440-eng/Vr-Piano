@@ -164,8 +164,11 @@ public:
         }
         // Same topology and fingertip landmarks as BakeContacts.py. Restrict
         // the falloff to the labelled finger so a crossing cannot light its neighbour.
-        const V tint=side==0 ? V{248,173,204} : V{119,192,252};
-        const V accent=side==0 ? V{255,40,121}:V{0,105,255};
+        const bool contrast=palmOpacity>=0&&tipOpacity>=0;
+        const V tint=contrast ? (side==0 ? V{239,92,155}:V{40,133,243})
+                              : (side==0 ? V{248,173,204}:V{119,192,252});
+        const V accent=contrast ? (side==0 ? V{248,12,88}:V{0,68,237})
+                                : (side==0 ? V{255,40,121}:V{0,105,255});
         const V light=V{-.46f,.83f,-.31f}.Normalized();
         for(size_t i=0;i<count;++i) {
             const auto& v=positions[i];
@@ -199,7 +202,7 @@ public:
                 float color=body+(accent[j]*(.82f+.18f*diffuse)-body)*pigment+shine;
                 mesh.colors.push_back(uint8_t(std::clamp(color,0.f,255.f)));
             }
-            if(palmOpacity>=0&&tipOpacity>=0){
+            if(contrast){
                 // Split by anatomical position, independently of which finger is active.
                 float pad=0;
                 if(digit){
@@ -207,9 +210,9 @@ public:
                     float u=std::clamp((.000625f-d)/.000525f,0.f,1.f);
                     pad=u*u*(3-2*u);
                 }
-                float body=guide ? (digit?.15f:.06f)+.77f*rim+.08f*level
+                float body=guide ? (digit?.34f:.23f)+.61f*rim+.16f*level
                                  : (digit?.72f:.57f)+.28f*rim;
-                float end=guide ? .08f+.12f*rim+.80f*level : .52f+.18f*rim+.30f*level;
+                float end=guide ? .25f+.18f*rim+.75f*level : .52f+.18f*rim+.30f*level;
                 float opacity=palmOpacity*body*(1-pad)+tipOpacity*end*pad;
                 mesh.colors.push_back(uint8_t(255.f*std::clamp(opacity*fade,0.f,1.f)));
                 continue;

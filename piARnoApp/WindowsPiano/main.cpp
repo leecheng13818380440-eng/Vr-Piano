@@ -409,8 +409,8 @@ void keyGlow(int k,Ink ink){
  const float r=black?6.5f:(k<100&&sharp(k+1)?4.9f:11.3f);
  const float center=x+(r-l)*.5f;
  auto fade=[&](float ratio){Ink c=ink;c[3]=BYTE(ink[3]*ratio);return c;};
- const auto knee=fade(.62f),end=fade(.11f);
- const auto shoulder=fade(.62f-.51f*(86/depth-.15f)/.85f);
+ const auto knee=fade(.84f),end=fade(.48f);
+ const auto shoulder=fade(.84f-.36f*(86/depth-.15f)/.85f);
  draw.fadeStrip(center,-depth*.15f,l+r,0,knee,ink);
  draw.fadeStrip(center,-86,l+r,-depth*.15f,shoulder,knee);
  if(!black)draw.fadeStrip(x,-depth,22.6f,-86,end,shoulder);
@@ -418,7 +418,7 @@ void keyGlow(int k,Ink ink){
  // A soft center and a thin rim keep the key texture visible.
  draw.fadeStrip(center,-depth*.52f,(l+r)*.68f,-2,fade(0),fade(.32f));
  draw.fadeStrip(center,-depth*.26f,(l+r)*.32f,-1,fade(0),fade(.26f));
- draw.box(black?center:x,-depth+1,black?11.f:20.f,1.3f,fade(.19f));
+ draw.box(black?center:x,-depth+1.4f,black?11.f:20.f,2.8f,fade(.86f));
 }
 void render(){
  RECT r;GetClientRect(view,&r);if(!r.right||!r.bottom)return;
@@ -510,7 +510,12 @@ void render(){
     else for(int q=0;q<3;q++)col[q]=BYTE((col[q]+(b?25:228))/2);
    }
   }
-  if(live)col[3]=min(col[3],BYTE(b?172:142));
+  if(live){
+   col[3]=min(col[3],BYTE(b?208:198));
+   // Saturate the target on bright ivory without changing the waterfall.
+   if(!b&&col[2]>col[0]&&col[2]>col[1])col={12,118,250,col[3]};
+   else if(!b&&col[0]>col[2]&&col[2]>col[1])col={242,28,111,col[3]};
+  }
   if(hits[k])col={82,235,173,BYTE(live?72:255)};
   float amount=lights[k].intensity(lightTime);
   if(held[k]||amount>.01f){
