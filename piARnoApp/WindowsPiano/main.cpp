@@ -134,7 +134,9 @@ struct Song {
   timeline.capture(clip);timeline.meter(clip.sixteenths);clip.paused=true;
   return true;
  }
- void hands(HandSurface& out,bool guide,const array<unsigned,2>* remaining){
+ array<int,10> tipVertex{};
+ void hands(HandSurface& out,bool guide,const array<unsigned,2>* remaining,bool demo){
+  tipVertex.fill(-1);
   out.clear();auto& f=clip.frames[clip.index()];
   double sample=session.sourceFrames.empty()?clip.cursor:session.sourceTime(clip.cursor);
   for(int h=0;h<2;h++)if(!part||part==h+1){
@@ -142,9 +144,13 @@ struct Song {
    if(remaining&&!(*remaining)[h])continue;
    unsigned pressed=remaining?(*remaining)[h]:f.mask[h];
    auto approach=clip.fingerLight(h,remaining!=nullptr);
-   if(mesh||f.hand[h][1].LengthSq()>.000001f)
-    skin.draw(out,h,mesh?sample/stride:0,OVR::Matrix4f::Identity(),eye,pressed,approach,
-              mesh?nullptr:f.hand[h].data(),guide,opacity.palm*.01f,opacity.tip*.01f);
+   int first=int(out.vertices.size()/3);
+   if((mesh||f.hand[h][1].LengthSq()>.000001f)&&
+      skin.draw(out,h,mesh?sample/stride:0,OVR::Matrix4f::Identity(),eye,pressed,approach,
+              mesh?nullptr:f.hand[h].data(),guide,opacity.palm*.01f,opacity.tip*.01f,demo)&&demo){
+    for(int d=0;d<5;++d)if(pressed&(1u<<d))
+     tipVertex[h*5+d]=first+RecitalSkin::fingertip(d);
+   }
   }
  }
 };
@@ -550,7 +556,7 @@ void render(){
   array<unsigned,2> pending{};
   bool waiting=guide&&follow&&(j.waiting(c.cursor)||j.done());
   if(waiting)pending=pendingFingers(focused?current:prompt(0),j.missing());
-  song->hands(hands,guide,waiting?&pending:nullptr);
+  song->hands(hands,guide,waiting?&pending:nullptr,!follow);
 
   // Project the piano plane, with elevation visible and only the nearest skin blended.
   glLoadIdentity();glTranslatef(0,-68,0);glScalef(1000,1000,1000);
@@ -597,6 +603,18 @@ void render(){
  if(!focused||c.paused)for(int k=36;k<=96;k+=12){
   float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
   text(x,base+(bottom-base)*.49f,wide(pitch(k)),13,live?white:0x36516d);
+ }
+ // Project the actual mesh tips with the same 72-degree rotation as the hand.
+ if(!follow&&ghostMode()!=Ghost::Off&&opacity.tip){
+  const float alpha=opacity.tip*.01f;
+  for(int d=0;d<10;++d)if(song->tipVertex[d]>=0){
+   const auto* v=hands.vertices.data()+3*song->tipVertex[d];
+   float x=W*.5f+(1000*v[0]-mid)*W/(lane(100)-lane(28)+46);
+   float y=base+(68+1000*(.9510565f*v[2]-.309017f*v[1]))*(bottom-base)/250;
+   box(x-10,y-10,20,20,10,ground,alpha);
+   box(x-8.5f,y-8.5f,17,17,8.5f,0xffdb57,alpha);
+   text(x,y,to_wstring(d%5+1),14,ground,.5f,18,alpha);
+  }
  }
  // Render after the hands and labels, even when paused or reading the score.
  for(int k=28;k<=100;k++)if(held[k]){
@@ -1018,6 +1036,18 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
      log<<"groups "<<song->judge.count()<<" ";
      for(int p:{1,2})if(song->selectPart(p))log<<"part "<<p<<" groups "<<song->judge.count()<<" ";
     }
+    if(row.id>=4000){
+     song->selectPart(0);song->clip.cursor=song->judge.stop();
+     follow=false;sheet=true;captureTest=true;render();
+     auto& frame=song->clip.frames[song->clip.index()];
+     for(int d=0;d<10;++d){
+      int v=song->tipVertex[d];
+      if((v>=0)!=bool(frame.mask[d/5]&(1u<<(d%5))))throw runtime_error("demo finger mask");
+      if(v>=0&&(hands.colors.at(4*v)<240||hands.colors.at(4*v+2)>30))throw runtime_error("demo fingertip color");
+     }
+     fs::copy_file(root/"PianoNative.ppm",root/"DemoTips.ppm",fs::copy_options::overwrite_existing);
+     follow=true;sheet=false;
+    }
     total+=song->mesh;log<<"ok\n";
    }
    song=make_unique<Song>();song->load(0);auto& j=song->judge;auto& c=song->clip;
@@ -1041,7 +1071,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   if(wcsstr(cmd,L"--preview"))seek(240);
   if(wcsstr(cmd,L"--practice")&&!localScores.empty()){
    for(int i=0;i<int(menu.size());++i)if(menu[i].id==4000){
-    loadChoice(i);follow=true;jumpGroup(0);break;
+    loadChoice(i);follow=!wcsstr(cmd,L"--demo");jumpGroup(0);break;
    }
   }else if(wcsstr(cmd,L"--chord")){follow=true;song->judge.seekPractice(song->clip,53);}
   else if(wcsstr(cmd,L"--focus")){follow=true;seek(0);song->clip.cursor=song->judge.stop();}

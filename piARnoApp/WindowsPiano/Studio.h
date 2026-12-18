@@ -10,8 +10,8 @@ vector<Hit> buttons;
 int hovered=0,pressed=0;
 float fraction=0;
 void color(Color c,float a=1){glColor4ub(c>>16,c>>8,c,BYTE(255*a));}
-void box(float x,float y,float w,float h,float radius,Color c){
- color(c);glBegin(GL_TRIANGLE_FAN);
+void box(float x,float y,float w,float h,float radius,Color c,float alpha=1){
+ color(c,alpha);glBegin(GL_TRIANGLE_FAN);
  for(int k=0;k<4;k++)for(int j=0;j<=8;j++){
   float a=(k+j/8.f)*1.57079633f;
   glVertex2f(x+(k==0||k==3?w-radius:radius)+radius*cosf(a),y+(k<2?h-radius:radius)+radius*sinf(a));
@@ -20,7 +20,7 @@ void box(float x,float y,float w,float h,float radius,Color c){
 }
 struct Texture{GLuint id;int w,h;};
 map<pair<int,wstring>,Texture> cache;
-void text(float x,float y,const wstring& s,float size,Color c=white,float align=.5f,float limit=2000){
+void text(float x,float y,const wstring& s,float size,Color c=white,float align=.5f,float limit=2000,float opacity=1){
  if(s.empty())return;
  int px=max(18,int(size*unit*1.6f));
  if(cache.size()>400){for(auto& e:cache)glDeleteTextures(1,&e.second.id);cache.clear();}
@@ -40,7 +40,7 @@ void text(float x,float y,const wstring& s,float size,Color c=white,float align=
   SelectObject(mem,prev);SelectObject(mem,old);DeleteObject(bitmap);DeleteObject(font);DeleteDC(mem);
  }
  float f=min(size/px,limit/tx.w),w=tx.w*f,h=tx.h*f;x-=align*w;y-=h/2;
- glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,tx.id);color(c);glBegin(GL_QUADS);
+ glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,tx.id);color(c,opacity);glBegin(GL_QUADS);
  glTexCoord2f(0,0);glVertex2f(x,y);glTexCoord2f(1,0);glVertex2f(x+w,y);
  glTexCoord2f(1,1);glVertex2f(x+w,y+h);glTexCoord2f(0,1);glVertex2f(x,y+h);
  glEnd();glDisable(GL_TEXTURE_2D);
