@@ -65,14 +65,35 @@ function facingGrid(plane,gray){
    coords.push(...project((k+d)/43,row/12));
   }
  }
- return coords.every(Number.isFinite)?coords:null;
+ return coords.every(Number.isFinite)&&validPianoPattern(coords,gray)?coords:null;
+}
+
+// Validate the rectified image independently of the fitted landmarks.
+// A match one octave off can still fit 20+ black keys perfectly.
+function validPianoPattern(grid,gray){
+ // Allow only a narrow clipped margin. An octave shift would consume seven keys.
+ if([0,7].some(r=>grid[88*r]<-.07||grid[88*r+86]>1.07))return false;
+ const light=k=>{
+  const samples=[];
+  for(let row=2;row<=6;row++){
+   const i=2*(44*row+k),x=Math.round(640*grid[i]),y=Math.round(360*grid[i+1]);
+   if(x>=0&&x<640&&y>=0&&y<360)samples.push(gray[640*y+x]);
+  }
+  return samples.length>=4?samples.sort((a,b)=>a-b)[2]:NaN;
+ };
+ const levels=Array.from({length:44},(_,k)=>light(k));
+ const gaps=[5,8,12,15,19,22,26,29,33,36,40];
+ const clear=gaps.filter(k=>levels[k]-Math.max(levels[k-1],levels[k+1])>32);
+ // The last two accidentals must both be dark relative to the E7 white face.
+ if(!(levels[40]-Math.max(levels[41],levels[42])>32)||!clear.includes(40))return false;
+ return clear.length>=7&&clear.filter(k=>k<=19).length>=2&&clear.filter(k=>k>=29).length>=3;
 }
 
 
 const frame=require('node:fs').readFileSync(0);
 if(frame.length!==640*360)process.exit(2);
 for(let i=0;i<3;i++){
- const plane=findFacingKeyboard(new Uint8Array(frame),640,360,i);
+ const plane=findFacingKeyboard(new Uint8Array(frame),640,360,i,true);
  if(!plane)continue;
  const coords=facingGrid(plane,frame);
  if(coords){

@@ -1,6 +1,6 @@
 // Detect the repeating 2+3 black-key pattern. Coordinates are relative to the
 // selected white keys, independent of the number of off-screen octaves.
-function findKeyboard(gray,w,h,low,high,expectedX=.5,facing=false,contrastLevel=.31){
+function findKeyboard(gray,w,h,low,high,expectedX=.5,facing=false,contrastLevel=.31,verifyEnds=false){
  const count=whites.indexOf(high)-whites.indexOf(low)+1;
  const pattern=notes.filter(n=>n>low&&n<high&&black(n)).map(n=>center(n)-whites.indexOf(low));
  // At the oblique angle, the outer black keys merge into the case.
@@ -28,20 +28,23 @@ function findKeyboard(gray,w,h,low,high,expectedX=.5,facing=false,contrastLevel=
   // banks, retaining absolute indices instead of closing the occluded gap.
   if(facing&&runs.length>=18){
    let best=null;
-   for(const a of runs.slice(0,7))for(const b of runs.slice(-7))for(const bend of [0,.25,-.25,.5,-.5,.75,-.75,1,-1]){
-    const gap=(b.x-a.x)/(pattern.at(-1)-pattern[0]);
-    if(gap*count<w*.54||gap*count>w*1.08||a.x-pattern[0]*gap<-.08*w||
+   // A covered low C#/D# pair leaves the following F# as the first anchor.
+   const starts=verifyEnds?[pattern[0],pattern[2]]:[pattern[0]];
+   for(const startU of starts)for(const a of runs.slice(0,7))for(const b of runs.slice(-7))for(const bend of [0,.25,-.25,.5,-.5,.75,-.75,1,-1]){
+    const gap=(b.x-a.x)/(pattern.at(-1)-startU);
+    if(gap*count<w*.54||gap*count>w*1.08||a.x-startU*gap<-.08*w||
        b.x+(count-pattern.at(-1))*gap>1.08*w)continue;
     const row=[];
     let residual=0,j=0;
     for(const u of pattern){
-     const t=(u-pattern[0])/(pattern.at(-1)-pattern[0]);
-     const goal=a.x+(u-pattern[0]+4*t*(1-t)*bend)*gap;
+     const t=(u-startU)/(pattern.at(-1)-startU);
+     const goal=a.x+(u-startU+4*t*(1-t)*bend)*gap;
      while(j+1<runs.length&&runs[j].x<goal-gap*.32)j++;
      const r=runs[j],err=Math.abs(r.x-goal)/gap;
      if(err>.32||r.size<gap*.29||r.size>gap*.96)continue;
      residual+=err;row.push({...r,u});
     }
+    if(verifyEnds&&row.at(-1)?.u<36)continue;
     if(row.length<18||row.filter(p=>p.u<17).length<6||row.filter(p=>p.u>26).length<6)continue;
     const cost=.22+residual/row.length+(pattern.length-row.length)*.045+Math.abs((a.x+b.x)/2/w-.5)*.4;
     if(!best||cost<best.cost)best={row,y,threshold,gap,cost};
@@ -89,6 +92,7 @@ function findKeyboard(gray,w,h,low,high,expectedX=.5,facing=false,contrastLevel=
   }
   const top=fit(lines,p=>p.top),tip=fit(lines,p=>p.tip);
   const consistent=lines.filter(p=>Math.abs(p.top-top(p.u))<gap*.34&&Math.abs(p.tip-tip(p.u))<gap*.34);
+  if(verifyEnds&&consistent.at(-1)?.u<36)continue;
   if(consistent.length<(facing?18:pattern.length*.75))continue;
   const front=[];
   for(const p of consistent){
@@ -299,7 +303,7 @@ function followRange(gray,w,h,ref,pose,lo,hi,attempt=0){
 
 // A tilted keyboard can have no horizontal scan line crossing every octave.
 // Shear only the detection buffer, then return all landmarks in camera space.
-function findFacingKeyboard(gray,w,h,pass=0){
+function findFacingKeyboard(gray,w,h,pass=0,verifyEnds=false){
  for(const slope of [0,-.045,.045,-.09,.09,-.18,.18,-.27,.27]){
   let pixels=gray;
   if(slope){
@@ -310,7 +314,7 @@ function findFacingKeyboard(gray,w,h,pass=0){
     for(let i=start*w+x;i<end*w;i+=w)pixels[i]=gray[i+offset*w];
    }
   }
-  const plane=findKeyboard(pixels,w,h,28,100,.5,true,[.31,.42,.24][pass]);
+  const plane=findKeyboard(pixels,w,h,28,100,.5,true,[.31,.42,.24][pass],verifyEnds);
   if(!plane)continue;
   // Facing the player, the near (black-key root) edge must be wider.
   if(plane[1][0]-plane[0][0] <= plane[2][0]-plane[3][0])continue;

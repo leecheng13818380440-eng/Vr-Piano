@@ -21,6 +21,15 @@ struct Camera {
  UINT w=0,h=0;
  GLuint tex=0;
  bool dirty=false;
+ static bool consistent(const Grid& a,const Grid& b){
+  // Compare projected key centers at the roots, tips and white front.
+  int close=0;
+  for(int row:{0,7,12})for(int k=1;k<=42;k++){
+   int i=2*(44*row+k);
+   if(abs(a[i]-b[i])*640<3.2f&&abs(a[i+1]-b[i+1])*360<3.5f)++close;
+  }
+  return close>=112;
+ }
  bool detect(const vector<unsigned char>& gray){
   SECURITY_ATTRIBUTES sa{sizeof(sa),nullptr,TRUE};
   HANDLE in=nullptr,out=nullptr,writer=nullptr,reader=nullptr;
@@ -76,7 +85,7 @@ struct Camera {
   UINT width,height;check(MFGetAttributeSize(fmt.Get(),MF_MT_FRAME_SIZE,&width,&height));
   if(width>4096||height>2160||width<640||height<360)throw runtime_error("size");
   vector<unsigned char> rgb(width*height*4),gray(640*360);
-  int frames=0;
+  int frames=0;Grid previous{};bool pending=false;
   while(!stop){
    DWORD flags=0;ComPtr<IMFSample> sample;
    check(rd->ReadSample(video,0,nullptr,&flags,nullptr,&sample));
@@ -101,7 +110,12 @@ struct Camera {
      auto q=rgb.data()+4*((height-1-j*height/360)*width+width-1-i*width/640);
      gray[j*640+i]=(q[0]+2*q[1]+q[2])/4;
     }
-    if(detect(gray))state=3;
+    if(!detect(gray))pending=false;
+    else if(pending&&consistent(previous,grid)){
+     pending=false;state=3;
+    }else{
+     previous=grid;pending=true;
+    }
    }
    lock_guard<mutex> guard(lock);w=width;h=height;pixels=rgb;dirty=true;
   }

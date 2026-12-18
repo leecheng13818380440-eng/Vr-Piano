@@ -73,6 +73,7 @@ void controls(){
  tab(20,W/2-94,38,92,L"示范",!follow);tab(21,W/2+2,38,92,L"跟练",follow);
  if(follow&&!sheet)button(13,W/2+112,38,106,focusMode?L"精简提示":L"完整提示");
  if(follow)button(14,W/2-218,38,106,level==Difficulty::Beginner?L"入门  ↻":level==Difficulty::Normal?L"普通  ↻":L"严格  ↻");
+ if(camera.state==3)button(19,W-484,38,110,L"重新定位");
  if(midi){
   buttons.push_back({10,W-298,18,138,40});
   box(W-284,34,8,8,4,green);text(W-267,38,L"MIDI 已连接",15,hovered==10?white:muted,0);
@@ -108,7 +109,7 @@ void controls(){
  text(W-249,y,L"速度",16,muted);button(5,W-210,y,44,L"−");text(W-118,y,to_wstring(speed)+L"%",18);button(6,W-68,y,44,L"+");
  box(0,H-162,W,50,0,0x0c1a2c);
  wstring msg;
- if(camera.state==1||camera.state==2)msg=L"定位中 · 请露出键盘两端和前沿";
+ if(camera.state==1||camera.state==2)msg=L"校准中 · 请露出两端黑键和白键前沿";
  else if(camera.state==4)msg=L"相机未连接 · 请关闭其他相机窗口后重试";
  else if(follow){
   msg=L"第 "+to_wstring(min(j.completed()+1,j.count()))+L" / "+to_wstring(j.count())+L" 组";
@@ -122,8 +123,9 @@ void controls(){
     line+=wide(pitch(k));
    }
    wstring verb=j.retryChord()?L"松手重弹":!j.waiting(c.cursor)?L"准备":p.keys.count()>1?L"同时按":L"请按";
-   if(!j.retryChord()&&j.waiting(c.cursor)&&j.target().count()>1&&level==Difficulty::Beginner)
+   if(!c.paused&&!j.retryChord()&&j.waiting(c.cursor)&&j.target().count()>1&&level==Difficulty::Beginner)
     verb=p.keys==j.target()?L"可逐个按":L"还差 "+to_wstring(p.keys.count())+L" 音";
+   if(c.paused)verb=L"已暂停";
    if(focusMode&&!sheet){
     bool hands[2]={};
     for(int k=28;k<=100;k++)if(j.target()[k])hands[p.side[k]]=true;

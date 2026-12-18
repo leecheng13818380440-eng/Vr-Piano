@@ -598,6 +598,7 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
     song->judge.difficulty=level;song->judge.resetInput();events.clear();break;
    case 13:focusMode=!focusMode;break;
    case 10:connect();break;
+   case 19:if(camera.state==3)camera.state=2;break;
    case 15:if(camera.state&&camera.state!=4){camera.shutdown();}else{camera.start();}break;
    case 11:loadChoice((selection+1)%menu.size());break;
   }
@@ -635,6 +636,9 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    if(fs::exists(root/"sleeve.raw")){
     vector<unsigned char> gray(640*360);ifstream input(root/"sleeve.raw",ios::binary);
     if(!input.read((char*)gray.data(),gray.size())||!camera.detect(gray))throw runtime_error("detector");
+    auto moved=camera.grid;
+    for(size_t i=0;i<moved.size();i+=2)moved[i]+=.014f;
+    if(!Camera::consistent(camera.grid,camera.grid)||Camera::consistent(camera.grid,moved))throw runtime_error("camera consensus");
     log<<"camera fixture OK"<<endl;
    }
    captureTest=true;song->clip.cursor=240;render();
