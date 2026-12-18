@@ -1,5 +1,6 @@
 """Build an offline Edge app from locally licensed performance data."""
 import base64
+import json
 from pathlib import Path
 import sys
 root=Path(__file__).resolve().parent
@@ -12,6 +13,10 @@ read=lambda p:p.read_text(encoding='utf-8-sig')
 html=read(root/'index.html')
 for tag,name in [('CORE','core.js'),('CHEST','chest.js'),('KEYS','keyboard.js'),('APP','app.js')]:
     html=html.replace('/*'+tag+'*/',read(root/name))
+preset=Path(sys.argv[1])/'front-geometry.json'
+if preset.is_file():
+    geometry=json.loads(preset.read_text(encoding='utf-8'))
+    html=html.replace('/*FRONT_GEOMETRY*/null',json.dumps(geometry,allow_nan=False).replace('<',r'<'))
 html=html.replace('/*DATA*/',encode(clip)).replace('/*PCM*/',encode((assets/'grand.pcm').read_bytes()))
 import html as escape
 notice='\n'.join(read(assets/name) for name in ['Piano-NOTICE.txt','FurElise-NOTICE.txt'])

@@ -1,6 +1,6 @@
 // Detect the repeating 2+3 black-key pattern. Coordinates are relative to the
 // selected white keys, independent of the number of off-screen octaves.
-function findKeyboard(gray,w,h,low,high,expectedX=.5,facing=false){
+function findKeyboard(gray,w,h,low,high,expectedX=.5,facing=false,contrastLevel=.31){
  const count=whites.indexOf(high)-whites.indexOf(low)+1;
  const pattern=notes.filter(n=>n>low&&n<high&&black(n)).map(n=>center(n)-whites.indexOf(low));
  // At the oblique angle, the outer black keys merge into the case.
@@ -17,7 +17,7 @@ function findKeyboard(gray,w,h,low,high,expectedX=.5,facing=false){
   samples.sort((a,b)=>a-b);
   const dark=samples[Math.floor(samples.length*(facing?.3:.18))],bright=samples[Math.floor(samples.length*.8)];
   if(bright-dark<42)continue;
-  const threshold=dark+(bright-dark)*(facing?.31:.48);
+  const threshold=dark+(bright-dark)*(facing?contrastLevel:.48);
   const runs=[];
   for(let x=0;x<w;){
    if(pixel(x,y)>threshold){x++;continue}
@@ -269,4 +269,30 @@ function followRange(gray,w,h,ref,pose,lo,hi,attempt=0){
  }
  if(good<4||good<shared*.8)return null;
  return {plane:next,lo:whites[a],hi:whites[b-1]};
+}
+
+
+// A tilted keyboard can have no horizontal scan line crossing every octave.
+// Shear only the detection buffer, then return all landmarks in camera space.
+function findFacingKeyboard(gray,w,h,pass=0){
+ for(const slope of [0,-.09,.09,-.18,.18,-.27,.27]){
+  let pixels=gray;
+  if(slope){
+   pixels=new Uint8Array(gray.length);
+   for(let x=0;x<w;x++){
+    const offset=Math.round((x-w/2)*slope);
+    const start=Math.max(0,-offset),end=Math.min(h,h-offset);
+    for(let i=start*w+x;i<end*w;i+=w)pixels[i]=gray[i+offset*w];
+   }
+  }
+  const plane=findKeyboard(pixels,w,h,28,100,.5,true,[.31,.42,.24][pass]);
+  if(!plane)continue;
+  // Facing the player, the near (black-key root) edge must be wider.
+  if(plane[1][0]-plane[0][0] <= plane[2][0]-plane[3][0])continue;
+  function restore(q){q[1]+=(q[0]-.5)*slope*w/h}
+  plane.forEach(restore);
+  for(const key of plane.keys.values()){restore(key.rear);restore(key.tip)}
+  if(plane.every(([x,y])=>y>=0&&y<=1)&&valid(plane))return plane;
+ }
+ return null;
 }

@@ -86,10 +86,23 @@ function recheck(t,gray,stable){
  $('accuracy').textContent='已自动纠偏 '+(++corrections)+' 次 · 等待复测';
 }
 let rotated=false, strikes=0, loopingUntil=0;
+const savedFront=/*FRONT_GEOMETRY*/null;
+let fromPhoto=false;
+$('preset').onclick=()=>{
+ if(!front()||!stream||!savedFront)return;
+ setPlay(false);resetTrack();
+ const plane=savedFront.points.map(p=>p.slice());
+ plane.keys=new Map(savedFront.keys);plane.seams=savedFront.seams;
+ reference=corners=plane;verified=true;fromPhoto=true;
+ mapPlane();refresh();status('截图机位 · 请弹中央 C 和两端核对，镜头动过请重新识别',true);
+ showRange();
+};
 function refresh(){
+ $('preset').hidden=!front()||!stream||!savedFront;
+ if(frontLaunch)document.title='piARno · 正面对拍'+(!front()?'':!stream?' · 等待相机':fromPhoto?' · 截图机位待核对':corners?' · 73 键已定位':' · 正在找琴键');
  for(const [id,on,label] of [
   ['camState',!!stream,stream?simulated?'1　模拟画面':'1　'+(stream.getVideoTracks()[0]?.label||'取景')+'　'+video.videoWidth+' × '+video.videoHeight:'1　摄像头未开启'],
-  ['planeState',!!corners,corners?'2　已对齐':stream?'2　自动识别中':'2　虚拟键盘'],
+  ['planeState',!!corners,fromPhoto?'2　截图机位待核对':corners?'2　已对齐':stream?'2　自动识别中':'2　虚拟键盘'],
   ['portState',!!port,port?'3　'+port.name:'3　等待钢琴']]){
    $(id).textContent=label;$(id).classList.toggle('ok',on);
  }
@@ -240,6 +253,7 @@ function capture(){
  return gray;
 }
 function resetTrack(){
+ fromPhoto=false;
  endAudit();clearReading();corrections=0;
  windowNotes=[48,72];nextPan=0;panAttempt=0;needsCenter=false;
  reference=null;tracker=null;verified=false;candidate=null;shift=0;lastVideo=-1;checkAt=0;
@@ -258,13 +272,14 @@ function scan(t){
   if(plane){lo=28;hi=100}
   else if(needsCenter){candidate=null;return}
  }
- plane??=findKeyboard(gray,sample.width,sample.height,lo,hi,.5,front());
+ plane??=front()?findFacingKeyboard(gray,sample.width,sample.height,Math.floor(t/900)%3):findKeyboard(gray,sample.width,sample.height,lo,hi);
  candidate=plane;
  if(!plane||!prev||plane.some(([x,y],i)=>Math.hypot(x-prev[i][0],y-prev[i][1])>.04))return;
- const next=new Chest(gray,sample.width,sample.height,plane,whites.indexOf(hi)-whites.indexOf(lo)+1);
+ const next=front()?null:new Chest(gray,sample.width,sample.height,plane,whites.indexOf(hi)-whites.indexOf(lo)+1);
  if(!front()&&next.quality(gray,next.origin)<4)return;
  if(autoRange()){windowNotes=[lo,hi];shift=0;needsCenter=false}
- next.lastGood=t;reference=plane;tracker=chest()?next:null;verified=true;corners=plane;candidate=null;
+ if(next)next.lastGood=t;
+ reference=plane;tracker=chest()?next:null;verified=true;corners=plane;candidate=null;
  mapPlane();refresh();logTracking('定位');status(front()?'正面对拍已锁定 · 移动镜头后请重新识别':'已识别 · 请核对中央 C');
  showRange();
 }
@@ -642,7 +657,10 @@ function draw(i){
  const lit=new Map(active.map(n=>[finger(n,i),n]));
  $('message').textContent=waitingUSB&&!stream&&!playing?'等待 icspring camera · 请检查 USB 连接':loopingUntil?'准备再弹一次':stream&&!corners?(needsCenter?'追踪中断 · 对准中央 C 后点「已回中央 C」':autoRange()?'中央 C 放在画面中间 · 露出两侧琴键和前沿':'自动识别中 · 请移开双手，露出琴键前沿'):frame>=last?'本轮完成':wait?'请弹　'+active.map(pitch).join('  +  '):practice?'下一组　'+(target?.keys||[]).map(pitch).join('  +  '):active.length?active.map(pitch).join('　'):'月光　·　真人示范';
  $('score').textContent=practice?'完成 '+correct+' 组　错键 '+misses+' 次':'';
- if(stream&&!corners)return;
+ if(stream&&!corners){
+  if(front())$('message').textContent='尚未锁定 · 暂停弹奏，露出黑键和白键前沿';
+  return;
+ }
  if(tracker&&!verified){$('message').textContent='定位中 · 暂时隐藏提示';return}
  const [lo,hi]=bounds();
  const upcoming=groups[practice?group:indexAt(frame)];
@@ -656,6 +674,14 @@ function draw(i){
   ctx.rect(0,0,w,h);
  }else ctx.rect(rect.x,rect.y,rect.W,rect.H);
  ctx.clip();
+ if(front()&&corners&&!playing&&!audit){
+  for(const n of [28,36,48,60,72,84,96,100]){
+   const [x,y]=notePoint(n,0);
+   const color=n===60?'#61ffcf':'#d3edff';
+   path([[x,y-8],[x,y+5]],null,color,2);
+   text(n===60?'中央 C4':pitch(n),[x,y-19],color,Math.max(11,Math.min(16,scale*.58)));
+  }
+ }
  const preview=!audit&&!loopingUntil&&$('falls').checked?waterfall():null;
  const pt=(x,y)=>project(x/43,y);
  for(const n of [...whites,...notes.filter(black)]){

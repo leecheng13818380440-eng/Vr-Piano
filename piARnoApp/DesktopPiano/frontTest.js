@@ -1,4 +1,4 @@
-// Local fixture: 2494x1512 front camera screenshot, never committed.
+// Local fixture: front camera screenshot, never committed.
 const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert');
 (async()=>{
  const b=await chromium.launch({channel:'msedge',headless:true});
@@ -12,11 +12,19 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
  m.getUserMedia=async()=>{
  const c=document.createElement('canvas');c.width=1280;c.height=720;const g=c.getContext('2d');
  const img=await createImageBitmap(new Blob([Uint8Array.from(atob(src.split(",")[1]),s=>s.charCodeAt(0))],{type:"image/png"}));
- setInterval(()=>{g.drawImage(img,124,18,2114,1190,0,0,1280,720);if(window.cover)g.fillRect(300,380,700,240)},70);
+ const tilted=img.width===2742;
+ if(tilted){c.width=1920;c.height=1080;g.setTransform(-1,0,0,-1,c.width,c.height)}
+ setInterval(()=>{g.drawImage(img,...(tilted?[245,239]:[124,18]),2114,1190,0,0,c.width,c.height);if(window.cover)g.fillRect(300,380,700,240)},70);
  const s=c.captureStream(15);Object.defineProperty(s.getVideoTracks()[0],'label',{value:'icspring camera (2993:0858)'});return s};
  },'data:image/png;base64,'+fs.readFileSync(process.argv[2]).toString('base64'));
  await p.goto('http://127.0.0.1:18473/#front');
  await p.waitForFunction(()=>!!corners,null,{timeout:7500});
+ if(process.env.SAVE_FRONT_GEOMETRY){
+  const geometry=await p.evaluate(()=>({points:Array.from(corners),keys:[...reference.keys],seams:reference.seams}));
+  fs.writeFileSync(process.env.SAVE_FRONT_GEOMETRY,JSON.stringify(geometry));
+ }
+ if(process.env.FRONT_PREVIEW)await p.locator('#stage').screenshot({path:process.env.FRONT_PREVIEW});
+ assert(await p.evaluate(()=>corners[0][1]<.45&&corners[1][0]-corners[0][0]>corners[2][0]-corners[3][0]));
  assert(await p.evaluate(()=>front()&&rotated&&reference.keys.size===30&&
   notes.every((n,i)=>!i||notePoint(n,0)[0]>notePoint(n-1,0)[0])));
  for(const width of [1320,1920]){
@@ -33,6 +41,11 @@ const {chromium}=require('playwright'),fs=require('fs'),assert=require('assert')
  }
  await p.evaluate(()=>{window.saved=corners;window.cover=true});
  await p.waitForTimeout(1100);assert(await p.evaluate(()=>saved===corners));
+ if(await p.isVisible('#preset')){
+  await p.click('#preset');
+  assert(await p.evaluate(()=>fromPhoto&&corners&&layout&&reference.keys.size===30&&$('planeState').textContent.includes('待核对')));
+  console.log('PASS preset');
+ }
  await p.selectOption('#mountMode','fixed');assert(await p.evaluate(()=>!front()&&!rotated&&!video.style.transform));
  console.log('PASS front lock, switch');
  }finally{await b.close()}
