@@ -95,7 +95,7 @@ function refresh(){
  }
  $('verify').hidden=$('sweep').hidden=!corners||simulated;
  if(!corners||!port)endAudit();
- $('rotate').hidden=!stream||simulated;$('lower').hidden=$('higher').hidden=!corners||!chest();
+ $('rotate').hidden=!stream||simulated||front();$('lower').hidden=$('higher').hidden=!corners||!chest();
  const [low,high]=bounds();
  $('rangeState').textContent=stream&&corners?pitch(low)+' – '+pitch(high)+' · '+(high-low+1)+' 键':'';
  $('align').textContent=needsCenter?'已回中央 C':'重新识别';
@@ -225,6 +225,7 @@ let windowNotes=[48,72],nextPan=0,panAttempt=0,needsCenter=false;
 const autoRange=()=>chest()&&$('span').value==='auto';
 let reference=null,layout=null;
 let tracker=null,verified=false,candidate=null,shift=0,checkAt=0,lastVideo=-1;
+const front=()=>$('mountMode').value==='front';
 const chest=()=>$('mountMode').value==='chest';
 const sample=document.createElement('canvas'),sampleCtx=sample.getContext('2d',{willReadFrequently:true});
 const bounds=()=>chest()&&stream?(autoRange()?windowNotes:$('span').value.split(',').map(Number)).map(n=>n+shift):[28,100];
@@ -243,7 +244,7 @@ function resetTrack(){
  windowNotes=[48,72];nextPan=0;panAttempt=0;needsCenter=false;
  reference=null;tracker=null;verified=false;candidate=null;shift=0;lastVideo=-1;checkAt=0;
  $('span').hidden=!chest();$('simulate').hidden=!chest();
- status(chest()?'镜头朝下，中央 C 居中，低音在左。':'固定机位 · 请拍全 73 键');
+ status(front()?'正面对拍 · 镜头朝向演奏者，露出全琴和白键前沿':chest()?'镜头朝下，中央 C 居中，低音在左。':'固定机位 · 请拍全 73 键');
 }
 function scan(t){
  if(t-checkAt<135||video.currentTime===lastVideo)return;
@@ -257,14 +258,14 @@ function scan(t){
   if(plane){lo=28;hi=100}
   else if(needsCenter){candidate=null;return}
  }
- plane??=findKeyboard(gray,sample.width,sample.height,lo,hi);
+ plane??=findKeyboard(gray,sample.width,sample.height,lo,hi,.5,front());
  candidate=plane;
  if(!plane||!prev||plane.some(([x,y],i)=>Math.hypot(x-prev[i][0],y-prev[i][1])>.04))return;
  const next=new Chest(gray,sample.width,sample.height,plane,whites.indexOf(hi)-whites.indexOf(lo)+1);
- if(next.quality(gray,next.origin)<4)return;
+ if(!front()&&next.quality(gray,next.origin)<4)return;
  if(autoRange()){windowNotes=[lo,hi];shift=0;needsCenter=false}
  next.lastGood=t;reference=plane;tracker=chest()?next:null;verified=true;corners=plane;candidate=null;
- mapPlane();refresh();logTracking('定位');status('已识别 · 请核对中央 C');
+ mapPlane();refresh();logTracking('定位');status(front()?'正面对拍已锁定 · 移动镜头后请重新识别':'已识别 · 请核对中央 C');
  showRange();
 }
 function showRange(){
@@ -293,6 +294,7 @@ function track(t){
   try{scan(t)}catch(e){candidate=null;status('正在重试 · '+e.message,true)}
   return;
  }
+ if(front())return; // fixed pose, never refit to hands
  if(!tracker){
   if(t>=nextCheck&&video.currentTime!==lastVideo){
    lastVideo=video.currentTime;
@@ -341,7 +343,19 @@ function resize(){
 }
 function mapPlane(){
  const [lo,hi]=bounds(),left=whites.indexOf(lo),count=whites.indexOf(hi)-left+1;
- const screen=(corners||fallback).map(([x,y])=>[rect.x+x*rect.W,rect.y+y*rect.H]);
+ video.style.transformOrigin='';
+ video.style.transform=rotated?'rotate(180deg)':'';
+ let screen=(corners||fallback).map(([x,y])=>[rect.x+x*rect.W,rect.y+y*rect.H]);
+ if(front()&&corners){
+  // Transform the video itself into the same plane used for MIDI and hands.
+  const W=Math.min(w*.94,h*2.95),H=W*.15,L=(w-W)/2,T=h*.46;
+  screen=[[L,T],[L+W,T],[L+W,T+H],[L,T+H]];
+  const from=projector(corners).inverse,to=projector(screen);
+  const quad=[[0,0],[w,0],[w,h],[0,h]].map(([x,y])=>
+   to(...from(1-(x-rect.x)/rect.W,1-(y-rect.y)/rect.H)));
+  video.style.transformOrigin='0 0';
+  video.style.transform=projector(quad).css(w,h,[w/2,rect.y+(1-corners[0][1])*rect.H]);
+ }
  layout=corners&&reference?keyboardProjection(reference,screen,count):null;
  const plane=projector(screen);
  project=layout?(x,y)=>layout.point(43*x-left,y):(x,y)=>plane((43*x-left)/count,y);
@@ -361,6 +375,8 @@ function stopCamera(){
  rotated=false;video.style.transform='';$('stage').style.aspectRatio='';resize();refresh();
 }
 function loadPlane(){
+ rotated=front();
+ if(!front())try{rotated=localStorage.getItem('angle-'+devices.value)==='true'}catch{}
  resetTrack();
  corners=null;
  video.style.transform=rotated?'rotate(180deg)':'';
@@ -369,7 +385,7 @@ function loadPlane(){
 }
 $('rotate').onclick=()=>{
  setPlay(false);rotated=!rotated;
- try{localStorage.setItem('angle-'+stream.getVideoTracks()[0].getSettings().deviceId,String(rotated))}catch{}
+ try{localStorage.setItem('angle-'+devices.value,String(rotated))}catch{}
  loadPlane();
 };
 for(const [id,step] of [['lower',-12],['higher',12]]){
@@ -405,7 +421,9 @@ $('simulate').onclick=async()=>{
  loadPlane();
 };
 const devices=$('devices');
-const usbOnly=location.hostname==='127.0.0.1'&&location.hash==='#usb';
+const frontLaunch=location.hash==='#front';
+const usbOnly=location.hostname==='127.0.0.1'&&(frontLaunch||location.hash==='#usb');
+const frontDevice=name=>/2993:0858/i.test(name);
 const isDF=name=>/icspring|DF100|32e6:9211/i.test(name);
 let waitingUSB=false;
 function waitUSB(){
@@ -416,7 +434,7 @@ function waitUSB(){
  msg('外接摄像头尚未就绪。插好后将自动重试，也可以点「刷新设备」。');
 }
 function preferred(list){
- return list.find(d=>isDF(d.label))||!usbOnly&&list.find(d=>/OBSBOT/i.test(d.label));
+ return (front()&&list.find(d=>frontDevice(d.label)))||list.find(d=>isDF(d.label))||!usbOnly&&list.find(d=>/OBSBOT/i.test(d.label));
 }
 async function inputs(){
  const all=await navigator.mediaDevices.enumerateDevices();
@@ -478,8 +496,7 @@ async function camera(id){
    if(isDF(track.label))waitUSB();
    else msg('摄像头已断开，重新插好后点击「开启摄像头」。');
   };
-  if(isDF(track.label))$('mountMode').value='fixed';
-  try{rotated=localStorage.getItem('angle-'+devices.value)==='true'}catch{}
+  if(isDF(track.label)&&!front())$('mountMode').value=frontDevice(track.label)?'front':'fixed';
   loadPlane();
   $('stage').style.aspectRatio=video.videoWidth+'/'+video.videoHeight;resize();
   if(!list.length)msg('当前使用 '+(track.label||'默认摄像头')+'，请点「刷新设备」重新读取列表。');
@@ -503,7 +520,8 @@ navigator.mediaDevices?.addEventListener('devicechange',()=>refreshInputs(false,
 setInterval(()=>{if(waitingUSB&&!stream&&!document.hidden)refreshInputs(false,true)},2000);
 refreshInputs();
 if(usbOnly){
- $('mountMode').value='fixed';
+ $('mountMode').value=frontLaunch?'front':'fixed';
+ if(frontLaunch)document.title='piARno · 正面对拍';
  resetTrack();
  camera();
 }
@@ -580,7 +598,7 @@ function waterfall(){
  const start=practice?group:indexAt(frame),horizon=2.4*fps;
  const [lo,hi]=bounds(),L=whites.indexOf(lo)/43,R=(whites.indexOf(hi)+1)/43;
  const top=Math.min(project(L,0)[1],project(R,0)[1]);
- const height=Math.min(h*.45,top-rect.y-12);
+ const height=Math.min(h*.45,top-(front()?0:rect.y)-12);
  const preview=new Map();
  if(height<24||project(.5,1)[1]<project(.5,0)[1])return preview;
  ctx.save();ctx.lineCap='round';
@@ -632,7 +650,12 @@ function draw(i){
  const expected=audit||loopingUntil?[]:[...active,...(previewGroup?upcoming.keys:[])];
  if(expected.some(n=>n<lo))$('message').textContent+='　← '+pitch(Math.min(...expected))+' 往左';
  if(expected.some(n=>n>hi))$('message').textContent+='　往右 '+pitch(Math.max(...expected))+' →';
- ctx.save();ctx.beginPath();ctx.rect(rect.x,rect.y,rect.W,rect.H);ctx.clip();
+ ctx.save();ctx.beginPath();
+ if(front()&&corners){
+  ctx.fillStyle='#0a1729';ctx.fillRect(0,0,w,h*.46);
+  ctx.rect(0,0,w,h);
+ }else ctx.rect(rect.x,rect.y,rect.W,rect.H);
+ ctx.clip();
  const preview=!audit&&!loopingUntil&&$('falls').checked?waterfall():null;
  const pt=(x,y)=>project(x/43,y);
  for(const n of [...whites,...notes.filter(black)]){

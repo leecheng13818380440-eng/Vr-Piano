@@ -1,20 +1,23 @@
 // Detect the repeating 2+3 black-key pattern. Coordinates are relative to the
 // selected white keys, independent of the number of off-screen octaves.
-function findKeyboard(gray,w,h,low,high,expectedX=.5){
+function findKeyboard(gray,w,h,low,high,expectedX=.5,facing=false){
  const count=whites.indexOf(high)-whites.indexOf(low)+1;
  const pattern=notes.filter(n=>n>low&&n<high&&black(n)).map(n=>center(n)-whites.indexOf(low));
+ // At the oblique angle, the outer black keys merge into the case.
+ // Match the inner five octaves, retaining absolute white-key indices.
+ if(facing){pattern.splice(-2);pattern.splice(0,3)}
  const median=v=>v.sort((a,b)=>a-b)[v.length>>1];
  // Bridge thin reflections across dark keys without merging white key gaps.
  const mask=gray.slice();
  for(let i=1;i<gray.length-1;i++)mask[i]=Math.min(gray[i],Math.max(gray[i-1],gray[i+1]));
  const pixel=(x,y)=>mask[Math.round(y)*w+Math.round(x)];
  const candidates=[];
- for(let y=Math.floor(h*.26);y<h*.83;y+=Math.max(4,Math.floor(h/36))){
+ for(let y=Math.floor(h*(facing?.1:.26));y<h*.83;y+=Math.max(4,Math.floor(h/36))){
   const samples=[];for(let x=0;x<w;x+=3)samples.push(pixel(x,y));
   samples.sort((a,b)=>a-b);
-  const dark=samples[Math.floor(samples.length*.18)],bright=samples[Math.floor(samples.length*.8)];
+  const dark=samples[Math.floor(samples.length*(facing?.3:.18))],bright=samples[Math.floor(samples.length*.8)];
   if(bright-dark<42)continue;
-  const threshold=dark+(bright-dark)*.48;
+  const threshold=dark+(bright-dark)*(facing?.31:.48);
   const runs=[];
   for(let x=0;x<w;){
    if(pixel(x,y)>threshold){x++;continue}
@@ -24,7 +27,7 @@ function findKeyboard(gray,w,h,low,high,expectedX=.5){
   for(let start=0;start+pattern.length<=runs.length;start++){
    const row=runs.slice(start,start+pattern.length);
    const gap=(row.at(-1).x-row[0].x)/(pattern.at(-1)-pattern[0]);
-   if(gap<7||gap*count<w*.33||row.some(p=>p.size<gap*.29||p.size>gap*.8))continue;
+   if(gap<7||gap*count<w*.33||row.some(p=>p.size<gap*.29||p.size>gap*(facing?.96:.8)))continue;
    const steps=row.slice(1).map((p,i)=>(p.x-row[i].x)/(pattern[i+1]-pattern[i])/gap);
    if(steps.some(k=>k<.72||k>1.29))continue;
    const dist=Math.abs((row[0].x+row.at(-1).x)/2-w*expectedX)/w;
@@ -43,13 +46,13 @@ function findKeyboard(gray,w,h,low,high,expectedX=.5){
      let l=Math.round(x),r=l;
      while(l>0&&pixel(l-1,j)<=threshold&&x-l<gap)l--;
      while(r<w-1&&pixel(r+1,j)<=threshold&&r-x<gap)r++;
-     if(r-l+1<gap*.23||r-l+1>gap*.89||Math.abs((l+r)/2-x)>gap*.23)break;
+     if(r-l+1<gap*.23||r-l+1>gap*(facing?1.05:.89)||Math.abs((l+r)/2-x)>gap*.23)break;
      x=(l+r)/2;v=j;
     }
     ends.push([x,v]);
    }
    const [[a,b],[c,d]]=ends;
-   if(d-b<gap*1.45||d-b>gap*5.3||Math.abs(c-a)>(d-b)*.55)continue;
+   if(d-b<gap*1.45||d-b>gap*5.3||Math.abs(c-a)>(d-b)*(facing?1.25:.55))continue;
    lines.push({size:row[i].size,u:pattern[i],top:b,tip:d,x:v=>row[i].x+(v-y)*(c-a)/(d-b)});
   }
   if(lines.length<pattern.length*.8)continue;
@@ -66,7 +69,7 @@ function findKeyboard(gray,w,h,low,high,expectedX=.5){
   const front=[];
   for(const p of consistent){
    const depth=tip(p.u)-top(p.u);
-   const min=Math.ceil(tip(p.u)+depth*.24),max=Math.min(h-3,tip(p.u)+depth*.92);
+   const min=Math.ceil(tip(p.u)+depth*(facing?.14:.24)),max=Math.min(h-3,tip(p.u)+depth*(facing?1.15:.92));
    let score=0,edge=0;
    for(let v=min;v<max;v++){
     const x=p.x(v);
@@ -136,6 +139,15 @@ function findKeyboard(gray,w,h,low,high,expectedX=.5){
   plane.keys=new Map(consistent.map(p=>[Math.round(p.u),{
    rear:[p.x(top(p.u))/w,top(p.u)/h],tip:[p.x(p.tip)/w,p.tip/h],width:p.size/w
   }]));
+  if(facing){
+   // Complete occluded black keys using the fitted rows, including both ends.
+   const rearX=fit(consistent,p=>p.x(top(p.u))),tipX=fit(consistent,p=>p.x(tip(p.u)));
+   const width=median(consistent.map(p=>p.size))/w;
+   for(const n of notes.filter(black)){
+    const u=center(n),k=Math.round(u);
+    if(!plane.keys.has(k))plane.keys.set(k,{rear:[rearX(u)/w,top(u)/h],tip:[tipX(u)/w,tip(u)/h],width});
+   }
+  }
   return plane;
  }
  return null;

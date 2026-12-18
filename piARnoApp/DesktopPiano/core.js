@@ -35,6 +35,16 @@ function projector([a,b,c,d]){
   const w=1+u*x+v*y;
   return [0,1].map(k=>(a[k]+((1+u)*b[k]-a[k])*x+((1+v)*d[k]-a[k])*y)/w);
  };
+ // CSS matrix3d uses column-major homogeneous coordinates.
+ map.css=(width,height,anchor)=>{
+  // Normalize depth on the keys even if the horizon crosses a corner.
+  const depth=1+u*anchor[0]/width+v*anchor[1]/height;
+  return 'matrix3d('+[
+  ((1+u)*b[0]-a[0])/width,((1+u)*b[1]-a[1])/width,0,u/width,
+  ((1+v)*d[0]-a[0])/height,((1+v)*d[1]-a[1])/height,0,v/height,
+  0,0,1,0,a[0],a[1],0,1
+  ].map(value=>value/depth).join(',')+')';
+ };
  map.inverse=(x,y)=>{
   const X=x-a[0],Y=y-a[1];
   const A=(1+u)*b[0]-a[0]-u*x,B=(1+v)*d[0]-a[0]-v*x;

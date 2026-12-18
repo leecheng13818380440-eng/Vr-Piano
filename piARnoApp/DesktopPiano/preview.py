@@ -1,6 +1,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
+import sys
 import time
 import urllib.request
 
@@ -42,7 +43,7 @@ if __name__ == "__main__":
             if response.read(32) != b"piARno-preview":
                 raise
         server = None
-    subprocess.Popen([str(edge), "--app=" + url + "/#usb"])
+    subprocess.Popen([str(edge), "--app=" + url + ("/#front" if "--front" in sys.argv else "/#usb")])
     if server:
         server.timeout = 10
         server.last = time.monotonic()
