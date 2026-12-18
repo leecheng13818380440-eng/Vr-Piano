@@ -253,6 +253,7 @@ string pitch(int k){
 // group must never look like another key the player needs to strike.
 struct Prompt {
  Keys keys;
+ array<double,128> sustain{};
  array<int,128> fingers{},side{};
  double seconds=0;
 };
@@ -272,6 +273,11 @@ Prompt prompt(size_t offset){
  for(int k=28;k<=100;k++)if(p.keys[k]){
   int f=first;
   while(f+1<end&&!c.frames[f].keys[k])++f;
+  if(!offset){
+   int release=f+1;
+   while(release<int(c.frames.size())&&c.frames[release].keys[k])++release;
+   p.sustain[k]=(release-f)/double(c.fps);
+  }
   const auto& pose=c.frames[f];
   p.side[k]=MoonParts::handAt(pose,k)==MoonParts::Left?0:1;
   int finger=pose.finger[k];
@@ -297,7 +303,22 @@ struct RailMotion {
  size_t group=0;
  bool visible=false;
  double duration=0,age=1;
- float y=0,previewY=0,start=0,tailY=0,tailHeight=0,emphasis=1,previewAlpha=1,initial=1;
+ float y=0,previewY=0,start=0,emphasis=1,previewAlpha=1,initial=1;
+ array<double,128> remaining{};
+ array<float,128> height{};
+ void advance(double dt,double speed){
+  age+=dt;
+  for(int k=28;k<=100;++k)if(tail.keys[k]){
+   remaining[k]-=dt*speed;
+   if(remaining[k]<=0)tail.keys.reset(k);
+  }
+ }
+ float tailSize(int k)const{
+  if(!tail.keys[k])return 0;
+  float h=height[k]*float(remaining[k]/tail.sustain[k]);
+  // Keep a visible gap before a repeated strike on the same key.
+  return last.keys[k]?min(h,max(0.f,y-3)):h;
+ }
  static float ease(double t){
   float u=float(std::clamp(t,0.,1.));
   return u*u*(3-2*u);
@@ -308,7 +329,13 @@ struct RailMotion {
  }
  void frame(size_t index,const Prompt& now,const Prompt& next,const Prompt& farNote={}){
   if(visible&&index==group+1){
-   tail=last;tailY=y;tailHeight=31+22*emphasis;
+   // Each sounding pitch survives subsequent groups until its own release.
+   for(int k=28;k<=100;++k)if(last.keys[k]){
+    tail.keys.set(k);
+    tail.side[k]=last.side[k];
+    remaining[k]=tail.sustain[k]=max(.18,last.sustain[k]);
+    height[k]=31+22*emphasis;
+   }
    start=previewY;initial=previewAlpha;previewStart=farAlpha;duration=now.seconds;age=0;
   }else if(!visible||index!=group){
    duration=0;age=1;tail={};
@@ -333,14 +360,14 @@ void focusRails(const Prompt& now,const Prompt& next){
  Keys played=now.keys&~song->judge.missing();
  auto bar=[&](const Prompt& p,float lo,float height,float strength,float opacity){
   if(lo>=330||opacity<=0||height<.1f)return;
-  float h=min(330-lo,height);
   for(int k=28;k<=100;k++)if(p.keys[k]){
+   float h=min(330-lo,&p==&rails.tail?rails.tailSize(k):height);
+   if(h<.1f)continue;
    auto ink=cueInk(p.side[k]);
    if(&p==&now&&played[k]){ink={82,235,173,255};}
-   float alpha=(&p==&now&&played[k])?.32f:1.f;
-   ink[3]=BYTE((100+155*strength)*opacity*alpha*alpha);
+   ink[3]=BYTE((100+155*strength)*opacity*min(1.f,h/6));
    float width=sharp(k)?11.f:16.f;
-   auto end=ink;end[3]=BYTE((25+55*strength)*opacity);
+   auto end=ink;end[3]=BYTE((25+55*strength)*opacity*min(1.f,h/6));
    if(&p==&now&&!played[k]&&lo<25){
     auto halo=ink;halo[3]=BYTE(36*(1-lo/25)*strength);
     auto clear=halo;clear[3]=0;
@@ -349,12 +376,12 @@ void focusRails(const Prompt& now,const Prompt& next){
    draw.glass(lane(k),lo+h*.5f,width,h,4,end,ink);
    Ink edge=ink;
    for(int i=0;i<3;++i)edge[i]=BYTE(ink[i]+(int(paper[i])-ink[i])*strength);
-   draw.box(lane(k),lo+1,width-2,2,edge);
+   float lip=min(h,2.f);
+   draw.box(lane(k),lo+lip/2,width-2,lip,edge);
    if(strength>0&&lo>1)draw.fadeStrip(lane(k),0,3,lo,{ink[0],ink[1],ink[2],BYTE(18*strength*opacity)},{ink[0],ink[1],ink[2],BYTE(75*strength*opacity)});
   }
  };
- float remain=1-RailMotion::ease(rails.age/.13);
- bar(rails.tail,rails.tailY*remain,rails.tailHeight*remain,1,remain);
+ bar(rails.tail,0,53,1,1);
  bar(farNote,rails.farY,25,0,rails.farAlpha);
  bar(next,rails.previewY,25+6*rails.previewAlpha,0,rails.previewAlpha);
  float e=rails.emphasis;
@@ -612,7 +639,7 @@ void update(double dt){
  c.fineSpeed=speed*.01f;
  const auto before=j.completed();
  if(follow&&!scrub){
-  if(!c.paused)rails.age+=dt;
+  if(!c.paused||j.done())rails.advance(dt,c.speed());
   j.update(c,dt,midi!=nullptr,false,events);
   if(segment.active()&&int(j.completed())>segment.b){
    ++segment.round;
@@ -797,10 +824,27 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     for(int tick=1;tick<=20;tick++){
      float before=motion.y;
      now.seconds=duration*(20-tick)/20;
-     motion.age+=.016;motion.frame(i,now,next);
+     motion.advance(.016,1);motion.frame(i,now,next);
      if(motion.y>before+.001f||motion.y<0)throw runtime_error("rail travel");
     }
     if(motion.y!=0)throw runtime_error("rail landing");
+   }
+   {
+    RailMotion testRail;
+    Prompt chord,single;
+    chord.keys.set(60);chord.keys.set(64);single.keys.set(67);
+    chord.sustain[60]=1;chord.sustain[64]=.25;
+    testRail.frame(0,chord,single);
+    testRail.frame(1,single,{});
+    if(testRail.tailSize(60)!=53)throw runtime_error("tail onset");
+    testRail.advance(.26,.5);
+    if(testRail.tailSize(60)<45||testRail.tailSize(64)<24)throw runtime_error("tail cut");
+    testRail.frame(2,{},{});
+    testRail.advance(.13,1);
+    if(testRail.tailSize(60)<38||testRail.tailSize(64)!=0)throw runtime_error("overlap");
+    testRail.advance(1,1);
+    if(testRail.tail.keys.any())throw runtime_error("tail release");
+    log<<"independent note tails OK"<<endl;
    }
    log<<"rail continuity OK "<<gate.count()<<endl;
    gate.seekPractice(clip,53);
