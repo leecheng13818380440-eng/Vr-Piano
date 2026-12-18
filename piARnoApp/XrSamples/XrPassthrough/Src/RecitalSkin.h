@@ -135,7 +135,7 @@ public:
     }
 
     bool draw(HandSurface& mesh,int side,double cursor,const OVR::Matrix4f& model,V eye,unsigned pressed=0,
-              const std::array<float,5>& approach={},const V* targets=nullptr,bool guide=false) {
+              const std::array<float,5>& approach={},const V* targets=nullptr,bool guide=false, float palmOpacity=-1.f,float tipOpacity=-1.f) {
         if(positions.empty() || (targets && frames!=16309)) return false;
         const auto& hand=hands[side];
         const double time=std::clamp(cursor,0.,double(frames-1));
@@ -199,18 +199,19 @@ public:
                 float color=body+(accent[j]*(.82f+.18f*diffuse)-body)*pigment+shine;
                 mesh.colors.push_back(uint8_t(std::clamp(color,0.f,255.f)));
             }
-            if(guide){
-                // Keep the middle of the hand clear. Only the distal pad and
-                // the silhouette need enough contrast to read over the camera.
+            if(palmOpacity>=0&&tipOpacity>=0){
+                // Split by anatomical position, independently of which finger is active.
                 float pad=0;
-                if(digit&&level>0){
+                if(digit){
                     float d=(v-positions[tip[digit-1]]).LengthSq();
                     float u=std::clamp((.000625f-d)/.000525f,0.f,1.f);
-                    pad=level*u*u*(3-2*u);
+                    pad=u*u*(3-2*u);
                 }
-                float outline=(digit?126.f:82.f)*rim;
-                float opacity=(digit?10.f:3.f)+outline+level*15.f+pad*135.f;
-                mesh.colors.push_back(uint8_t(std::min(180.f,opacity)*fade));
+                float body=guide ? (digit?.15f:.06f)+.77f*rim+.08f*level
+                                 : (digit?.72f:.57f)+.28f*rim;
+                float end=guide ? .08f+.12f*rim+.80f*level : .52f+.18f*rim+.30f*level;
+                float opacity=palmOpacity*body*(1-pad)+tipOpacity*end*pad;
+                mesh.colors.push_back(uint8_t(255.f*std::clamp(opacity*fade,0.f,1.f)));
                 continue;
             }
             const float baseAlpha=(digit?116.f:84.f)+rim*64.f;

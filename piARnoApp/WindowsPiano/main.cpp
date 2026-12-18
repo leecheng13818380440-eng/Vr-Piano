@@ -54,6 +54,14 @@ void catalog(){
 }
 using Difficulty=MoonPractice::Difficulty;
 Difficulty level=Difficulty::Beginner;
+struct HandOpacity {
+ int palm=28,tip=74;
+ void load(){
+  int a,b;
+  if(ifstream(root/"GhostOpacity.txt")>>a>>b&&a>=0&&a<=100&&b>=0&&b<=100){palm=a;tip=b;}
+ }
+ void save()const{ofstream(root/"GhostOpacity.txt")<<palm<<" "<<tip<<"\n";}
+} opacity;
 struct Song {
  Mapping file,adapted;
  RecitalSkin skin;
@@ -119,7 +127,7 @@ struct Song {
    auto approach=clip.fingerLight(h,remaining!=nullptr);
    if(mesh||f.hand[h][1].LengthSq()>.000001f)
     skin.draw(out,h,mesh?sample/stride:0,OVR::Matrix4f::Identity(),eye,pressed,approach,
-              mesh?nullptr:f.hand[h].data(),guide);
+              mesh?nullptr:f.hand[h].data(),guide,opacity.palm*.01f,opacity.tip*.01f);
   }
  }
 };
@@ -134,7 +142,7 @@ bool follow=false,sheet=false,scrub=false,focusMode=true;
 enum class Ghost {Light,Full,Off};
 Ghost practiceHand=Ghost::Light,showHand=Ghost::Light;
 Ghost& ghostMode(){return follow?practiceHand:showHand;}
-bool captureTest=false; int speed=50,selection=0;
+bool captureTesting=false,captureTest=false; int speed=50,selection=0;
 vector<practice::Change> events;
 Keys held;
 struct KeyLight {
@@ -492,7 +500,7 @@ void render(){
   bool waiting=guide&&follow&&(j.waiting(c.cursor)||j.done());
   if(waiting)pending=pendingFingers(focused?current:prompt(0),j.missing());
   song->hands(hands,guide,waiting?&pending:nullptr);
-  if(live&&!guide)for(size_t i=3;i<hands.colors.size();i+=4)hands.colors[i]=BYTE(hands.colors[i]*.51f);
+
   // Project the piano plane, with elevation visible and only the nearest skin blended.
   glLoadIdentity();glTranslatef(0,-68,0);glScalef(1000,1000,1000);
   glRotatef(72,1,0,0);
@@ -640,12 +648,14 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
  case WM_MOUSEMOVE:{
   using namespace studio;
   hovered=hit(lp);
+  if(pressed==22||pressed==23)adjustOpacity(pressed,lp);
   if(scrub)fraction=std::clamp((GET_X_LPARAM(lp)/unit-88)/(W-176),0.f,1.f);
   return 0;
  }
  case WM_LBUTTONDOWN:{
   using namespace studio;
   pressed=hit(lp);if(pressed)SetCapture(win);
+  if(pressed==22||pressed==23)adjustOpacity(pressed,lp);
   if(pressed==12){scrub=true;piano.silence();SendMessage(win,WM_MOUSEMOVE,0,lp);}
   return 0;
  }
@@ -653,6 +663,11 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
  case WM_LBUTTONUP:{
   using namespace studio;
   int id=pressed;
+  if(id==22||id==23){
+   adjustOpacity(id,lp);
+   if(!captureTesting)opacity.save();
+   ReleaseCapture();pressed=0;return 0;
+  }
   if(scrub)seek(fraction*(song->clip.frames.size()-1));
   ReleaseCapture();pressed=0;scrub=false;
   if(id&&id==hit(lp)){
@@ -719,6 +734,7 @@ void initWindow(HINSTANCE inst){
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
  wchar_t path[MAX_PATH];GetModuleFileNameW(nullptr,path,MAX_PATH);root=fs::path(path).parent_path();
  bool test=wcsstr(cmd,L"--test")!=nullptr;
+ captureTesting=test;if(!test)opacity.load();
  ofstream log(root/(test?"NativeTest.log":"Native.log"));
  try{
   catalog();song=make_unique<Song>();song->load(0);
@@ -793,6 +809,25 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
       faint+=hands.colors[v]<40;bright+=hands.colors[v]>125;
      }
      if(faint<500||bright<3)throw runtime_error("ghost contrast");
+     auto defaults=opacity;
+     auto drag=[&](int dy,int pos){
+      int y=int(studio::H-45)+dy;
+      SendMessage(host,WM_LBUTTONDOWN,0,at(320,y));
+      SendMessage(host,WM_MOUSEMOVE,0,at(pos,y));
+      SendMessage(host,WM_LBUTTONUP,0,at(pos,y));
+      render();
+     };
+     auto alpha=[](int i){return hands.colors[4*i+3];};
+     drag(-13,248);
+     if(opacity.palm||opacity.tip!=defaults.tip||alpha(745)<100)throw runtime_error("tip isolation");
+     drag(13,248);
+     for(size_t v=3;v<hands.colors.size();v+=4)if(hands.colors[v])throw runtime_error("zero opacity");
+     drag(-13,406);
+     if(opacity.palm!=100||opacity.tip||alpha(745))throw runtime_error("palm isolation");
+     drag(13,406);
+     if(opacity.tip!=100||alpha(745)<150)throw runtime_error("tip maximum");
+     opacity=defaults;render();
+     log<<"opacity sliders OK"<<endl;
      log<<"guide OK "<<faint<<" faint, "<<bright<<" accents"<<endl;
      fs::copy_file(root/"PianoNative.ppm",root/"ChordPreview.ppm",fs::copy_options::overwrite_existing);
     }

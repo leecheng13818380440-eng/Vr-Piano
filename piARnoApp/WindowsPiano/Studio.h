@@ -62,6 +62,23 @@ void tab(int id,float x,float y,float w,wstring title,bool active){
  if(active||hovered==id)box(x,y-18,w,36,9,active?0x254460:0x1a324c);
  text(x+w/2,y,title,16,active?white:muted);
 }
+constexpr float opacityX=266,opacityWidth=112;
+void adjustOpacity(int id,LPARAM l){
+ int& value=id==22?opacity.palm:opacity.tip;
+ value=std::clamp(int(lround((GET_X_LPARAM(l)/unit-opacityX)*100/opacityWidth)),0,100);
+}
+void opacitySlider(int id,float y,int value,Color tint){
+ bool on=ghostMode()!=Ghost::Off;
+ if(on)buttons.push_back({id,opacityX-9,y-12,opacityWidth+18,24});
+ else tint=0x43576c;
+ text(opacityX-13,y,id==22?L"手掌":L"指尖",14,on?white:muted,1);
+ float w=opacityWidth*value/100;
+ box(opacityX,y-2,opacityWidth,4,2,0x354861);
+ if(w>0)box(opacityX,y-2,w,4,min(2.f,w/2),tint);
+ float r=on&&(hovered==id||pressed==id)?7:5;
+ box(opacityX+w-r,y-r,2*r,2*r,r,tint);
+ text(opacityX+opacityWidth+12,y,to_wstring(value)+L"%",13,on?tint:muted,0);
+}
 void controls(){
  ortho();buttons.clear();
  auto& c=song->clip;auto& j=song->judge;
@@ -95,14 +112,16 @@ void controls(){
  }
  box(v-6,H-95.5f,12,12,6,white);buttons.push_back({12,a-8,H-104,b-a+16,28});
  text(44,H-90,timer(t/c.fps),15);text(W-44,H-90,timer((c.frames.size()-1)/c.fps),15,muted);
- button(4,24,y,88,song->part==0?L"双手":song->part==1?L"左手":L"右手");
- button(9,122,y,126,ghostMode()==Ghost::Light?L"幽灵手 · 轻":ghostMode()==Ghost::Full?L"幽灵手 · 全":L"幽灵手 · 关",ghostMode()!=Ghost::Off);
- button(8,258,y,100,sheet?L"瀑布流":L"五线谱",sheet);
+ button(4,20,y,74,song->part==0?L"双手":song->part==1?L"左手":L"右手");
+ button(9,102,y,112,ghostMode()==Ghost::Light?L"幽灵手 · 轻":ghostMode()==Ghost::Full?L"幽灵手 · 全":L"幽灵手 · 关",ghostMode()!=Ghost::Off);
+ opacitySlider(22,y-13,opacity.palm,green);
+ opacitySlider(23,y+13,opacity.tip,0x75d6ff);
+ button(8,441,y,84,sheet?L"瀑布流":L"五线谱",sheet);
  if(follow){
-  button(7,386,y,72,L"从头");
+  button(7,919,y,70,L"从头");
   button(16,W/2-182,y,94,L"上一组");
   button(17,W/2+88,y,94,L"下一组");
-  button(18,961,y,145,segment.active()?L"取消循环":segment.a>=0?L"设终点 B":L"区间循环",segment.a>=0);
+  button(18,998,y,120,segment.active()?L"取消循环":segment.a>=0?L"设终点 B":L"区间循环",segment.a>=0);
  }else{
   button(7,W/2-166,y,80,L"从头");
   button(11,W/2+86,y,80,L"下一首");
