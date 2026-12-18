@@ -575,6 +575,7 @@ function finger(n,i){
  return bytes[4+i*400+312+n-21]}
 function hand(side,i,lit){
  const start=4+i*400+156*side;if(!bytes.subarray(start,start+156).some(Boolean))return;
+ if(drawSkin(side,i,lit))return;
  const p=[];
  for(let j=0;j<26;j++){
   const addr=4+i*400+156*side+j*6;

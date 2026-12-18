@@ -14,6 +14,10 @@ read=lambda p:p.read_text(encoding='utf-8-sig')
 html=read(root/'index.html')
 for tag,name in [('CORE','core.js'),('CHEST','chest.js'),('KEYS','keyboard.js'),('APP','app.js'),('PRACTICE','practice.js')]:
     html=html.replace('/*'+tag+'*/',read(root/name))
+import re
+digits=''.join(re.findall(r'"([0-5]+)"',(root.parent/'XrSamples/XrPassthrough/Src/ChopinContacts.h').read_text().split('char digits')[1]))
+assert len(digits)==4760
+html=html.replace('/*SKIN*/',read(root/'skin.js').replace('/*DIGITS*/',digits))
 preset=Path(sys.argv[1])/'front-geometry.json'
 if preset.is_file():
     geometry=json.loads(preset.read_text(encoding='utf-8'))
