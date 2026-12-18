@@ -115,6 +115,7 @@ class RecitalSkin {
         }
     }
 public:
+    static constexpr unsigned demoColor(int side){return side?0x009fff:0xff297f;}
     static constexpr int fingertip(int f){return tip[f];}
     bool load(const void* bytes,size_t length,size_t samples=360) {
         for(auto& b:bank) b={};
@@ -202,10 +203,11 @@ public:
                 float body=tint[j]*diffuse+20.f;
                 float color=body+(accent[j]*(.82f+.18f*diffuse)-body)*pigment+shine;
                 if(demo){
-                    // Smoked glass with a cool grazing reflection on the silhouette.
-                    constexpr float smoke[]={5,9,15},reflection[]={193,222,245},gold[]={255,174,12};
-                    color=smoke[j]+12.f*(diffuse-.57f)+reflection[j]*rim;
-                    if(down)color+=(gold[j]-color)*cap;
+                    // Tint the glass and its rim with the same hue as the key.
+                    float key=float((demoColor(side)>>(16-8*j))&255);
+                    float glass=key*(.27f+.20f*diffuse+.55f*edge)+5.f;
+                    if(down)glass+=(key-glass)*(.42f+.58f*cap);
+                    color=glass+rim*(down?0.f:58.f);
                 }
                 mesh.colors.push_back(uint8_t(std::clamp(color,0.f,255.f)));
             }

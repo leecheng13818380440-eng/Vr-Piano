@@ -524,6 +524,10 @@ void render(){
    if(!b&&col[2]>col[0]&&col[2]>col[1])col={12,118,250,col[3]};
    else if(!b&&col[0]>col[2]&&col[2]>col[1])col={242,28,111,col[3]};
   }
+  if(!follow&&pose.keys[k]&&pose.finger[k]>=1&&pose.finger[k]<=10){
+   auto rgb=RecitalSkin::demoColor((pose.finger[k]-1)/5);
+   col={BYTE(rgb>>16),BYTE(rgb>>8),BYTE(rgb),col[3]};
+  }
   if(hits[k])col={82,235,173,BYTE(live?72:255)};
   float amount=lights[k].intensity(lightTime);
   if(held[k]||amount>.01f){
@@ -613,9 +617,10 @@ void render(){
    const auto* v=hands.vertices.data()+3*song->tipVertex[d];
    float x=W*.5f+(1000*v[0]-mid)*W/(lane(100)-lane(28)+46);
    float y=base+(68+1000*(.9510565f*v[2]-.309017f*v[1]))*(bottom-base)/250;
-   box(x-10,y-10,20,20,10,ground,alpha);
-   box(x-8.5f,y-8.5f,17,17,8.5f,0xffdb57,alpha);
-   text(x,y,to_wstring(d%5+1),14,ground,.5f,18,alpha);
+   box(x-11,y-11,22,22,11,white,alpha);
+   box(x-10,y-10,20,20,10,RecitalSkin::demoColor(d/5),alpha);
+   box(x-7.5f,y-7.5f,15,15,7.5f,ground,alpha);
+   text(x,y,to_wstring(d%5+1),13,white,.5f,16,alpha);
   }
  }
  // Render after the hands and labels, even when paused or reading the score.
@@ -1045,11 +1050,11 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
      song->selectPart(0);song->clip.cursor=song->judge.stop();
      follow=false;sheet=true;
      auto savedOpacity=opacity;
-     opacity.tip=100;
+     opacity.tip=opacity.demoPalm=opacity.key=100;
      captureTest=true;render();
      size_t smoke=0;
      for(size_t v=0;v<hands.colors.size();v+=4)
-      if(hands.colors[v]<40&&hands.colors[v+2]<60&&hands.colors[v+3]>20&&hands.colors[v+3]<100)++smoke;
+      if(abs(int(hands.colors[v])-hands.colors[v+2])>55&&hands.colors[v+3]>40&&hands.colors[v+3]<210)++smoke;
      if(smoke<500)throw runtime_error("smoked glass contrast");
      log<<"glass vertices "<<smoke<<" ";
      opacity=savedOpacity;
@@ -1057,7 +1062,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
      for(int d=0;d<10;++d){
       int v=song->tipVertex[d];
       if((v>=0)!=bool(frame.mask[d/5]&(1u<<(d%5))))throw runtime_error("demo finger mask");
-      if(v>=0&&(hands.colors.at(4*v)<240||hands.colors.at(4*v+2)>30))throw runtime_error("demo fingertip color");
+      if(v>=0){
+       int delta=int(hands.colors.at(4*v))-hands.colors.at(4*v+2);
+       if(d<5?delta<110:delta>-220)throw runtime_error("demo fingertip color");
+      }
      }
      fs::copy_file(root/"PianoNative.ppm",root/"DemoTips.ppm",fs::copy_options::overwrite_existing);
      follow=true;sheet=false;
