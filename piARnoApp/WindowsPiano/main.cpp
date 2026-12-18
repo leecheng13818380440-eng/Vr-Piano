@@ -124,7 +124,7 @@ HMIDIIN midi;
 HWAVEOUT audio;
 HWND host,view;
 HDC dc;HGLRC rc;
-bool follow=false,sheet=false,scrub=false,showHand=true;
+bool follow=false,sheet=false,scrub=false,showHand=true,practiceHand=false,focusMode=true;
 bool captureTest=false; int speed=50,selection=0;
 vector<practice::Change> events;
 Keys held;
@@ -171,6 +171,52 @@ string pitch(int k){
  static const char* names[]={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"};
  return names[k%12]+to_string(k/12-1);
 }
+// Follow the judge's grouped attacks. A sustained note from a previous
+// group must never look like another key the player needs to strike.
+struct Prompt {
+ Keys keys;
+ array<int,128> fingers{},side{};
+ double seconds=0;
+};
+Prompt prompt(size_t offset){
+ auto& j=song->judge;auto& c=song->clip;
+ size_t i=j.completed()+offset;Prompt p;
+ if(i>=j.count())return p;
+ p.keys=offset?j.groupKeys(i):j.missing();
+ int first=j.onset(i);
+ p.seconds=max(0.,((offset?first:j.stop())-c.cursor)/c.fps);
+ const int end=i+1<j.count()?j.onset(i+1):int(c.frames.size());
+ for(int k=28;k<=100;k++)if(p.keys[k]){
+  int f=first;
+  while(f+1<end&&!c.frames[f].keys[k])++f;
+  const auto& pose=c.frames[f];
+  p.side[k]=MoonParts::handAt(pose,k)==MoonParts::Left?0:1;
+  int finger=pose.finger[k];
+  if(finger>0&&finger<=10)p.fingers[k]=(finger-1)%5+1;
+ }
+ return p;
+}
+Ink cueInk(int side){return side?Ink{57,193,255,255}:Ink{255,91,157,255};}
+void focusRails(const Prompt& now,const Prompt& next){
+ draw.clear();
+ float y=float(min(1.,now.seconds/2.4))*330;
+ for(bool preview:{true,false}){
+  const auto& p=preview?next:now;
+  float lo=preview?max(y+76,float(p.seconds*330/2.4)):y;
+  if(lo>=330)continue;
+  for(int k=28;k<=100;k++)if(p.keys[k]){
+   auto ink=cueInk(p.side[k]);
+   ink[3]=preview?100:255;
+   float width=sharp(k)?11.f:16.f,h=min(330-lo,preview?31.f:53.f);
+   auto end=ink;end[3]=preview?25:80;
+   draw.glass(lane(k),lo+h*.5f,width,h,4,end,ink);
+   draw.box(lane(k),lo+1,width-2,2,preview?ink:paper);
+   if(!preview&&lo>1)draw.fadeStrip(lane(k),0,3,lo,{ink[0],ink[1],ink[2],18},{ink[0],ink[1],ink[2],75});
+  }
+ }
+}
+
+
 #include "Studio.h"
 struct Tag{float x,y;wstring value;float size;};
 void render(){
@@ -220,13 +266,16 @@ void render(){
  }
  auto& pose=c.frames[c.index()];
  vector<Tag> tags;
- draw.waterfall(song->timeline,t,lane,[&](const Note& n,float x,float y,float,bool digit){
+ const bool focused=follow&&focusMode;
+ const Prompt current=focused?prompt(0):Prompt{};
+ if(focused)focusRails(current,prompt(1));
+ else draw.waterfall(song->timeline,t,lane,[&](const Note& n,float x,float y,float,bool digit){
   wstring v=digit?to_wstring(n.finger):wide(pitch(n.midi));
   float f=1/(1+.62f*y/330);
   float span=(lane(100)-lane(28)+46);
   float room=(sharp(n.midi)?11:17)*W/span*f;
   // Keep accidentals legible even at the far end of the perspective plane.
-  if(sharp(n.midi)&&!digit)v.pop_back();
+  if(!digit&&y>108)return;
   float size=std::clamp(room/(.56f*v.size()),digit?12.f:12.5f,digit?14.f:16.f);
   if(digit&&high/unit<330) return;
   tags.push_back({W*.5f+(x-mid)*f*W/span,base-y*f*1.62f*high/(332*unit),v,size});
@@ -234,7 +283,7 @@ void render(){
  // Reinforce saturated rails against the opaque monitor background.
  for(size_t k=0;k<draw.colors.size();k+=4){
   auto* v=draw.colors.data()+k;
-  if(v[3]<100)continue;
+  if(focused||v[3]<100)continue;
   if(v[2]>v[0]*2&&v[2]>112)v[1]=BYTE(min(255,int(v[1])+32));
   if(v[0]>v[2]&&v[2]>v[1]*2)v[1]=BYTE(min(255,int(v[1])+28));
  }
@@ -248,10 +297,17 @@ void render(){
   Ink col=b?Ink{21,33,52,255}:Ink{218,231,244,255};
   if(live)col[3]=0;
   if(follow?cues.targets[k]:pose.keys[k])col=accent(int(pose.finger[k])?int(pose.finger[k]-1)/5:-1);
+  if(focused&&current.keys[k]&&current.seconds<=.6){
+   col=cueInk(current.side[k]);
+   if(!j.waiting(c.cursor)){
+    if(live)col[3]=80;
+    else for(int q=0;q<3;q++)col[q]=BYTE((col[q]+(b?25:228))/2);
+   }
+  }
   if(held[k])col=mint;
   if(cues.wrong[k])col=rose;
   if(live&&!col[3])continue;
-  if(live)col[3]=165;
+  if(live&&col[3]>165)col[3]=165;
   if(!live&&b)draw.box(lane(k),-45,15,88,{6,12,23,204});
   Ink low=col;
   for(int i=0;i<3;i++)low[i]=BYTE(col[i]*(b?.56f:.88f));
@@ -264,7 +320,7 @@ void render(){
  triangles(draw);glLoadIdentity();
  glBegin(GL_QUADS);color(0x84dfff,.86f);glVertex2f(mid-507,0);glVertex2f(mid+507,0);
  color(0x84dfff,0);glVertex2f(mid+507,-3);glVertex2f(mid-507,-3);glEnd();
- if(showHand){
+ if(follow?practiceHand:showHand){
   song->hands(hands);
   // Project the piano plane, with elevation visible and only the nearest skin blended.
   glLoadIdentity();glTranslatef(0,-68,0);glScalef(1000,1000,1000);
@@ -277,6 +333,14 @@ void render(){
   glLoadIdentity();glTranslatef(0,166,0);glScalef(900,900,900);triangles(draw);
  }
  glViewport(0,0,r.right,r.bottom);ortho();
+ if(focused&&!sheet&&current.seconds<.65){
+  // One small number per target, spaced at the minimum half-key interval.
+  for(int k=28;k<=100;k++)if(current.keys[k]&&current.fingers[k]){
+   float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
+   box(x-7.6f,base-24,15.2f,18,7,ground);
+   text(x,base-15,to_wstring(current.fingers[k]),13,current.side[k]?0x74deff:0xff9dc9);
+  }
+ }
  vector<pair<float,float>> used;
  if(!sheet)for(auto& a:tags){
   if(a.y+6>base||a.y<top+6)continue;
@@ -285,12 +349,12 @@ void render(){
   if(occupied)continue;
   used.emplace_back(a.x,a.y);
   if(a.value.size()>1){
-   float width=a.size*1.35f+4;
+   float width=a.size*(a.value.size()==3?1.9f:1.35f)+4;
    box(a.x-width/2,a.y-a.size*.55f,width,a.size*1.1f,4,0x102036);
   }else text(a.x+.6f,a.y+1,a.value,a.size,0x081a32);
   text(a.x,a.y,a.value,a.size);
  }
- for(int k=36;k<=96;k+=12){
+ if(!focused||c.paused)for(int k=36;k<=96;k+=12){
   float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
   text(x,base+(bottom-base)*.49f,wide(pitch(k)),13,live?white:0x36516d);
  }
@@ -328,6 +392,14 @@ void update(double dt){
   c.advance(dt);
   if(c.cursor>=c.frames.size()-1){c.cursor=c.frames.size()-1;setRun(false);}
   else piano.keys(c.frames[c.index()].keys);
+ }
+ static int previous=-1;
+ const int mode=camera.state.load()+10*int(midi!=nullptr);
+ if(mode!=previous){
+  previous=mode;
+  const wchar_t* states[]={L"虚拟琴键",L"开启相机",L"正在定位",L"琴键已定位",L"相机未连接"};
+  wstring title=wstring(L"piARno  /  Windows 钢琴练习室  ·  ")+states[mode%10]+(midi?L"  ·  MIDI 已连接":L"  ·  MIDI 未连接");
+  SetWindowTextW(host,title.c_str());
  }
  events.clear();sound();
  render();
@@ -393,7 +465,8 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
    case 6:speed=min(100,speed+5);break;
    case 7:seek(0);break;
    case 8:sheet=!sheet;break;
-   case 9:showHand=!showHand;break;
+   case 9:if(follow)practiceHand=!practiceHand;else showHand=!showHand;break;
+   case 13:focusMode=!focusMode;break;
    case 10:connect();break;
    case 15:if(camera.state&&camera.state!=4){camera.shutdown();}else{camera.start();}break;
    case 11:loadChoice((selection+1)%menu.size());break;
@@ -444,12 +517,25 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    SendMessage(host,WM_LBUTTONUP,0,at(720,bar));
    if(scrub||abs(song->clip.cursor-8154)>30)throw runtime_error("scrub release");
    log<<"scrub OK"<<endl;
+   follow=true;seek(0);
+   auto& gate=song->judge;
+   for(size_t i=0;i<gate.count();i++){
+    gate.seekPractice(song->clip,i);
+    if(prompt(0).keys!=gate.target()||prompt(1).keys!=gate.groupKeys(i+1))throw runtime_error("focus groups");
+   }
+   gate.seekPractice(song->clip,7);song->clip.cursor=gate.stop();
+   captureTest=true;render();
+   focusMode=false;practiceHand=true;render();
+   practiceHand=false;focusMode=true;
+   log<<"focus OK"<<endl;
    int total=0;
    for(auto& row:menu){
     log<<row.id<<" "<<flush; song=make_unique<Song>();song->load(row.id);
     if(!song->judge.count())throw runtime_error("groups");
     song->clip.cursor=song->judge.stop();follow=true;sheet=false;render();
-    if(hands.indices.empty()||glGetError()!=GL_NO_ERROR)throw runtime_error("render");
+    if(draw.indices.empty()||glGetError()!=GL_NO_ERROR)throw runtime_error("render");
+    practiceHand=true;render();practiceHand=false;
+    if(hands.indices.empty()||glGetError()!=GL_NO_ERROR)throw runtime_error("hands");
     total+=song->mesh;log<<"ok\n";
    }
    song=make_unique<Song>();song->load(0);auto& j=song->judge;auto& c=song->clip;
@@ -471,7 +557,9 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    log<<"PASS "<<menu.size()<<" entries, "<<total<<" meshes, "<<completed<<" groups"<<endl;return 0;
   }
   if(wcsstr(cmd,L"--preview"))seek(240);
+  if(wcsstr(cmd,L"--focus")){follow=true;seek(0);song->clip.cursor=song->judge.stop();}
   ShowWindow(host,SW_SHOWMAXIMIZED);connect();
+  if(wcsstr(cmd,L"--front"))camera.start();
   WAVEFORMATEX wave{WAVE_FORMAT_PCM,1,48000,96000,2,16,0};
   waveOutOpen(&audio,WAVE_MAPPER,&wave,0,0,CALLBACK_NULL);
   log<<"MIDI="<<bool(midi)<<" audio="<<bool(audio)<<" GL="<<glGetString(GL_RENDERER)<<endl;
