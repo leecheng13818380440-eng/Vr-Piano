@@ -21,6 +21,13 @@
 
 ## 接手进度
 
+### Windows 原生练习室首版
+
+- WindowsPiano/main.cpp 直接编译 Quest 的 RecitalSkin、HandSurface、PerformanceScore、MoonPractice、PianoLeap、GrandPiano、RecordedLessons 等源文件。平台层为 Win32 / OpenGL、WinMM 与 Media Foundation。正面对拍以匿名管道调用同一份 DesktopPiano/core.js 和 keyboard.js，在本机传灰度帧。BasicClip.h 供 Windows 和网页导出器共用。
+- WindowsPiano/verify.cmd 用本机 Visual Studio 及 D:\piARnoBuild 下的本地曲库构建 Windows，并运行共享测试和离屏绘制。需 Node 在 PATH 中。已有构建可传 --built。先关闭旧原生窗口再覆盖 EXE。共享逻辑修改后两端分别重编译，Quest 仍使用 MidiTests/Build.ps1。发布和练习存档不自动同步。
+- 验证通过 16309 帧、左右 564/483 组、双手 874 组模拟 MIDI、99 项渲染（70 项真人，29 项适配），MSVC 验证网页导出 99 项。icspring 1920×1080 实机自动定位，MIDI 与音频打开。素材仅按本地授权使用，不提交。网页版原有 g++ 环境仍不可用。
+- 待验收实琴落点、长时间播放和设备断开恢复。当前原生版提供严格跟练、示范、分手、曲目与课程、速度、进度、五线谱、瀑布流和当次评分。后续接入连续模式、AB 循环、历史记录和逐键校准。旧网页版保留。
+
 ### 电脑版正面对拍真人手表面
 - preview.py 与 PianoChest.html 同目录部署，保留 assets。14 首真人曲通过本地分段接口读取 VR 的三角网格，示范、跟练共享深度和明暗渲染。文件直开、课程、模拟曲保留旧版。原始素材不入库。
 - 已验证 14 首首段大小、Edge 月光第 240 帧示范和第 278 帧右手 C5+D♯5 正面对拍截图回放，handsTest、libraryTest 通过。当前发布包在原页面替换手部模块，未验证全量重编译。下一步实机确认高速播放与指尖贴合。

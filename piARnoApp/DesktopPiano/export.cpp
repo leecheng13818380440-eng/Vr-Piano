@@ -4,6 +4,7 @@
 #include <iostream>
 #include <stdexcept>
 #include "Duet.h"
+#include "BasicClip.h"
 #include "RecordedLessons.h"
 #include "Repertoire.h"
 #include "PerformanceScore.h"
@@ -97,37 +98,9 @@ int main(int argc,char** argv){
         save(3000+i,item.title,item.goal,duet,4);
     }
     const string path=string(argv[2]).substr(0,string(argv[2]).find_last_of("/\\")+1);
-    const char* names[]={"三指入门","五指往返","右手完整乐句","右手第一句","右手第二句","左手完整乐句","左手第一句","左手第二句","两只老虎","小星星","节奏考场","读谱级进","读谱跳进","拇指穿越","音阶往返","分解和弦"};
-    using E=ghost::Exercise;
-    for(int i=0;i<int(E::Count);i++){
-        ghost::Lesson lesson;
-        if(!lesson.loadScore(readFile(path+"footsteps.lesson",100000))||
-           !lesson.loadSong(readFile(path+"star.mid",100000),E::Star)||
-           !lesson.loadSong(readFile(path+"tigers.mid",100000),E::Tigers))return 5;
-        lesson.start(E(i));
-        int hand=lesson.leftHand()?0:1;
-        PianoLeap clip;
-        for(size_t j=0;j<lesson.noteCount();j++){
-            const auto& n=lesson.scoreNote(j);
-            const int duration=lround(lesson.scoreDuration(j)*PianoLeap::fps);
-            for(int t=0;t<duration;t++){
-                PianoLeap::Frame frame{};
-                FingerDemo demo;
-                demo.side=hand?1:2;demo.finger=n.finger;
-                demo.press=std::clamp((duration*.8f-t)/6,0.f,1.f);
-                auto& joints=frame.hand[hand];
-                demo.pose(joints.data(),.0236f);
-                float origin=step(n.midi)*.0236f-joints[n.finger*5].x;
-                for(auto& v:joints)v.x+=origin;
-                if(t<duration*.72){
-                    frame.keys.set(n.midi);
-                    frame.finger[n.midi]=hand*5+n.finger;
-                }
-                clip.frames.push_back(frame);
-            }
-        }
-        if(clip.frames.empty())return 6;
-        clip.frames.insert(clip.frames.begin(),lesson.pulse()?180:42,PianoLeap::Frame{});
-        save(2000+i,names[i],study::goal(E(i)),clip,3,hand+1);
+    for(int i=0;i<int(desktop::E::Count);i++){
+        int part=0;
+        auto clip=desktop::basic(i,[&](string name){return readFile(path+name,100000);},&part);
+        save(2000+i,desktop::basics[i],study::goal(desktop::E(i)),clip,3,part);
     }
 }
