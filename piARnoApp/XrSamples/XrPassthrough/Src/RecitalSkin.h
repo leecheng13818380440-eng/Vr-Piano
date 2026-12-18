@@ -201,9 +201,11 @@ public:
             for(int j=0;j<3;++j) {
                 float body=tint[j]*diffuse+20.f;
                 float color=body+(accent[j]*(.82f+.18f*diffuse)-body)*pigment+shine;
-                if(demo&&down){
-                    const float gold[]={255,174,12};
-                    color+=(gold[j]-color)*(.35f+.65f*cap);
+                if(demo){
+                    // Smoked glass with a cool grazing reflection on the silhouette.
+                    constexpr float smoke[]={5,9,15},reflection[]={193,222,245},gold[]={255,174,12};
+                    color=smoke[j]+12.f*(diffuse-.57f)+reflection[j]*rim;
+                    if(down)color+=(gold[j]-color)*cap;
                 }
                 mesh.colors.push_back(uint8_t(std::clamp(color,0.f,255.f)));
             }
@@ -218,9 +220,10 @@ public:
                 float body=guide ? (digit?.34f:.23f)+.61f*rim+.16f*level
                                  : (digit?.72f:.57f)+.28f*rim;
                 float end=guide ? .25f+.18f*rim+.75f*level : .52f+.18f*rim+.30f*level;
-                if(demo&&digit){
-                    if(down){body=std::max(body,.68f);end=1.f;}
-                    else {body*=.64f;end*=.45f;}
+                if(demo){
+                    body=(guide?.43f:.72f)+(guide?.54f:.28f)*edge;
+                    if(down)body+=.19f*cap;
+                    end=down?1.f:(guide?.20f:.36f)+.22f*rim;
                 }
                 float opacity=palmOpacity*body*(1-pad)+tipOpacity*end*pad;
                 mesh.colors.push_back(uint8_t(255.f*std::clamp(opacity*fade,0.f,1.f)));

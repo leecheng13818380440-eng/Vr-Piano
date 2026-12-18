@@ -64,7 +64,7 @@ void tab(int id,float x,float y,float w,wstring title,bool active){
 }
 constexpr float opacityX=266,opacityWidth=112;
 void adjustOpacity(int id,LPARAM l){
- int& value=id==22?opacity.palm:id==23?opacity.tip:opacity.key;
+ int& value=id==22?opacity.hand(!follow):id==23?opacity.tip:opacity.key;
  value=std::clamp(int(lround((GET_X_LPARAM(l)/unit-opacityX)*100/opacityWidth)),0,100);
 }
 void opacitySlider(int id,float y,int value,Color tint){
@@ -114,7 +114,7 @@ void controls(){
  text(44,H-90,timer(t/c.fps),15);text(W-44,H-90,timer((c.frames.size()-1)/c.fps),15,muted);
  button(4,20,y,74,song->part==0?L"双手":song->part==1?L"左手":L"右手");
  button(9,102,y,112,ghostMode()==Ghost::Light?L"幽灵手 · 轻":ghostMode()==Ghost::Full?L"幽灵手 · 全":L"幽灵手 · 关",ghostMode()!=Ghost::Off);
- opacitySlider(22,y-21,opacity.palm,green);
+ opacitySlider(22,y-21,opacity.hand(!follow),green);
  opacitySlider(23,y,opacity.tip,0x75d6ff);
  opacitySlider(24,y+21,opacity.key,0xffc46b);
  button(8,441,y,84,sheet?L"瀑布流":L"五线谱",sheet);

@@ -63,19 +63,21 @@ void catalog(){
 using Difficulty=MoonPractice::Difficulty;
 Difficulty level=Difficulty::Beginner;
 struct OverlayOpacity {
- int palm=28,tip=74,key=57;
+ int palm=28,tip=74,key=57,demoPalm=48;
+ int& hand(bool demo){return demo?demoPalm:palm;}
  void load(){
   ifstream in(root/"GhostOpacity.txt");
   read(in);
  }
  void read(istream& in){
-  int a,b,c;
+  int a,b,c,d;
   if(in>>a>>b&&a>=0&&a<=100&&b>=0&&b<=100){
    palm=a;tip=b;
    if(in>>c&&c>=0&&c<=100)key=c;
+   if(in>>d&&d>=0&&d<=100)demoPalm=d;
   }
  }
- void save()const{ofstream(root/"GhostOpacity.txt")<<palm<<" "<<tip<<" "<<key<<"\n";}
+ void save()const{ofstream(root/"GhostOpacity.txt")<<palm<<" "<<tip<<" "<<key<<" "<<demoPalm<<"\n";}
 } opacity;
 #include "LocalScore.h"
 struct Song {
@@ -147,7 +149,7 @@ struct Song {
    int first=int(out.vertices.size()/3);
    if((mesh||f.hand[h][1].LengthSq()>.000001f)&&
       skin.draw(out,h,mesh?sample/stride:0,OVR::Matrix4f::Identity(),eye,pressed,approach,
-              mesh?nullptr:f.hand[h].data(),guide,opacity.palm*.01f,opacity.tip*.01f,demo)&&demo){
+              mesh?nullptr:f.hand[h].data(),guide,opacity.hand(demo)*.01f,opacity.tip*.01f,demo)&&demo){
     for(int d=0;d<5;++d)if(pressed&(1u<<d))
      tipVertex[h*5+d]=first+RecitalSkin::fingertip(d);
    }
@@ -925,7 +927,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
      settings.read(legacy);
      if(settings.palm!=13||settings.tip!=68||settings.key!=57)throw runtime_error("legacy opacity");
      settings.read(saved);
-     if(settings.key!=0)throw runtime_error("saved key opacity");
+     if(settings.key!=0||settings.demoPalm!=48)throw runtime_error("saved key opacity");
+     istringstream glass("100 90 80 32");
+     settings.read(glass);
+     if(settings.hand(true)!=32||settings.hand(false)!=100)throw runtime_error("demo palm isolation");
      log<<"opacity sliders OK"<<endl;
      log<<"guide OK "<<faint<<" faint, "<<bright<<" accents"<<endl;
      fs::copy_file(root/"PianoNative.ppm",root/"ChordPreview.ppm",fs::copy_options::overwrite_existing);
@@ -1038,7 +1043,16 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     }
     if(row.id>=4000){
      song->selectPart(0);song->clip.cursor=song->judge.stop();
-     follow=false;sheet=true;captureTest=true;render();
+     follow=false;sheet=true;
+     auto savedOpacity=opacity;
+     opacity.tip=100;
+     captureTest=true;render();
+     size_t smoke=0;
+     for(size_t v=0;v<hands.colors.size();v+=4)
+      if(hands.colors[v]<40&&hands.colors[v+2]<60&&hands.colors[v+3]>20&&hands.colors[v+3]<100)++smoke;
+     if(smoke<500)throw runtime_error("smoked glass contrast");
+     log<<"glass vertices "<<smoke<<" ";
+     opacity=savedOpacity;
      auto& frame=song->clip.frames[song->clip.index()];
      for(int d=0;d<10;++d){
       int v=song->tipVertex[d];
