@@ -199,25 +199,60 @@ Prompt prompt(size_t offset){
  return p;
 }
 Ink cueInk(int side){return side?Ink{57,193,255,255}:Ink{255,91,157,255};}
+// Use the same visual position on both sides of a group change. Travel is
+// tied to the score cursor, so pauses freeze it and speed changes stay in sync.
+struct RailMotion {
+ static constexpr float rate=330.f/2.4f;
+ Prompt last,tail;
+ size_t group=0;
+ bool visible=false;
+ double duration=0,age=1;
+ float y=0,previewY=0,start=0,tailY=0,tailHeight=0,emphasis=1,previewAlpha=1,initial=1;
+ static float ease(double t){
+  float u=float(std::clamp(t,0.,1.));
+  return u*u*(3-2*u);
+ }
+ void frame(size_t index,const Prompt& now,const Prompt& next){
+  if(visible&&index==group+1){
+   tail=last;tailY=y;tailHeight=31+22*emphasis;
+   start=previewY;initial=previewAlpha;duration=now.seconds;age=0;
+  }else if(!visible||index!=group){
+   duration=0;age=1;tail={};
+  }
+  float progress=duration>0?float(std::clamp(1-now.seconds/duration,0.,1.)):1;
+  // Ease out of a wait and brake at the strike line without delaying MIDI.
+  float travel=progress+.58f*(ease(progress)-progress);
+  y=duration>0?start*(1-travel):float(now.seconds)*rate;
+  emphasis=max(ease(age/.14),ease(progress*2));
+  previewAlpha=ease(age/.18);
+  previewY=max(y+max(24.f,min(76.f,float(next.seconds-now.seconds)*220.f)),float(next.seconds)*rate);
+  group=index;last=now;visible=true;
+ }
+} rails;
 void focusRails(const Prompt& now,const Prompt& next){
  draw.clear();
- float y=float(min(1.,now.seconds/2.4))*330;
- for(bool preview:{true,false}){
-  const auto& p=preview?next:now;
-  float lo=preview?max(y+76,float(p.seconds*330/2.4)):y;
-  if(lo>=330)continue;
+ rails.frame(song->judge.completed(),now,next);
+ auto bar=[&](const Prompt& p,float lo,float height,float strength,float opacity){
+  if(lo>=330||opacity<=0||height<.1f)return;
+  float h=min(330-lo,height);
   for(int k=28;k<=100;k++)if(p.keys[k]){
    auto ink=cueInk(p.side[k]);
-   ink[3]=preview?100:255;
-   float width=sharp(k)?11.f:16.f,h=min(330-lo,preview?31.f:53.f);
-   auto end=ink;end[3]=preview?25:80;
+   ink[3]=BYTE((100+155*strength)*opacity);
+   float width=sharp(k)?11.f:16.f;
+   auto end=ink;end[3]=BYTE((25+55*strength)*opacity);
    draw.glass(lane(k),lo+h*.5f,width,h,4,end,ink);
-   draw.box(lane(k),lo+1,width-2,2,preview?ink:paper);
-   if(!preview&&lo>1)draw.fadeStrip(lane(k),0,3,lo,{ink[0],ink[1],ink[2],18},{ink[0],ink[1],ink[2],75});
+   Ink edge=ink;
+   for(int i=0;i<3;++i)edge[i]=BYTE(ink[i]+(int(paper[i])-ink[i])*strength);
+   draw.box(lane(k),lo+1,width-2,2,edge);
+   if(strength>0&&lo>1)draw.fadeStrip(lane(k),0,3,lo,{ink[0],ink[1],ink[2],BYTE(18*strength*opacity)},{ink[0],ink[1],ink[2],BYTE(75*strength*opacity)});
   }
- }
+ };
+ float remain=1-RailMotion::ease(rails.age/.13);
+ bar(rails.tail,rails.tailY*remain,rails.tailHeight*remain,1,remain);
+ bar(next,rails.previewY,31,0,rails.previewAlpha);
+ float e=rails.emphasis;
+ bar(now,rails.y,31+22*e,e,rails.initial+(1-rails.initial)*e);
 }
-
 
 #include "Studio.h"
 struct Tag{float x,y;wstring value;float size;};
@@ -286,6 +321,7 @@ void render(){
  vector<Tag> tags;
  const bool focused=follow&&focusMode;
  const Prompt current=focused?prompt(0):Prompt{};
+ if(!focused)rails.visible=false;
  if(focused)focusRails(current,prompt(1));
  else draw.waterfall(song->timeline,t,lane,[&](const Note& n,float x,float y,float,bool digit){
   wstring v=digit?to_wstring(n.finger):wide(pitch(n.midi));
@@ -409,6 +445,7 @@ void setRun(bool run){
  song->clip.paused=!run;piano.silence();
 }
 void seek(double where){
+ rails={};
  auto& c=song->clip;auto& j=song->judge;
  where=std::clamp(where,0.,double(c.frames.size()-1));
  size_t n=0;while(n+1<j.count()&&j.onset(n+1)<=where)n++;
@@ -423,6 +460,7 @@ void update(double dt){
  auto& c=song->clip;auto& j=song->judge;
  c.fineSpeed=speed*.01f;
  if(follow&&!scrub){
+  if(!c.paused)rails.age+=dt;
   j.update(c,dt,midi!=nullptr,false,events);
   if(j.done()&&!c.paused)setRun(false);
  }else if(!scrub&&!c.paused){
@@ -445,7 +483,7 @@ void loadChoice(int ix){
  setRun(false);
  try{
   auto next=make_unique<Song>();next->load(menu.at(ix).id);
-  song=move(next);selection=ix;events.clear();
+  rails={};song=move(next);selection=ix;events.clear();
  }catch(exception& e){MessageBoxW(host,wide(e.what()).c_str(),L"曲目加载失败",MB_OK);}
 
 }
@@ -566,6 +604,25 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    auto& clip=song->clip;
    clip.paused=false;
    const int chord[]={49,54,58,61,66,70,75}, digits[]={5,3,2,1,1,2,4};
+   // Each preview must become the active rail at the exact same height.
+   RailMotion motion;
+   for(size_t i=0;i<gate.count();++i){
+    gate.seekPractice(clip,i);
+    if(i)clip.cursor=gate.onset(i-1);
+    auto now=prompt(0),next=prompt(1);
+    float prior=motion.previewY;
+    motion.frame(i,now,next);
+    if(i&&abs(motion.y-prior)>.001f)throw runtime_error("rail jump");
+    double duration=now.seconds;
+    for(int tick=1;tick<=20;tick++){
+     float before=motion.y;
+     now.seconds=duration*(20-tick)/20;
+     motion.age+=.016;motion.frame(i,now,next);
+     if(motion.y>before+.001f||motion.y<0)throw runtime_error("rail travel");
+    }
+    if(motion.y!=0)throw runtime_error("rail landing");
+   }
+   log<<"rail continuity OK "<<gate.count()<<endl;
    gate.seekPractice(clip,53);
    if(gate.difficulty!=Difficulty::Beginner||gate.target().count()!=7)throw runtime_error("beginner default");
    for(int i=0;i<7;i++){
