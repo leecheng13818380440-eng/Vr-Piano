@@ -46,6 +46,8 @@ string readSmall(string name){
 struct Choice{int id;wstring title;};
 vector<Choice> menu;
 vector<fs::path> localScores;
+#include "LocalScore.h"
+#include "Czerny.h"
 void catalog(){
  error_code ec;
  for(auto& f:fs::directory_iterator(root/"Practice",ec))
@@ -59,6 +61,7 @@ void catalog(){
  for(int i=0;i<int(desktop::E::Count);i++)menu.push_back({2000+i,L"基础   "+wide(desktop::basics[i])});
  for(int i=0;i<recorded::count;i++)menu.push_back({1000+i,L"真人课   "+to_wstring(i+1)+L"   "+wide(recorded::list[i].title)});
  for(int i=0;i<coordination::count;i++)menu.push_back({3000+i,L"双手   "+wide(coordination::pieces[i].title)});
+ course::catalog();
 }
 using Difficulty=MoonPractice::Difficulty;
 Difficulty level=Difficulty::Beginner;
@@ -79,7 +82,7 @@ struct OverlayOpacity {
  }
  void save()const{ofstream(root/"SolidTutorOpacity.txt")<<palm<<" "<<tip<<" "<<key<<" "<<demoPalm<<"\n";}
 } opacity;
-#include "LocalScore.h"
+
 #include "StudyMotion.h"
 struct Song {
  StudyMotion motion;
@@ -97,7 +100,8 @@ struct Song {
   int i=lesson?recorded::asset(lesson->source):id;
   size_t offset=0,samples=0;
   bool ok=true;
-  if(id>=4000)loadLocalScore(src,localScores.at(id-4000));
+  if(id>=5000)course::load(src,id);
+  else if(id>=4000)loadLocalScore(src,localScores.at(id-4000));
   else if(id>=3000)coordination::build(src,id-3000);
   else if(id>=2000)src=desktop::basic(id-2000,readSmall);
   else if(lesson&&lesson->source==recorded::Chopin100){
@@ -174,6 +178,7 @@ HWND host,view;
 HDC dc;HGLRC rc;
 constexpr float waterfallSeconds=3.4f;
 int waterfallTilt=65;
+int courseStep=-1;
 bool follow=false,sheet=false,scrub=false,focusMode=true;
 enum class Ghost {Full,Off};
 Ghost practiceHand=Ghost::Full,showHand=Ghost::Full;
@@ -851,7 +856,7 @@ void loadChoice(int ix){
  setRun(false);
  try{
   auto next=make_unique<Song>();next->load(menu.at(ix).id);
-  segment={};rails={};song=move(next);selection=ix;events.clear();
+  segment={};rails={};song=move(next);selection=ix;courseStep=course::at(ix);events.clear();
  }catch(exception& e){MessageBoxW(host,wide(e.what()).c_str(),L"曲目加载失败",MB_OK);}
 
 }
@@ -890,7 +895,7 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
   if(scrub)seek(fraction*(song->clip.frames.size()-1));
   ReleaseCapture();pressed=0;scrub=false;
   if(id&&id==hit(lp)){
-   if(id==1)pick(win);
+   if(id==1||id==28)pick(win,id==28);
    else if(id==20||id==21){if(follow!=(id==21))SendMessage(win,WM_COMMAND,3,0);}
    else SendMessage(win,WM_COMMAND,id,0);
   }
@@ -903,6 +908,13 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
   if(follow&&wp=='L'&&!(lp&(1L<<30))){markLoop();return 0;}
   break;
  case WM_COMMAND:
+  if(wp>=10000&&wp<10000+course::route.size()){
+   int step=int(wp)-10000;
+   int index=course::route[step].index;
+   loadChoice(index);
+   if(selection==index){courseStep=step;follow=true;jumpGroup(0);}
+   return 0;
+  }
   if(wp>100&&wp<=100+menu.size()){loadChoice(int(wp)-101);return 0;}
   switch(LOWORD(wp)){
    case 2:
@@ -935,6 +947,9 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
    case 10:connect();break;
    case 19:if(camera.state==3)camera.state=2;break;
    case 15:if(camera.state&&camera.state!=4){camera.shutdown();}else{camera.start();}break;
+   case 29:if(courseStep>=0&&courseStep+1<int(course::route.size()))
+    SendMessage(win,WM_COMMAND,10001+courseStep,0);
+    break;
    case 11:loadChoice((selection+1)%menu.size());break;
   }
  return 0;
@@ -1326,11 +1341,23 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     log<<"MIDI wedding A5 group 8 -> 9 OK"<<endl;
    }
    int total=0;
+   if(fs::exists(root/"Czerny")&&count_if(menu.begin(),menu.end(),[](auto& r){return r.id>=5000;})!=170)throw runtime_error("incomplete books");
    for(auto& row:menu){
     log<<row.id<<" "<<flush; song=make_unique<Song>();song->load(row.id);
     if(!song->judge.count())throw runtime_error("groups");
     song->clip.cursor=song->judge.stop();follow=true;sheet=false;render();
     if(draw.indices.empty()||glGetError()!=GL_NO_ERROR)throw runtime_error("render");
+    if(row.id>=5000){
+     int adapted=0;
+     for(auto& hand:song->motion.arcs)for(auto& arc:hand)if(arc.source)++adapted;
+     log<<"groups "<<song->judge.count()<<" adapted "<<adapted<<" ";
+     if(row.id==5000||row.id==5100||row.id==5130){
+      selection=int(&row-menu.data());courseStep=course::at(selection);
+      captureTest=true;render();
+      fs::copy_file(root/"PianoNative.ppm",root/("Course"+to_string(row.id)+".ppm"),fs::copy_options::overwrite_existing);
+      courseStep=-1;selection=0;
+     }
+    }
    if(row.id==repertoire::weddingIndex){
     auto oldSelection=selection;selection=&row-menu.data();
     song->selectPart(2);jumpGroup(69);
@@ -1345,11 +1372,11 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     song->selectPart(0);jumpGroup(0);
    }
     if(hands.indices.empty()||glGetError()!=GL_NO_ERROR)throw runtime_error("hands");
-    if(row.id>=4000){
+    if(row.id>=4000&&row.id<5000){
      log<<"groups "<<song->judge.count()<<" ";
      for(int p:{1,2})if(song->selectPart(p))log<<"part "<<p<<" groups "<<song->judge.count()<<" ";
     }
-    if(row.id>=4000){
+    if(row.id>=4000&&row.id<5000){
      song->selectPart(0);song->clip.cursor=song->judge.stop();
      follow=false;sheet=true;
      auto savedOpacity=opacity;
@@ -1376,6 +1403,20 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     }
     total+=song->mesh;log<<"ok\n";
    }
+   if(fs::exists(root/"Czerny")){
+    for(int i=0;i<int(course::route.size());i++){
+     int id=menu[course::route[i].index].id;
+     if(id!=5000&&id!=5100&&id!=5130)continue;
+     SendMessage(host,WM_COMMAND,10000+i-1,0);
+     if(courseStep!=i-1||!follow)throw runtime_error("course warmup");
+     SendMessage(host,WM_COMMAND,29,0);
+     if(courseStep!=i||menu[selection].id!=id||!song->clip.paused||song->judge.completed())throw runtime_error("next lesson");
+     for(int hand:{1,2,0})if(!song->selectPart(hand))throw runtime_error("course hands");
+     follow=false;sheet=true;render();sheet=false;follow=true;
+    }
+    log<<"course navigation and split OK"<<endl;
+    courseStep=-1;selection=0;
+   }
    song=make_unique<Song>();song->load(0);auto& j=song->judge;auto& c=song->clip;
    c.paused=false;
    for(int i=0;i<50000&&!j.done();i++){
@@ -1386,7 +1427,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     j.update(c,.05,true,false,changes);
    }
    sheet=true;render();
-   if(menu.size()!=99+localScores.size()||total!=70||j.completed()!=MoonParts::total(MoonParts::Both)||j.review.wrong||glGetError())throw runtime_error("practice");
+   if(menu.size()!=99+localScores.size()+count_if(menu.begin(),menu.end(),[](auto& r){return r.id>=5000;})||total!=70||j.completed()!=MoonParts::total(MoonParts::Both)||j.review.wrong||glGetError())throw runtime_error("practice");
    const auto completed=j.completed();
    for(int part:{1,2}){
     if(!song->selectPart(part)||j.count()!=MoonParts::total(MoonParts::Part(part)))throw runtime_error("split");

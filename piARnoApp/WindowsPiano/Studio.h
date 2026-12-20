@@ -97,6 +97,13 @@ void controls(){
  box(W/2-86,10,172,36,9,0x101f32);
  tab(20,W/2-84,28,82,L"示范",!follow);tab(21,W/2+2,28,82,L"跟练",follow);
  if(follow)button(14,406,28,72,level==Difficulty::Beginner?L"入门":level==Difficulty::Normal?L"普通":L"严格");
+ button(28,489,28,108,L"技巧训练",courseStep>=0);
+ if(courseStep>=0){
+  auto& step=course::route[courseStep];
+  text(837,18,course::range(step.unit),12,green,0,138);
+  text(837,37,course::units[step.unit].goal,12,white,0,138);
+  if(courseStep+1<int(course::route.size()))button(29,987,28,91,L"下一课",false,follow&&j.done());
+ }
  if(camera.state==3)button(19,W-339,28,90,L"重新定位");
  box(W-221,25,6,6,3,midi?green:0xffbc63);
  button(10,W-212,28,92,midi?(hovered==10?L"重连 MIDI":L"MIDI 已连接"):L"MIDI 重连");
@@ -177,11 +184,36 @@ int hit(LPARAM l){
  for(auto& b:buttons)if(x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h)return b.id;
  return 0;
 }
-void pick(HWND win){
+void pick(HWND win,bool training){
+ if(training){
+  HMENU books=CreatePopupMenu();
+  for(int op:{599,849,299}){
+   HMENU book=CreatePopupMenu();
+   for(int u=0;u<int(size(course::units));u++){
+    auto& unit=course::units[u];if(unit.op!=op)continue;
+    HMENU list=CreatePopupMenu();
+    bool started=false;
+    for(int i=0;i<int(course::route.size());i++){
+     auto& step=course::route[i];if(step.unit!=u)continue;
+     auto& row=menu[step.index];
+     if(row.id>=5000&&!started){AppendMenuW(list,MF_SEPARATOR,0,nullptr);started=true;}
+     AppendMenuW(list,MF_STRING|(i==courseStep?MF_CHECKED:0),10000+i,row.title.c_str());
+    }
+    wstring label=course::range(u)+L"    "+unit.goal;
+    AppendMenuW(book,MF_POPUP,UINT_PTR(list),label.c_str());
+   }
+   AppendMenuW(books,MF_POPUP,UINT_PTR(book),op==599?L"01   车尔尼 599    基础入门":op==849?L"02   车尔尼 849    流畅训练":L"03   车尔尼 299    快速技巧");
+  }
+  POINT p{LONG(489*unit),LONG(48*unit)};ClientToScreen(win,&p);
+  int command=TrackPopupMenu(books,TPM_RETURNCMD,p.x,p.y,0,win,nullptr);
+  DestroyMenu(books);
+  if(command)SendMessage(win,WM_COMMAND,command,0);
+  return;
+ }
  HMENU main=CreatePopupMenu();
  for(int category:{0,1000,2000,3000}){
   HMENU sub=CreatePopupMenu();
-  for(int i=0;i<int(menu.size());i++)if(menu[i].id/1000==category/1000||(category==0&&menu[i].id>=4000))
+  for(int i=0;i<int(menu.size());i++)if(menu[i].id/1000==category/1000||(category==0&&menu[i].id>=4000&&menu[i].id<5000))
    AppendMenuW(sub,MF_STRING|(i==selection?MF_CHECKED:0),i+1,menu[i].title.c_str());
   AppendMenuW(main,MF_POPUP,UINT_PTR(sub),category==0?L"曲目":category==1000?L"真人课":category==2000?L"基础":L"双手");
  }

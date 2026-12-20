@@ -1,4 +1,22 @@
 #pragma once
+void animateScore(PianoLeap& clip,vector<moon::Shape> (&poses)[2],int endMs){
+ // Animate the simulated hand separately so pose transitions cannot shorten notes.
+ for(int h=0;h<2;++h){
+  auto& seq=poses[h];if(seq.empty())continue;
+  size_t i=0;
+  for(size_t n=0;n<clip.frames.size();++n){
+   float t=float(n*1000./clip.fps-650);
+   while(i+1<seq.size()&&seq[i+1].ms<=t)++i;
+   moon::Shape window[3]={seq[i],seq[min(i+1,seq.size()-1)],{}};
+   window[2].ms=endMs;
+   if(i+1==seq.size())window[1].ms=window[2].ms;
+   PianoLeap::Frame pose{};
+   moon::hand(pose,h,t,window);
+   clip.frames[n].hand[h]=pose.hand[h];
+  }
+ }
+ clip.restart();
+}
 // Private 4/4 scores. Header: bpm, measures, event count.
 // Events: sixteenth offset, duration, MIDI pitch, finger (1..5 left, 6..10 right).
 void loadLocalScore(PianoLeap& clip,const fs::path& path){
@@ -36,20 +54,5 @@ void loadLocalScore(PianoLeap& clip,const fs::path& path){
    frame.keys.set(k);frame.finger[k]=BYTE(d);frame.mask[h]|=1u<<f;
   }
  }
- // Animate the simulated hand separately so pose transitions cannot shorten notes.
- for(int h=0;h<2;++h){
-  auto& seq=poses[h];if(seq.empty())continue;
-  size_t i=0;
-  for(size_t n=0;n<clip.frames.size();++n){
-   float t=float(n*1000./clip.fps-650);
-   while(i+1<seq.size()&&seq[i+1].ms<=t)++i;
-   moon::Shape window[3]={seq[i],seq[min(i+1,seq.size()-1)],{}};
-   window[2].ms=ms(bars*16);
-   if(i+1==seq.size())window[1].ms=window[2].ms;
-   PianoLeap::Frame pose{};
-   moon::hand(pose,h,t,window);
-   clip.frames[n].hand[h]=pose.hand[h];
-  }
- }
- clip.restart();
+ animateScore(clip,poses,ms(bars*16));
 }
