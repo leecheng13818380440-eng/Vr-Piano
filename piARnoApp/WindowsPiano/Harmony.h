@@ -49,6 +49,46 @@ Reading read(const Keys& keys){
  }
  return {to_wstring(keys.count())+L" 音同奏",L""};
 }
+struct Sequence {wstring title,quality,notes;};
+Sequence sequence(const History& history,double time){
+ Sequence result;
+ if(!history.count||time-history.groups[history.count-1].time>History::gap)return result;
+ Keys keys;
+ int first=history.count-1;
+ // Longest matching suffix: a seventh extends the triad, unrelated earlier notes fall away.
+ for(int i=first;i>=0;i--){
+  auto& g=history.groups[i];
+  if(history.groups[history.count-1].time-g.time>History::span)break;
+  keys|=g.keys;
+  if(i==history.count-1||keys.count()<3)continue;
+  auto chord=read(keys);
+  if(chord.detail.empty())continue;
+  result.title=chord.title;result.quality=chord.detail;first=i;
+ }
+ // Show the two most recent attacks while a third tone is still missing.
+ if(result.title.empty()){
+  if(first==0&&history.groups[first].keys.count()>1)return result;
+  first=max(0,first-1);
+ }
+ unsigned seen=0;
+ for(int i=first;i<history.count;i++)for(int k=0;k<int(keys.size());k++){
+  unsigned bit=1u<<(k%12);
+  if(!history.groups[i].keys[k]||(seen&bit))continue;
+  if(seen)result.notes+=L" · ";
+  result.notes+=name(k);seen|=bit;
+ }
+ return result;
+}
+Sequence recent(){
+ if(follow)return sequence(played,GetTickCount64()*.001);
+ // Demo uses score time so pause and scrubbing do not collect unrelated notes.
+ auto& j=song->judge;auto& c=song->clip;
+ size_t end=upcomingIndex();
+ History demo;
+ for(size_t i=end>demo.groups.size()?end-demo.groups.size():0;i<end;i++)
+  demo.add(double(j.onset(i))/c.fps,j.groupKeys(i));
+ return sequence(demo,c.cursor/c.fps);
+}
 void draw(float y,const Prompt& now,const Prompt& next){
  using namespace studio;
  box(0,y,W,44,0,0x11243a);
@@ -57,17 +97,26 @@ void draw(float y,const Prompt& now,const Prompt& next){
  auto label=[&](float x,const wchar_t* title,const Keys& keys,Color tint){
   auto a=read(keys);
   text(x,y,title,13,muted,0);
-  text(x+72,y,a.title,19,tint,0,109);
-  text(x+190,y,a.detail,14,white,0,125);
+  text(x+60,y,a.title,17,tint,0,92);
+  text(x+159,y,a.detail,14,white,0,105);
  };
- label(24,L"谱面",now.keys,green);
- label(772,L"实际按下",held,0xffce76);
- label(1110,L"下一组",next.keys,0x90cfff);
- for(float x:{750.f,1088.f})box(x,y-11,1,22,0,0x36506a);
+ label(20,L"谱面",now.keys,green);
+ label(562,L"实际按下",held,0xffce76);
+ label(1156,L"下一组",next.keys,0x90cfff);
+ for(float x:{552.f,832.f,1144.f})box(x,y-11,1,22,0,0x36506a);
+ auto seq=recent();
+ text(846,y,follow?L"分解和弦":L"示范分解",13,muted,0);
+ if(seq.title.empty()){
+  text(922,y,seq.notes.empty()?L"—":seq.notes,15,muted,0,205);
+ }else{
+  text(921,y,seq.title,19,0xd5b3ff,0,98);
+  text(1028,y-9,seq.quality,13,white,0,110);
+  text(1028,y+9,seq.notes,13,0xd5b3ff,0,110);
+ }
  int n=int(now.keys.count()),i=0;
- float step=min(58.f,400.f/max(1,n));
+ float step=min(52.f,260.f/max(1,n));
  for(int k=28;k<=100;k++)if(now.keys[k]){
-  float x=339+i++*step;
+  float x=286+i++*step;
   Color tint=now.side[k]?0x60ceff:0xff83b2;
   bool hit=follow&&!song->judge.missing()[k];
   box(x,y-13,step-4,26,5,hit?green:tint);
@@ -76,6 +125,20 @@ void draw(float y,const Prompt& now,const Prompt& next){
  }
 }
 void test(){
+ History h;
+ auto add=[&](double t,int k){h.add(t,Keys{}.set(k));};
+ add(0,60);add(.01,64);add(.02,67);
+ if(!sequence(h,.1).title.empty())throw runtime_error("simultaneous chord");
+ add(3,60);add(4,64);
+ if(sequence(h,4).notes!=L"C · E")throw runtime_error("pending arpeggio");
+ add(5,67);
+ if(sequence(h,5).title!=L"C"||sequence(h,5).notes!=L"C · E · G")throw runtime_error("broken triad");
+ add(6,71);
+ if(sequence(h,6).title!=L"Cmaj7"||!sequence(h,9).title.empty())throw runtime_error("extended arpeggio");
+ add(10,67);add(11,63);add(12,60);
+ if(sequence(h,12).title!=L"Cm")throw runtime_error("descending arpeggio");
+ add(16,60);add(17,72);add(18,64);
+ if(!sequence(h,18).title.empty())throw runtime_error("octave false positive");
  auto expect=[](std::initializer_list<int> notes,const wchar_t* want){
   Keys keys;for(int k:notes)keys.set(k);
   if(read(keys).title!=want)throw runtime_error("harmony recognition");

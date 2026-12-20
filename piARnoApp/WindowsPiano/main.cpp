@@ -181,6 +181,7 @@ Ghost& ghostMode(){return follow?practiceHand:showHand;}
 bool captureTesting=false,captureTest=false; int speed=50,selection=0;
 vector<practice::Change> events;
 Keys held;
+#include "AttackHistory.h"
 struct KeyLight {
  double down=-10,up=-10;
  float peak=0,released=0;
@@ -239,11 +240,14 @@ void drainMidi(){
  copy_n(incoming.data.begin(),batch.count,batch.data.begin());
  incoming.count=0;incoming.overflow=false;
  ReleaseSRWLockExclusive(&midiLock);
- if(batch.overflow){held.reset();events.clear();lights={};song->judge.resetInput();}
+ if(batch.overflow){harmony::played={};held.reset();events.clear();lights={};song->judge.resetInput();}
  for(size_t i=0;i<batch.count;i++){
   auto e=batch.data[i];
   bool down=e.velocity>0;
-  if(down){lastInput=e.key;++attacksReceived;}
+  if(down){
+   lastInput=e.key;++attacksReceived;
+   harmony::played.add(e.time,Keys{}.set(e.key));
+  }
   held[e.key]=down;
   lights[e.key].change(down,e.velocity,e.time);
   events.push_back({e.key,down,e.time});
@@ -252,7 +256,7 @@ void drainMidi(){
 void connect(){
  if(midi){midiInStop(midi);midiInReset(midi);midiInClose(midi);midi=nullptr;}
  incoming.count=0;incoming.overflow=false;lastInput=-1;attacksReceived=0;
- events.clear();held.reset();lights={};song->judge.resetInput();
+ events.clear();held.reset();lights={};song->judge.resetInput();harmony::played={};
  for(UINT i=0;i<midiInGetNumDevs();i++){
   MIDIINCAPSW caps{};
   if(midiInGetDevCapsW(i,&caps,sizeof caps))continue;
@@ -776,6 +780,7 @@ void setRun(bool run){
  song->clip.paused=!run;piano.silence();
 }
 void seek(double where){
+ harmony::played={};
  rails={};
  auto& c=song->clip;auto& j=song->judge;
  where=std::clamp(where,0.,double(c.frames.size()-1));
@@ -789,6 +794,7 @@ void seek(double where){
  piano.silence();events.clear();
 }
 void jumpGroup(int n){
+ harmony::played={};
  auto& j=song->judge;
  n=std::clamp(n,0,int(j.count())-1);
  if(segment.outside(n))segment={};
@@ -841,6 +847,7 @@ void update(double dt){
  render();
 }
 void loadChoice(int ix){
+ harmony::played={};
  setRun(false);
  try{
   auto next=make_unique<Song>();next->load(menu.at(ix).id);
@@ -1198,6 +1205,9 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    markLoop();if(segment.active())throw runtime_error("loop clear");
    jumpGroup(54);SendMessage(host,WM_COMMAND,16,0);
    if(gate.completed()!=53)throw runtime_error("previous group");
+   harmony::played.add(1,Keys{}.set(60));
+   jumpGroup(53);
+   if(harmony::played.count)throw runtime_error("jump retained chord");
    log<<"practice loop OK"<<endl;
    clip.paused=true;
    gate.seekPractice(song->clip,7);song->clip.cursor=gate.stop();
@@ -1211,6 +1221,17 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    if(held.count()!=1||!held[75])throw runtime_error("release");
    input(128,75,0);events.clear();
    if(held.any())throw runtime_error("stuck glow");
+   harmony::played={};
+   for(int key:{60,64,67}){
+    input(144,key,80);input(128,key,0);
+    for(int i=0;i<harmony::played.count;i++)harmony::played.groups[i].time-=.4;
+   }
+   if(held.any()||harmony::sequence(harmony::played,GetTickCount64()*.001).title!=L"C")
+    throw runtime_error("released MIDI arpeggio");
+   captureTest=true;render();
+   fs::copy_file(root/"PianoNative.ppm",root/"Arpeggio.ppm",fs::copy_options::overwrite_existing);
+   events.clear();harmony::played={};
+   log<<"MIDI arpeggio OK"<<endl;
    draw.clear();keyGlow(60,mint);keyGlow(73,mint);
    if(draw.indices.empty()||draw.vertices.size()!=156)throw runtime_error("key contours");
    KeyLight pulse;
