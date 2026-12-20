@@ -56,37 +56,45 @@ void tutorCues(float start,float bottom,float scale,float mid){
  int count=0;
  for(int k=28;k<=100;k++)if(p.keys[k]){
   int finger=p.fingers[k];
-  float x=W*.5f+(lane(k)-mid)*scale;
-  // Anchor the cue to the key center, independent of hand movement.
-  const float center=(start+bottom)*.5f;
-  const float radius=min(14.f*size,(bottom-start)*.37f);
-  bool close=(k>28&&p.keys[k-1])||(k<100&&p.keys[k+1]);
-  float y=center+(close?(sharp(k)?-1.f:1.f)*(bottom-start)*.20f:0.f);
-  float r=close?min(radius,(bottom-start)*.25f):radius;
-  marks[count++]={x,y,r,finger,p.side[k]?0x6de1ffu:0xff91bdu};
+  // Follow the projected fingertip throughout the approach, including lifted fingers.
+  if(finger<1||finger>5)continue;
+  int index=song->allTips[p.side[k]*5+finger-1];
+  if(index<0)continue;
+  const auto* v=hands.vertices.data()+3*index;
+  float x=W*.5f+(1000*v[0]-mid)*scale;
+  float y=start+(62+1000*(.9510565f*v[2]-.309017f*v[1]))*scale;
+  marks[count++]={x,y,12*size,finger,p.side[k]?0x6de1ffu:0xff91bdu};
  }
  for(int i=0;i<count;i++)for(int j=0;j<i;j++){
   auto& a=marks[i];auto& b=marks[j];
-  float limit=.46f*hypotf(a.x-b.x,a.y-b.y);
+  float limit=max(7.f,.48f*hypotf(a.x-b.x,a.y-b.y));
   a.r=min(a.r,limit);b.r=min(b.r,limit);
  }
  for(int i=1;i<count;i++){
   auto& a=marks[i-1];auto& b=marks[i];
-  stroke(a.x,a.y,b.x,b.y,5,ground,alpha*.9f);
-  stroke(a.x,a.y,b.x,b.y,2.2f,beat.ready?RecitalSkin::strikeGold:muted,alpha);
+  float dx=b.x-a.x,dy=b.y-a.y,len=hypotf(dx,dy);
+  if(len<=a.r+b.r+4)continue;
+  float u=(a.r+2)/len,v=(b.r+2)/len;
+  stroke(a.x+dx*u,a.y+dy*u,b.x-dx*v,b.y-dy*v,1.4f,beat.ready?RecitalSkin::strikeGold:muted,alpha*.5f);
  }
  for(int i=0;i<count;i++){
   auto [x,y,r,finger,hand]=marks[i];
-  if(captureTesting&&(y+r+1>bottom||y-r-1<start))
-   throw runtime_error("cue outside dedicated strip");
   Color ink=beat.ready?RecitalSkin::strikeGold:hand;
-  float inner=r*.62f;
-  disc(x,y,r+1,ground,.94f*alpha);
-  ring(x,y,r,r*.21f,hand,alpha*.45f);
-  ring(x,y,r,r*.21f,ink,alpha,beat.progress);
+  ring(x,y,r+1,3.8f,ground,alpha*.62f);
+  ring(x,y,r,1.8f,hand,alpha*.48f);
+  ring(x,y,r,1.8f,ink,alpha*.95f,beat.progress);
   float angle=6.2831853f*beat.progress-1.5707963f;
-  disc(x+cosf(angle)*r*.895f,y+sinf(angle)*r*.895f,r*.14f,white,alpha);
-  disc(x,y,inner,beat.ready?ink:ground,alpha);
-  if(finger)text(x,y,to_wstring(finger),min(14.f,r*1.15f),beat.ready?ground:white,.5f,r*1.2f,alpha);
+  disc(x+cosf(angle)*(r-.9f),y+sinf(angle)*(r-.9f),1.6f,white,alpha);
+  // Keep the pad clear. Drop the number if no free space remains outside the halo.
+  for(int side:{0,-1,1}){
+   float tx=x+side*(r+8),ty=side?y:y-r-9;
+   if(ty<start+8||ty>bottom-8||tx<7||tx>W-7)continue;
+   bool clear=true;
+   for(int j=0;j<count;j++)if(j!=i&&hypotf(tx-marks[j].x,ty-marks[j].y)<marks[j].r+9)clear=false;
+   if(!clear)continue;
+   box(tx-6,ty-7,12,14,5,ground,alpha*.72f);
+   text(tx,ty,to_wstring(finger),12,white,.5f,12,alpha);
+   break;
+  }
  }
 }
