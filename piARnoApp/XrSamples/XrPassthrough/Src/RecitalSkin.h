@@ -115,6 +115,7 @@ class RecitalSkin {
         }
     }
 public:
+    static constexpr unsigned strikeGold=0xffcd39;
     static constexpr unsigned demoColor(int side){return side?0x009fff:0xff297f;}
     static constexpr int fingertip(int f){return tip[f];}
     bool load(const void* bytes,size_t length,size_t samples=360) {
@@ -205,9 +206,9 @@ public:
                 if(solidTutor){
                     // A shaded matte hand, with only the striking digit lit along its full length.
                     const V neutral=side?V{52,84,128}:V{136,65,98};
-                    const V lit=side?V{8,208,255}:V{255,56,133};
+                    const float lit=float((strikeGold>>(16-8*j))&255);
                     color=neutral[j]*diffuse+12.f+rim*37.f;
-                    if(down)color=lit[j]*(.63f+.28f*diffuse+.12f*cap)+rim*22.f+cap*11.f;
+                    if(down)color=lit*(.63f+.28f*diffuse+.12f*cap)+rim*22.f+cap*11.f;
                 }else if(demo){
                     // Tint the glass and its rim with the same hue as the key.
                     float key=float((demoColor(side)>>(16-8*j))&255);

@@ -770,9 +770,9 @@ void render(){
    float x=W*.5f+(1000*v[0]-mid)*W/(lane(100)-lane(28)+46);
    float y=stripStart+(handOffset+1000*(.9510565f*v[2]-.309017f*v[1]))*scale;
    y=std::clamp(y,stripStart+11,top-11);
-   box(x-14,y-14,28,28,14,RecitalSkin::demoColor(d/5),alpha*.42f);
-   box(x-11,y-11,22,22,11,white,alpha);
-   box(x-10,y-10,20,20,10,RecitalSkin::demoColor(d/5),alpha);
+   // Keep the digit legible where a fingertip crosses a bright key.
+   box(x-11,y-11,22,22,11,ground,alpha);
+   box(x-9.5f,y-9.5f,19,19,9.5f,RecitalSkin::strikeGold,alpha);
    box(x-8,y-8,16,16,8,ground,alpha);
    text(x,y,to_wstring(d%5+1),13,white,.5f,16,alpha);
   }
@@ -1125,7 +1125,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
      int bright=0;
      for(size_t v=3;v<hands.colors.size();v+=4){
       if(hands.colors[v]!=255)throw runtime_error("translucent tutor");
-      if(hands.colors[v-2]>160&&hands.colors[v-1]>200)++bright;
+      if(hands.colors[v-3]>195&&hands.colors[v-2]>150&&hands.colors[v-1]<100)++bright;
      }
      if(bright<30)throw runtime_error("finger highlight");
      auto defaults=opacity;
@@ -1312,8 +1312,8 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
       int v=song->tipVertex[d];
       if((v>=0)!=bool(frame.mask[d/5]&(1u<<(d%5))))throw runtime_error("demo finger mask");
       if(v>=0){
-       int delta=int(hands.colors.at(4*v))-hands.colors.at(4*v+2);
-       if(d<5?delta<70:delta>-190)throw runtime_error("demo fingertip color");
+       if(hands.colors.at(4*v)<220||hands.colors.at(4*v+1)<170||hands.colors.at(4*v+2)>100)
+        throw runtime_error("expected gold demo fingertip");
       }
      }
      fs::copy_file(root/"PianoNative.ppm",root/"DemoTips.ppm",fs::copy_options::overwrite_existing);
