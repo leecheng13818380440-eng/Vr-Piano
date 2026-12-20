@@ -163,6 +163,7 @@ HMIDIIN midi;
 HWAVEOUT audio;
 HWND host,view;
 HDC dc;HGLRC rc;
+constexpr float waterfallSeconds=3.4f;
 int waterfallTilt=65;
 bool follow=false,sheet=false,scrub=false,focusMode=true;
 enum class Ghost {Smart,Full,Off};
@@ -331,7 +332,7 @@ size_t upcomingIndex(){
 }
 Prompt previewGroup(){
  auto p=groupPrompt(upcomingIndex(),false);
- return !follow&&p.seconds>Cues::horizon?Prompt{}:p;
+ return !follow&&p.seconds>waterfallSeconds?Prompt{}:p;
 }
 // Infer connected single notes only when they touch or overlap in the same hand.
 // A recorded performance does not provide the composer's phrase markings.
@@ -409,7 +410,7 @@ struct RailMotion {
   float u=float(std::clamp(t,0.,1.));
   return u*u*(3-2*u);
  }
- float farY=0,farAlpha=1,previewStart=0;
+ float farY=0,farAlpha=1,previewStart=0,distantAlpha=0;
  static float spacing(const Prompt& from,const Prompt& to){
   return std::clamp(float(to.seconds-from.seconds)*220.f,31.f,76.f);
  }
@@ -433,7 +434,8 @@ struct RailMotion {
   emphasis=max(ease(age/.14),ease(progress*2));
   float blend=max(ease(age/.18),ease(progress*1.6));
   previewAlpha=previewStart+(1-previewStart)*blend;
-  farAlpha=.46f*blend;
+  farAlpha=.32f+.29f*blend;
+  distantAlpha=blend;
   previewY=max(y+spacing(now,next),float(next.seconds)*rate);
   farY=max(previewY+spacing(next,farNote),float(farNote.seconds)*rate);
   group=index;last=now;visible=true;
@@ -474,6 +476,18 @@ void focusRails(const Prompt& now,const Prompt& next){
  if(next.keys.any())joinMelody(upcomingIndex(),rails.y,rails.previewY);
  if(farNote.keys.any())joinMelody(upcomingIndex()+1,rails.previewY,rails.farY);
  bar(rails.tail,0,53,1,1);
+ // Reuse the same spacing as the next two groups, without adding distant labels.
+ Prompt prior=farNote;
+ float pos=rails.farY;
+ for(int offset=3;offset<=4&&prior.keys.any();++offset){
+  auto distant=prompt(offset);
+  if(distant.keys.none())break;
+  pos=max(pos+RailMotion::spacing(prior,distant),float(distant.seconds)*RailMotion::rate);
+  if(pos>=330)break;
+  float a=offset==3?.18f+.14f*rails.distantAlpha:.18f*rails.distantAlpha;
+  bar(distant,pos,25,0,a);
+  prior=distant;
+ }
  bar(farNote,rails.farY,25,0,rails.farAlpha);
  bar(next,rails.previewY,25+6*rails.previewAlpha,.48f,rails.previewAlpha);
  float e=rails.emphasis;
@@ -519,10 +533,10 @@ void render(){
  const float scale=W/(lane(100)-lane(28)+46);
  // Reserve a stable strip even between hints. Keep the camera and strike line fixed.
  const float stripStart=56,bottom=H-108;
- const float strip=ghostMode()==Ghost::Off?0.f:std::clamp((H-420)*.55f,96.f,196.f);
+ const float strip=ghostMode()==Ghost::Off?0.f:std::clamp((H-420)*.49f,96.f,172.f);
  const float top=stripStart+strip;
- const float handOffset=68.f;
- const float base=max(top+135.f,bottom-(camera.state==3?245.f:160.f)*scale);
+ const float handOffset=61.f;
+ const float base=max(top+135.f,bottom-(camera.state==3?215.f:150.f)*scale);
  auto plane=[&]{
   glMatrixMode(GL_PROJECTION);glLoadIdentity();
   glOrtho(lane(28)-23,lane(100)+23,-250,332,-1000,1000);
@@ -580,11 +594,11 @@ void render(){
   float size=std::clamp(room/(.56f*v.size()),digit?12.f:12.5f,digit?14.f:16.f);
   if(digit&&high/unit<330) return;
   tags.push_back({W*.5f+(x-mid)*f*W/span,base-y*f*stretch*high/(332*unit),v,size});
- },follow?&hits:nullptr,cues,true,tutorOn&&opacity.tip);
+ },follow?&hits:nullptr,cues,true,tutorOn&&opacity.tip,waterfallSeconds);
  if(!focused){
   size_t start=follow?j.completed():upcomingIndex();
   for(size_t i=start;i<j.count()&&!segment.outside(int(i));++i){
-   auto y=[&](size_t n){return float(max(0.,(j.onset(n)-c.cursor)/c.fps)*330/Cues::horizon);};
+   auto y=[&](size_t n){return float(max(0.,(j.onset(n)-c.cursor)/c.fps)*330/waterfallSeconds);};
    if(y(i)>=330)break;
    if(!follow||i>=start+cues.count+size_t(j.waiting(c.cursor)))joinChord(j.groupKeys(i),y(i));
    if(i&&(!follow||i>start))joinMelody(i,y(i-1),y(i));
@@ -712,7 +726,7 @@ void render(){
  }
  glViewport(0,0,r.right,r.bottom);ortho();
  if(railDigits){
-  float lo=focused?rails.y:float(max(0.,current.seconds)*330/Cues::horizon);
+  float lo=focused?rails.y:float(max(0.,current.seconds)*330/waterfallSeconds);
   float f=perspective(lo);
   float cy=base-15-lo*f*stretch*high/(332*unit);
   // Centre the badge on the sloping rail at its own height.
@@ -1066,7 +1080,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    for(size_t i=0;i<gate.count();i++){
     clip.cursor=gate.onset(i);
     auto p=previewGroup();
-    if(i+1==gate.count()?p.keys.any():(gate.onset(i+1)-clip.cursor<=Cues::horizon*clip.fps&&p.keys!=gate.groupKeys(i+1)))throw runtime_error("demo preview");
+    if(i+1==gate.count()?p.keys.any():(gate.onset(i+1)-clip.cursor<=waterfallSeconds*clip.fps&&p.keys!=gate.groupKeys(i+1)))throw runtime_error("demo preview");
    }
    {
     Prompt chord;chord.keys.set(48).set(51).set(55).set(58);

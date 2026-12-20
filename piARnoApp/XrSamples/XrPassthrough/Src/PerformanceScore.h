@@ -511,23 +511,23 @@ struct Drawing {
     }
     template<class KeyX,class Label>
     void waterfall(const Timeline& song,double now,KeyX keyX,Label label,
-                   const std::bitset<128>* hits=nullptr,const Cues& cues={},bool handColors=false,bool tipLabels=false) {
+                   const std::bitset<128>* hits=nullptr,const Cues& cues={},bool handColors=false,bool tipLabels=false,float lookAhead=Cues::horizon) {
         clear();
         const float left=keyX(28)-10,right=keyX(100)+10;
         const float mid=(left+right)/2;
         fadeStrip(mid,0,right-left,runway,{8,18,43,88},{26,42,68,0});
         z=.15f;
         auto pulse=[&](double time,bool down){
-            if(time<=now || time>=now+horizon)return;
-            float y=float(time-now)*runway/horizon;
+            if(time<=now || time>=now+lookAhead)return;
+            float y=float(time-now)*runway/lookAhead;
             box(mid,y,right-left,down?1.6f:.9f,{220,238,255,uint8_t((down?115:62)*(1-y/runway))});
         };
         if(song.bars.empty()){
             const double beat=std::max(.1,song.beat);
-            for(double t=song.origin+std::floor((now-song.origin)/beat)*beat;t<now+horizon;t+=beat)
+            for(double t=song.origin+std::floor((now-song.origin)/beat)*beat;t<now+lookAhead;t+=beat)
                 pulse(t,false);
         }else for(const auto& bar:song.bars){
-            if(bar.start>=now+horizon)break;
+            if(bar.start>=now+lookAhead)break;
             if(bar.end<=now)continue;
             const int stride=std::max(1,16/bar.bottom);
             for(size_t i=0;i+1<bar.ticks.size();i+=stride)pulse(bar.ticks[i],i==0);
@@ -539,7 +539,7 @@ struct Drawing {
         for(size_t i=0;i<cues.count;++i){
             const auto& a=cues.upcoming[i];
             if(a.keys.count()<2)continue;
-            float y=float(a.ahead)*runway/horizon;
+            float y=float(a.ahead)*runway/lookAhead;
             if(y<3 || y>=runway)continue;
             Ink link=gold;
             link[3]=uint8_t(cues.intensity*(i?145:230)*std::min(1.f,(runway-y)/80));
@@ -559,7 +559,7 @@ struct Drawing {
         // note's actual leading edge, even on slow playback and repeated notes.
         const auto preview=cues.previewKeys();
         if(float t=cues.strength();t>0 && preview.any()) {
-            const float y=float(cues.upcoming[0].ahead)*runway/horizon;
+            const float y=float(cues.upcoming[0].ahead)*runway/lookAhead;
             Ink ink=cues.previewInk();
             ink[3]=uint8_t(82*t);
             z=.36f;
@@ -576,9 +576,9 @@ struct Drawing {
         std::array<Ink,128> hand{};
         for(auto& c:hand) c=gold;
         for(const auto& n:song.notes) {
-            if(n.midi<28 || n.midi>100 || n.end<=now || n.start>=now+horizon) continue;
-            float x=keyX(n.midi),lo=float(std::max(0.,n.start-now))*runway/horizon;
-            float hi=std::min(runway,float(n.end-now)*runway/horizon);
+            if(n.midi<28 || n.midi>100 || n.end<=now || n.start>=now+lookAhead) continue;
+            float x=keyX(n.midi),lo=float(std::max(0.,n.start-now))*runway/lookAhead;
+            float hi=std::min(runway,float(n.end-now)*runway/lookAhead);
             float h=hi-lo;
             if(!hits && n.start<=now) glow.set(n.midi);
             if(h<.5f) continue;
