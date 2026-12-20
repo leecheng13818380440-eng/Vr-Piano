@@ -205,9 +205,9 @@ public:
                 float color=body+(accent[j]*(.82f+.18f*diffuse)-body)*pigment+shine;
                 if(solidTutor){
                     // A shaded matte hand, with only the striking digit lit along its full length.
-                    const V neutral=side?V{52,84,128}:V{136,65,98};
+                    const V neutral{195,134,108};
                     const float lit=float((strikeGold>>(16-8*j))&255);
-                    color=neutral[j]*diffuse+12.f+rim*37.f;
+                    color=neutral[j]*diffuse+9.f+rim*26.f;
                     if(down)color=lit*(.63f+.28f*diffuse+.12f*cap)+rim*22.f+cap*11.f;
                 }else if(demo){
                     // Tint the glass and its rim with the same hue as the key.

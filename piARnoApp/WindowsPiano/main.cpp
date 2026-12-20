@@ -505,15 +505,17 @@ void render(){
  using namespace studio;
  unit=r.right/1440.f;W=1440;H=r.bottom/unit;
  const bool tutorOn=ghostMode()!=Ghost::Off;
- // Use the same number of pixels per millimetre in both axes. Crop the
- // wrist on a short window instead of squeezing it into a fixed strip.
- const float scale=W/(lane(100)-lane(28)+46);
- // Reserve a stable strip even between hints. Keep the camera and strike line fixed.
- const float stripStart=56,bottom=H-108;
- const float strip=ghostMode()==Ghost::Off?0.f:std::clamp((H-420)*.49f,96.f,172.f);
+ // Both keyboards share a metric viewport. Fit the pair as a unit, never flatten the hand.
+ const float stripStart=56,bottom=H-108,span=lane(100)-lane(28)+46;
+ const float available=max(1.f,bottom-stripStart);
+ const float handDepth=205.f,handOffset=62.f;
+ const float desired=tutorOn?min(W/span,available*.355f/handDepth):W/span;
+ const int inset=max(0,int((r.right-desired*span*unit)*.5f+.5f));
+ const int sceneWidth=max(1,int(r.right)-2*inset);
+ const float scale=sceneWidth/(unit*span);
+ const float strip=tutorOn?handDepth*scale:0.f;
  const float top=stripStart+strip;
- const float handOffset=61.f;
- const float base=max(top+135.f,bottom-(camera.state==3?215.f:150.f)*scale);
+ const float base=tutorOn?bottom-strip:max(top+135.f,bottom-(camera.state==3?215.f:150.f)*scale);
  auto plane=[&]{
   glMatrixMode(GL_PROJECTION);glLoadIdentity();
   glOrtho(lane(28)-23,lane(100)+23,-250,332,-1000,1000);
@@ -521,7 +523,7 @@ void render(){
  };
  int seam=int(r.bottom-base*unit),high=r.bottom-int(top*unit)-seam;
  auto runway=[&]{
-  glViewport(0,seam-250*high/332,r.right,582*high/332);
+  glViewport(inset,seam-250*high/332,sceneWidth,582*high/332);
   plane();
  };
  runway();
@@ -564,13 +566,12 @@ void render(){
   if(follow&&(digit||(railDigits&&current.fingers[n.midi]&&y<108)))return;
   wstring v=digit?to_wstring(n.finger):wide(pitch(n.midi));
   float f=perspective(y);
-  float span=(lane(100)-lane(28)+46);
-  float room=(sharp(n.midi)?11:17)*W/span*f;
+  float room=(sharp(n.midi)?11:17)*scale*f;
   // Keep accidentals legible even at the far end of the perspective plane.
   if(!digit&&y>108)return;
   float size=std::clamp(room/(.56f*v.size()),digit?12.f:12.5f,digit?14.f:16.f);
   if(digit&&high/unit<330) return;
-  tags.push_back({W*.5f+(x-mid)*f*W/span,base-y*f*stretch*high/(332*unit),v,size});
+  tags.push_back({W*.5f+(x-mid)*f*scale,base-y*f*stretch*high/(332*unit),v,size});
  },follow?&hits:nullptr,cues,true,tutorOn&&opacity.tip,waterfallSeconds);
  if(!focused){
   size_t start=follow?j.completed():upcomingIndex();
@@ -583,8 +584,16 @@ void render(){
  }
  triangles(draw);
  const int bedHeight=int(582*scale*unit+.5f);
- glViewport(0,seam-int(250*scale*unit+.5f),r.right,bedHeight);
+ glViewport(inset,seam-int(250*scale*unit+.5f),sceneWidth,bedHeight);
  plane();
+ auto virtualKey=[&](int k,bool b,Ink col){
+  if(b)draw.box(lane(k),-45,15,88,{6,12,23,204});
+  Ink low=col;
+  for(int i=0;i<3;i++)low[i]=BYTE(col[i]*(b?.56f:.88f));
+  draw.fadeStrip(lane(k),b?-86:-135,b?13:22.6f,0,low,col);
+   draw.box(lane(k),b?-82:-133,b?11:21,2,b?Ink{88,100,121,170}:Ink{249,253,255,206});
+   if(b)draw.box(lane(k),-40,10,77,{53,66,89,BYTE(col[0]==21?120:24)});
+ };
  const bool calibrated=camera.state==3;
  bool live=camera.draw();
  const double lightTime=GetTickCount64()*.001;
@@ -623,14 +632,7 @@ void render(){
    continue;
   }
   for(int i=0;i<3;i++)col[i]=BYTE((base[i]*(100-opacity.key)+col[i]*opacity.key+50)/100);
-  if(b)draw.box(lane(k),-45,15,88,{6,12,23,204});
-  Ink low=col;
-  for(int i=0;i<3;i++)low[i]=BYTE(col[i]*(b?.56f:.88f));
-  draw.fadeStrip(lane(k),b?-86:-135,b?13:22.6f,0,low,col);
-  if(!live){
-   draw.box(lane(k),b?-82:-133,b?11:21,2,b?Ink{88,100,121,170}:Ink{249,253,255,206});
-   if(b)draw.box(lane(k),-40,10,77,{53,66,89,BYTE(col[0]==21?120:24)});
-  }
+  virtualKey(k,b,col);
  }
  // A hollow notch at the key front previews position only. It never crosses the strike line.
  if(!sheet&&opacity.key>0)for(int k=28;k<=100;k++)if(preview.keys[k]&&!held[k]){
@@ -657,24 +659,20 @@ void render(){
   const int low=r.bottom-int(top*unit),height=int(top*unit)-int(stripStart*unit);
   glEnable(GL_SCISSOR_TEST);
   glScissor(0,low,r.right,height);
-  glViewport(0,low,r.right,height);
+  glViewport(inset,low,sceneWidth,height);
   glMatrixMode(GL_PROJECTION);glLoadIdentity();
   glOrtho(lane(28)-23,lane(100)+23,-strip/scale,0,-1000,1000);
   glMatrixMode(GL_MODELVIEW);glLoadIdentity();glScalef(1000,1000,1000);
   draw.clear();
-  draw.box(mid,-90,1100,190,{9,20,35,255});
+  draw.box(mid,-handDepth*.5f,1100,handDepth,{9,20,35,255});
   for(int b=0;b<2;b++)for(int k=28;k<=100;k++)if(sharp(k)==bool(b)){
-   float x=lane(k),depth=(b?73.f:118.f)*min(1.f,strip/(124*scale)),width=b?14.f:22.5f;
    bool active=follow?current.seconds<=.65&&current.keys[k]:pose.keys[k];
-   Ink col=b?Ink{22,35,54,255}:Ink{158,180,201,255};
+   Ink col=b?Ink{21,33,52,255}:Ink{218,231,244,255};
    if(active){
     Ink tint=hits[k]?Ink{82,235,173,255}:accent(follow?current.side[k]:MoonParts::handAt(pose,k)==MoonParts::Left?0:1);
     for(int i=0;i<3;i++)col[i]=BYTE((col[i]*(100-opacity.key)+tint[i]*opacity.key+50)/100);
    }
-   Ink edge=col;
-   for(int i=0;i<3;i++)edge[i]=BYTE(col[i]*(active?.95f:b?.54f:.76f));
-   if(b)draw.box(x,-depth*.5f,15.5f,depth+2,{4,11,24,230});
-   draw.fadeStrip(x,-depth,width,0,edge,col);
+   virtualKey(k,b,col);
   }
   triangles(draw);
   glDisable(GL_SCISSOR_TEST);
@@ -711,7 +709,7 @@ void render(){
   if(a.y+6>base||a.y<top+6)continue;
   if(a.y>base-28&&held.any()){
    bool covered=false;
-   for(int k=28;k<=100;k++)if(held[k]&&abs(a.x-(W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46)))<18)covered=true;
+   for(int k=28;k<=100;k++)if(held[k]&&abs(a.x-(W*.5f+(lane(k)-mid)*scale))<18)covered=true;
    if(covered)continue;
   }
   bool occupied=false;
@@ -725,15 +723,15 @@ void render(){
   text(a.x,a.y,a.value,a.size);
  }
  if(!focused||c.paused)for(int k=36;k<=96;k+=12){
-  float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
-  text(x,base+(bottom-base)*.49f,wide(pitch(k)),13,live?white:0x36516d);
+  float x=W*.5f+(lane(k)-mid)*scale;
+  text(x,base+min(119.f*scale,bottom-base-10.f),wide(pitch(k)),13,live?white:0x36516d);
  }
  // Marker and mesh share the same projection.
  if(tutorOn&&opacity.tip){
   const float alpha=opacity.tip*.01f;
   for(int d=0;d<10;++d)if(song->tipVertex[d]>=0){
    const auto* v=hands.vertices.data()+3*song->tipVertex[d];
-   float x=W*.5f+(1000*v[0]-mid)*W/(lane(100)-lane(28)+46);
+   float x=W*.5f+(1000*v[0]-mid)*scale;
    float y=stripStart+(handOffset+1000*(.9510565f*v[2]-.309017f*v[1]))*scale;
    y=std::clamp(y,stripStart+11,top-11);
    // Keep the digit legible where a fingertip crosses a bright key.
@@ -745,12 +743,14 @@ void render(){
  }
  // Render after the hands and labels, even when paused or reading the score.
  for(int k=28;k<=100;k++)if(held[k]){
-  float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
+  float x=W*.5f+(lane(k)-mid)*scale;
   if(railDigits&&current.fingers[k]&&hits[k])continue;
   if(cues.wrong[k]){box(x-5,base-14,10,10,5,0xff3840);continue;}
   box(x-7,base-16,14,14,7,0x093e38);
   box(x-5,base-14,10,10,5,0x52ebad);
  }
+ if(captureTesting&&tutorOn&&(abs((bottom-base)-strip)>.01f||strip/scale<200))
+  throw runtime_error("mismatched tutor and camera bounds");
  if(captureTesting&&glIsEnabled(GL_SCISSOR_TEST))throw runtime_error("tutor clip leak");
  controls();
  if(captureTest){
@@ -1230,6 +1230,11 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     if(!song->judge.count())throw runtime_error("groups");
     song->clip.cursor=song->judge.stop();follow=true;sheet=false;render();
     if(draw.indices.empty()||glGetError()!=GL_NO_ERROR)throw runtime_error("render");
+   if(row.id==repertoire::weddingIndex){
+    song->selectPart(2);jumpGroup(77);captureTest=true;render();
+    fs::copy_file(root/"PianoNative.ppm",root/"WeddingHands.ppm",fs::copy_options::overwrite_existing);
+    song->selectPart(0);jumpGroup(0);
+   }
     if(hands.indices.empty()||glGetError()!=GL_NO_ERROR)throw runtime_error("hands");
     if(row.id>=4000){
      log<<"groups "<<song->judge.count()<<" ";
