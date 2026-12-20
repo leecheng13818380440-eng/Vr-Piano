@@ -15,6 +15,9 @@ struct Camera {
  Grid grid{},displayGrid{};
  // The key bed has two different planes. A finger spanning them must not
  // inherit the sideways step at the black lip. Both passes share this mesh.
+ static float bedDepth(int row){
+  return row<=7?7.55f*row/7:row<=12?8.03f+(row-8)*.9925f:float(row);
+ }
  static void handMesh(const vector<BYTE>& image,int width,int height,const Grid& src,Grid& dest){
   dest=src;
   for(int k=1;k<43;k++){
@@ -35,7 +38,10 @@ struct Camera {
    if(abs(depth)<.001f)continue;
    for(int row=1;row<12;row++){
     int i=start+88*row;
-    float t=(src[i+1]-src[start+1])/depth;
+    // Fingers pass over the step between black and white keys. Sample
+    // their vertical position continuously across the lip, too.
+    float t=bedDepth(row)/12.f;
+    dest[i+1]+=blend*(src[start+1]+depth*t-src[i+1]);
     float straight=src[start]+(src[end]-src[start])*t;
     dest[i]+=blend*(straight-src[i]);
    }
@@ -80,7 +86,9 @@ struct Camera {
   }
   static BYTE opacity(int r,int g,int b){
    // Soft chroma thresholds suppress neutral white keys and dark key edges.
-   int warmth=min((r-g)*8,(r-b)*6);
+   // Preserve chroma contrast in the darker palm and wrist shadows.
+   int gain=std::clamp(168-max({r,g,b}),0,96);
+   int warmth=min((r-g)*8,(r-b)*6)*(128+gain)/128;
    return BYTE(std::clamp(min({warmth-30,(r-25)*9,(g-12)*14,(g-b+28)*10}),0,255));
   }
   void process(vector<BYTE>& image,int width,int height,const Grid& mesh){
@@ -235,9 +243,11 @@ struct Camera {
   glBindTexture(GL_TEXTURE_2D,tex);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,0x812F);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,0x812F);
+  float aspect=1;
   if(!foreground){
    lock_guard<mutex> guard(lock);
-   if(pixels.empty())return false;
+   if(pixels.empty()||!w||!h)return false;
+   aspect=float(w)/h;
    if(dirty){if(mode==3)handMesh(pixels,w,h,grid,displayGrid);glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,w,h,0,0x80E1,GL_UNSIGNED_BYTE,pixels.data());dirty=false;}
   }
   if(!foreground)glDisable(GL_BLEND);
@@ -250,9 +260,15 @@ struct Camera {
     glColor3f(shade,shade,shade);
     glTexCoord2f(1-(mode==3?displayGrid[k]:i/43.f),1-(mode==3?displayGrid[k+1]:y/20.f));
     // Row 7 is the detected black lip, row 8 starts the white surface.
-    float depth=y<=7?7.55f*y/7:y<=12?8.03f+(y-8)*.9925f:float(y);
-    // Expand the palm region gradually below the keys without moving the front.
-    if(mode==3&&depth>12)depth+=.034f*(depth-12)*(depth-12);
+    float depth=bedDepth(y);
+    if(mode!=3){
+     // Fit the complete camera frame while locating the keyboard.
+     float span=lane(100)-lane(28)+46;
+     float width=min(span,250.f*aspect);
+     glVertex2f((lane(28)+lane(100))*.5f+width*(i/43.f-.5f),-width/aspect*y/20.f);
+     continue;
+    }
+    // Keep the wrist on the same scale as the white key fronts.
     glVertex2f(lane(28)-11.8f+i*23.6f,-136.f*depth/12);
    }
    glEnd();

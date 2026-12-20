@@ -511,7 +511,7 @@ struct Drawing {
     }
     template<class KeyX,class Label>
     void waterfall(const Timeline& song,double now,KeyX keyX,Label label,
-                   const std::bitset<128>* hits=nullptr,const Cues& cues={}) {
+                   const std::bitset<128>* hits=nullptr,const Cues& cues={},bool handColors=false,bool tipLabels=false) {
         clear();
         const float left=keyX(28)-10,right=keyX(100)+10;
         const float mid=(left+right)/2;
@@ -546,7 +546,7 @@ struct Drawing {
             int prev=-1;
             for(int k=28;k<=100;++k)if(a.keys[k]){
                 if(prev>=0){
-                    auto l=registerInk(prev),r=registerInk(k);
+                    auto l=handColors?rule:registerInk(prev),r=handColors?rule:registerInk(k);
                     l[3]=r[3]=link[3];
                     float center=(keyX(prev)+keyX(k))*.5f;
                     line(keyX(prev),y,center,y,i?1.6f:2.6f,l);
@@ -584,7 +584,7 @@ struct Drawing {
             if(h<.5f) continue;
             bool black=sharp(n.midi);
             float w=black?11.f:17.f;
-            Ink c=registerInk(n.midi);
+            Ink c=handColors?accent(n.side):registerInk(n.midi);
             if(!lit[n.midi] && lo<107) {
                 lit.set(n.midi);
                 hand[n.midi]=c;
@@ -610,7 +610,7 @@ struct Drawing {
             keyStripe(x,lo,w,h,black,alpha);
             box(x,lo+std::min(h,2.f)/2,w-4,std::min(h,2.f),frost(paper));
             if(h>=11) {
-                const bool two=n.finger && h>=24;
+                const bool two=n.finger && h>=24 && !(tipLabels&&lo<24);
                 // Back the nearest labels with dark ink for bright passthrough.
                 const float cy=lo+(two?17.f:std::min(h/2,9.f));
                 if(lo<105 && !litCaption[n.midi]) {
@@ -634,6 +634,9 @@ struct Drawing {
             } else if(cues.partial[k]) {
                 bloom(x,gold);
                 z=3;
+                box(x,0,10,2.5f,paper);
+            } else if(glow[k]&&handColors) {
+                bloom(x,hand[k]);
                 box(x,0,10,2.5f,paper);
             } else if(glow[k]) {
                 bloom(x,{16,255,103,255});

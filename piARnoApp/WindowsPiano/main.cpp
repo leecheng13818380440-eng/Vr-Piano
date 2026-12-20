@@ -339,7 +339,7 @@ void joinChord(const Keys& keys,float y){
  for(int k=28;k<=100;k++)if(keys[k]){
   if(prev>=0){
    float mid=(lane(prev)+lane(k))*.5f;
-   auto l=registerInk(prev),r=registerInk(k);l[3]=r[3]=188;
+   Ink l{169,200,222,128},r=l;
    draw.line(lane(prev),y,mid,y,2,l);draw.line(mid,y,lane(k),y,2,r);
   }
   prev=k;
@@ -355,7 +355,7 @@ void joinMelody(size_t i,float low,float high){
  for(int n=1;n<=12;n++){
   float u=n/12.f;
   float xx=lane(a)+(lane(b)-lane(a))*u*u*(3-2*u),yy=low+(high-low)*u;
-  auto col=registerInk(n<7?a:b);col[3]=160;
+  auto col=accent(song->clip.frames[j.onset(i)].finger[b]>5?1:0);col[3]=140;
   draw.line(x,y,xx,yy,1.8f,col);x=xx;y=yy;
  }
 }
@@ -436,7 +436,7 @@ void focusRails(const Prompt& now,const Prompt& next){
   for(int k=28;k<=100;k++)if(p.keys[k]){
    float h=min(330-lo,&p==&rails.tail?rails.tailSize(k):height);
    if(h<.1f)continue;
-   auto ink=registerInk(k);
+   auto ink=accent(p.side[k]);
    if(&p==&now&&played[k]){ink={82,235,173,255};}
    ink[3]=BYTE((100+155*strength)*opacity*min(1.f,h/6));
    float width=sharp(k)?11.f:16.f;
@@ -500,8 +500,11 @@ void render(){
  using namespace studio;
  unit=r.right/1440.f;W=1440;H=r.bottom/unit;
  const bool tutorOn=ghostMode()!=Ghost::Off;
- const float tutorHeight=tutorOn?std::clamp((H-298)*.235f,66.f,138.f):0.f;
- float top=136+tutorHeight,bottom=H-112,base=top+(bottom-top)*(camera.state==3?.515f:.59f);
+ // Use the same number of pixels per millimetre in both axes. Crop the
+ // wrist on a short window instead of squeezing it into a fixed strip.
+ const float scale=W/(lane(100)-lane(28)+46);
+ const float top=56,bottom=H-108;
+ const float base=max(top+135.f,bottom-245*scale);
  auto plane=[&]{
   glMatrixMode(GL_PROJECTION);glLoadIdentity();
   glOrtho(lane(28)-23,lane(100)+23,-250,332,-1000,1000);
@@ -554,7 +557,7 @@ void render(){
   float size=std::clamp(room/(.56f*v.size()),digit?12.f:12.5f,digit?14.f:16.f);
   if(digit&&high/unit<330) return;
   tags.push_back({W*.5f+(x-mid)*f*W/span,base-y*f*1.62f*high/(332*unit),v,size});
- },follow?&hits:nullptr,cues);
+ },follow?&hits:nullptr,cues,true,tutorOn&&opacity.tip);
  if(!focused){
   size_t start=follow?j.completed():upcomingIndex();
   for(size_t i=start;i<j.count()&&!segment.outside(int(i));++i){
@@ -565,7 +568,8 @@ void render(){
   }
  }
  triangles(draw);
- glViewport(0,int(112*unit),r.right,int((seam-112*unit)*582/250));
+ const int bedHeight=int(582*scale*unit+.5f);
+ glViewport(0,seam-int(250*scale*unit+.5f),r.right,bedHeight);
  plane();
  const bool calibrated=camera.state==3;
  bool live=camera.draw();
@@ -576,9 +580,10 @@ void render(){
   Ink col=b?Ink{21,33,52,255}:Ink{218,231,244,255};
   const Ink base=col;
   if(live)col[3]=0;
-  if(follow?cues.targets[k]:pose.keys[k])col=registerInk(k);
+  if(follow?cues.targets[k]:pose.keys[k])
+   col=accent(MoonParts::handAt(pose,k)==MoonParts::Left?0:1);
   if(focused&&current.keys[k]&&current.seconds<=.6){
-   col=registerInk(k);
+   col=accent(current.side[k]);
    if(!j.waiting(c.cursor)){
     if(live)col[3]=80;
     else for(int q=0;q<3;q++)col[q]=BYTE((col[q]+(b?25:228))/2);
@@ -613,15 +618,10 @@ void render(){
    if(b)draw.box(lane(k),-40,10,77,{53,66,89,BYTE(col[0]==21?120:24)});
   }
  }
- // Narrow register bands preserve the black/white surfaces and camera detail.
- for(int k=28;k<=100&&opacity.key;k++){
-  Ink hue=registerInk(k);hue[3]=BYTE(2.15f*opacity.key);
-  draw.box(lane(k),sharp(k)?-85.f:-134.f,sharp(k)?12.f:22.f,3.6f,hue);
- }
  // A hollow notch at the key front previews position only. It never crosses the strike line.
  if(!sheet&&opacity.key>0)for(int k=28;k<=100;k++)if(preview.keys[k]&&!held[k]){
   const float x=lane(k),y=sharp(k)?-80.f:-128.f,w=sharp(k)?9.f:17.f;
-  auto tint=registerInk(k);
+  auto tint=accent(preview.side[k]);
   float alpha=opacity.key*.01f;
   tint[3]=BYTE(245*alpha);
   for(int layer=0;layer<2;layer++){
@@ -634,12 +634,6 @@ void render(){
  triangles(draw);glLoadIdentity();
  glBegin(GL_QUADS);color(0x84dfff,.86f);glVertex2f(mid-507,0);glVertex2f(mid+507,0);
  color(0x84dfff,0);glVertex2f(mid+507,-3);glVertex2f(mid-507,-3);glEnd();
- // Reuse the exact texture of the base pass, even if the worker has a newer frame.
- if(live&&calibrated){glLoadIdentity();camera.draw(true);}
- if(sheet){
-  runway();draw.staff(song->timeline,t);
-  glLoadIdentity();glTranslatef(0,166,0);glScalef(900,900,900);triangles(draw);
- }
  if(tutorOn){
   bool guide=ghostMode()==Ghost::Light;
   array<unsigned,2> pending{};
@@ -647,38 +641,23 @@ void render(){
   if(waiting)pending=pendingFingers(focused?current:prompt(0),j.missing());
   song->hands(hands,guide,waiting?&pending:nullptr,!follow);
 
-  // Own viewport and scissor: neither a wrist nor a label can reach the camera.
-  int lowPixel=r.bottom-int(top*unit);
-  int stripHeight=int(top*unit)-int(136*unit);
   glEnable(GL_SCISSOR_TEST);
-  glScissor(0,lowPixel,r.right,stripHeight);
-  glViewport(0,lowPixel,r.right,stripHeight);
-  glMatrixMode(GL_PROJECTION);glLoadIdentity();
-  glOrtho(lane(28)-23,lane(100)+23,-205,4,-1000,1000);
-  glMatrixMode(GL_MODELVIEW);glLoadIdentity();
+  glScissor(0,int(108*unit),r.right,seam-int(108*unit));
   glClear(GL_DEPTH_BUFFER_BIT);
-  glScalef(1000,1000,1000);
-  draw.clear();
-  draw.box(mid,-100,1100,230,{7,16,28,255});
-  for(int black=0;black<2;++black)for(int k=28;k<=100;k++)if(sharp(k)==bool(black)){
-   const float x=lane(k),depth=black?83.f:135.f,width=black?14.f:22.6f;
-   bool active=follow&&j.waiting(c.cursor)?j.target()[k]:pose.keys[k];
-   Ink col=active?registerInk(k):black?Ink{19,32,51,255}:Ink{212,225,237,255};
-   Ink edge=col;
-   for(int v=0;v<3;v++)edge[v]=BYTE(col[v]*(black?.55f:.82f));
-   if(black)draw.box(x,-43,15.6f,86,{4,11,24,230});
-   draw.fadeStrip(x,-depth,width,0,edge,col);
-   draw.box(x,-depth+2,width-1,4,active?paper:edge);
-  }
-  triangles(draw);
   // Project the piano plane, with elevation visible and only the nearest skin blended.
   glLoadIdentity();glTranslatef(0,-68,0);glScalef(1000,1000,1000);
   glRotatef(72,1,0,0);
   glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);glColorMask(0,0,0,0);triangles(hands);
   glColorMask(1,1,1,1);glDepthFunc(GL_EQUAL);triangles(hands);glDisable(GL_DEPTH_TEST);glDisable(GL_SCISSOR_TEST);
  }
+ // Composite the foreground from the same camera frame over the tutor.
+ if(live&&calibrated){glLoadIdentity();camera.draw(true);}
+ if(sheet){
+  runway();draw.staff(song->timeline,t);
+  glLoadIdentity();glTranslatef(0,166,0);glScalef(900,900,900);triangles(draw);
+ }
  glViewport(0,0,r.right,r.bottom);ortho();
- if(focused&&!sheet&&current.seconds<.65){
+ if(focused&&!sheet&&current.seconds<.65&&(!tutorOn||!opacity.tip)){
   // One small number per target, spaced at the minimum half-key interval.
   for(int k=28;k<=100;k++)if(current.keys[k]&&current.fingers[k]){
    float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
@@ -711,30 +690,19 @@ void render(){
   float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
   text(x,base+(bottom-base)*.49f,wide(pitch(k)),13,live?white:0x36516d);
  }
- // Project the actual mesh tips with the same 72-degree rotation as the hand.
- if(tutorOn){
-  glEnable(GL_SCISSOR_TEST);
-  glScissor(0,r.bottom-int(top*unit),r.right,int(top*unit)-int(136*unit));
-  box(0,top-2,W,2,0,0x31516c);
-  text(22,top-16,L"指法示范",13,muted,0);
-  for(int k=36;k<=96;k+=12){
-   float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
-   text(x,top-16,wide(pitch(k)),12,muted);
-  }
- }
+ // Marker and mesh share the same projection.
  if(tutorOn&&opacity.tip){
   const float alpha=opacity.tip*.01f;
   for(int d=0;d<10;++d)if(song->tipVertex[d]>=0){
    const auto* v=hands.vertices.data()+3*song->tipVertex[d];
    float x=W*.5f+(1000*v[0]-mid)*W/(lane(100)-lane(28)+46);
-   float y=136+(72+1000*(.9510565f*v[2]-.309017f*v[1]))*tutorHeight/209;
-   box(x-11,y-11,22,22,11,ground,alpha);
+   float y=base+(68+1000*(.9510565f*v[2]-.309017f*v[1]))*scale;
+   box(x-11,y-11,22,22,11,white,alpha);
    box(x-10,y-10,20,20,10,RecitalSkin::demoColor(d/5),alpha);
-   box(x-8,y-8,16,16,8,RecitalSkin::strikeColor,alpha);
-   text(x,y,to_wstring(d%5+1),13,ground,.5f,16,alpha);
+   box(x-8,y-8,16,16,8,ground,alpha);
+   text(x,y,to_wstring(d%5+1),13,white,.5f,16,alpha);
   }
  }
- if(tutorOn)glDisable(GL_SCISSOR_TEST);
  // Render after the hands and labels, even when paused or reading the score.
  for(int k=28;k<=100;k++)if(held[k]){
   float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
@@ -744,7 +712,7 @@ void render(){
   box(x-5,base-14,10,10,5,0x52ebad);
  }
  if(captureTesting&&glIsEnabled(GL_SCISSOR_TEST))throw runtime_error("tutor clip leak");
- controls(preview);
+ controls();
  if(captureTest){
   vector<unsigned char> rgb(r.right*r.bottom*3);glPixelStorei(GL_PACK_ALIGNMENT,1);
   glReadPixels(0,0,r.right,r.bottom,GL_RGB,GL_UNSIGNED_BYTE,rgb.data());
@@ -843,7 +811,9 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
  }
  case WM_LBUTTONDOWN:{
   using namespace studio;
-  pressed=hit(lp);if(pressed)SetCapture(win);
+  pressed=hit(lp);
+  if(pressed!=25&&pressed!=9&&pressed!=13&&(pressed<22||pressed>24))settings=false;
+  if(pressed)SetCapture(win);
   if(pressed>=22&&pressed<=24)adjustOpacity(pressed,lp);
   if(pressed==12){scrub=true;piano.silence();SendMessage(win,WM_MOUSEMOVE,0,lp);}
   return 0;
@@ -899,6 +869,8 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
    case 14:
     level=level==Difficulty::Beginner?Difficulty::Normal:level==Difficulty::Normal?Difficulty::Strict:Difficulty::Beginner;
     song->judge.difficulty=level;song->judge.resetInput();events.clear();break;
+   case 25:studio::settings=!studio::settings;break;
+   case 26:studio::settings=false;break;
    case 13:focusMode=!focusMode;break;
    case 10:connect();break;
    case 19:if(camera.state==3)camera.state=2;break;
@@ -923,6 +895,15 @@ void initWindow(HINSTANCE inst){
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
  wchar_t path[MAX_PATH];GetModuleFileNameW(nullptr,path,MAX_PATH);root=fs::path(path).parent_path();
  bool test=wcsstr(cmd,L"--test")!=nullptr;
+ // Reopening the studio must not claim the same camera twice.
+ if(!test&&!wcsstr(cmd,L"--probe-camera")){
+  HWND existing=FindWindowW(L"NativePiano",nullptr);
+  if(existing&&IsWindowVisible(existing)){
+   if(IsIconic(existing))ShowWindow(existing,SW_RESTORE);
+   SetForegroundWindow(existing);
+   return 0;
+  }
+ }
  captureTesting=test;
  if(!test){
   opacity.load();
@@ -954,7 +935,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    captureTest=true;song->clip.cursor=240;render();
    // Exercise the same client-coordinate mapping and capture path as a drag.
    auto at=[](int x,int y){return MAKELPARAM(int(studio::unit*x),int(studio::unit*y));};
-   int bar=int(studio::H-90);
+   int bar=int(studio::H-60);
    SendMessage(host,WM_LBUTTONDOWN,0,at(200,bar));
    SendMessage(host,WM_MOUSEMOVE,0,at(720,bar));
    if(!scrub||song->clip.cursor!=240)throw runtime_error("scrub preview");
@@ -1050,29 +1031,32 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
      }
      if(faint<500||bright<3)throw runtime_error("ghost contrast");
      auto defaults=opacity;
+     SendMessage(host,WM_COMMAND,25,0);render();
+     if(!studio::settings||studio::hit(at(320,int(studio::H-125)))!=23)throw runtime_error("settings menu");
      auto drag=[&](int dy,int pos){
-      int y=int(studio::H-45)+dy;
+      int y=int(studio::H-125)+dy;
       SendMessage(host,WM_LBUTTONDOWN,0,at(320,y));
       SendMessage(host,WM_MOUSEMOVE,0,at(pos,y));
       SendMessage(host,WM_LBUTTONUP,0,at(pos,y));
       render();
      };
      auto alpha=[](int i){return hands.colors[4*i+3];};
-     drag(-21,248);
+     drag(-28,248);
      if(opacity.palm||opacity.tip!=defaults.tip||alpha(745)<100)throw runtime_error("tip isolation");
      drag(0,248);
      for(size_t v=3;v<hands.colors.size();v+=4)if(hands.colors[v])throw runtime_error("zero opacity");
-     drag(-21,406);
+     drag(-28,406);
      if(opacity.palm!=100||opacity.tip||alpha(745))throw runtime_error("palm isolation");
      drag(0,406);
      if(opacity.tip!=100||alpha(745)<150)throw runtime_error("tip maximum");
      auto oldMode=ghostMode();
      ghostMode()=Ghost::Off;render();
-     drag(21,248);
+     drag(28,248);
      if(opacity.key||opacity.palm!=100||opacity.tip!=100)throw runtime_error("key isolation");
-     drag(21,406);
+     drag(28,406);
      if(opacity.key!=100)throw runtime_error("key maximum");
      ghostMode()=oldMode;
+     SendMessage(host,WM_COMMAND,26,0);
      opacity=defaults;render();
      OverlayOpacity settings;
      istringstream legacy("13 68"),saved("31 86 0");
@@ -1154,6 +1138,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    const int edge=2*(44*7+21);
    if(abs(corrected[edge]-fixture[edge])>.055f/43||corrected[edge-28]!=warped[edge-28])
     throw runtime_error("hand mesh continuity");
+   // The fixture partially covers the lip. Both axes must blend by the
+   // same measured fraction, without moving the white front.
+   float coverage=(corrected[edge]-warped[edge])/(fixture[edge]-warped[edge]);
+   float expectedY=fixture[edge+1]+coverage*(Camera::bedDepth(7)/20.f-fixture[edge+1]);
+   if(abs(corrected[edge+1]-expectedY)>.0001f||
+      corrected[edge+88*5+1]!=fixture[edge+88*5+1])throw runtime_error("finger depth continuity");
    log<<"key feedback and camera matte OK"<<endl;
    focusMode=false;
    for(auto expected:{Ghost::Full,Ghost::Off,Ghost::Light}){
@@ -1211,7 +1201,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
       if((v>=0)!=bool(frame.mask[d/5]&(1u<<(d%5))))throw runtime_error("demo finger mask");
       if(v>=0){
        int delta=int(hands.colors.at(4*v))-hands.colors.at(4*v+2);
-       if(delta<185||hands.colors.at(4*v+1)<205)throw runtime_error("demo fingertip color");
+       if(d<5?delta<110:delta>-220)throw runtime_error("demo fingertip color");
       }
      }
      fs::copy_file(root/"PianoNative.ppm",root/"DemoTips.ppm",fs::copy_options::overwrite_existing);
@@ -1251,7 +1241,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    for(int i=0;i<int(menu.size());i++)if(menu[i].id==piece){
     loadChoice(i);follow=true;speed=std::clamp(percent,20,100);
     if(part>=0&&part<=2)song->selectPart(part);
-    jumpGroup(max(1,group)-1);setRun(true);break;
+    jumpGroup(max(1,group)-1);setRun(!wcsstr(cmd,L"--paused"));break;
    }
   }
   if(wcsstr(cmd,L"--trace-midi"))midiTrace.open(root/"PracticeMidi.log");
