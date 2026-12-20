@@ -516,8 +516,12 @@ void render(){
  // Use the same number of pixels per millimetre in both axes. Crop the
  // wrist on a short window instead of squeezing it into a fixed strip.
  const float scale=W/(lane(100)-lane(28)+46);
- const float top=56,bottom=H-108;
- const float base=max(top+135.f,bottom-245*scale);
+ // Reserve a stable strip even between hints. Keep the camera and strike line fixed.
+ const float stripStart=56,bottom=H-108;
+ const float strip=ghostMode()==Ghost::Off?0.f:std::clamp((H-420)*.55f,96.f,196.f);
+ const float top=stripStart+strip;
+ const float handOffset=68.f;
+ const float base=max(top+135.f,bottom-(camera.state==3?245.f:160.f)*scale);
  auto plane=[&]{
   glMatrixMode(GL_PROJECTION);glLoadIdentity();
   glOrtho(lane(28)-23,lane(100)+23,-250,332,-1000,1000);
@@ -649,6 +653,37 @@ void render(){
  triangles(draw);glLoadIdentity();
  glBegin(GL_QUADS);color(0x84dfff,.86f);glVertex2f(mid-507,0);glVertex2f(mid+507,0);
  color(0x84dfff,0);glVertex2f(mid+507,-3);glVertex2f(mid-507,-3);glEnd();
+ if(live&&calibrated){glLoadIdentity();camera.draw(true);}
+ if(sheet){
+  runway();draw.staff(song->timeline,t);
+  glLoadIdentity();glTranslatef(0,166,0);glScalef(900,900,900);triangles(draw);
+ }
+ if(strip>0){
+  const int low=r.bottom-int(top*unit),height=int(top*unit)-int(stripStart*unit);
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(0,low,r.right,height);
+  glViewport(0,low,r.right,height);
+  glMatrixMode(GL_PROJECTION);glLoadIdentity();
+  glOrtho(lane(28)-23,lane(100)+23,-strip/scale,0,-1000,1000);
+  glMatrixMode(GL_MODELVIEW);glLoadIdentity();glScalef(1000,1000,1000);
+  draw.clear();
+  draw.box(mid,-90,1100,190,{9,20,35,255});
+  for(int b=0;b<2;b++)for(int k=28;k<=100;k++)if(sharp(k)==bool(b)){
+   float x=lane(k),depth=(b?73.f:118.f)*min(1.f,strip/(124*scale)),width=b?14.f:22.5f;
+   bool active=follow?current.seconds<=.65&&current.keys[k]:pose.keys[k];
+   Ink col=b?Ink{22,35,54,255}:Ink{158,180,201,255};
+   if(active){
+    Ink tint=hits[k]?Ink{82,235,173,255}:accent(follow?current.side[k]:MoonParts::handAt(pose,k)==MoonParts::Left?0:1);
+    for(int i=0;i<3;i++)col[i]=BYTE((col[i]*(100-opacity.key)+tint[i]*opacity.key+50)/100);
+   }
+   Ink edge=col;
+   for(int i=0;i<3;i++)edge[i]=BYTE(col[i]*(active?.95f:b?.54f:.76f));
+   if(b)draw.box(x,-depth*.5f,15.5f,depth+2,{4,11,24,230});
+   draw.fadeStrip(x,-depth,width,0,edge,col);
+  }
+  triangles(draw);
+  glDisable(GL_SCISSOR_TEST);
+ }
  if(tutorOn){
   // Freeze the previous pose on dismissal so the next chord never flashes.
   if(!coaching||assist.visible){
@@ -662,20 +697,14 @@ void render(){
    for(size_t i=3;i<hands.colors.size();i+=4)hands.colors[i]=BYTE(original[i]*assist.alpha);
   }
   glEnable(GL_SCISSOR_TEST);
-  glScissor(0,int(108*unit),r.right,seam-int(108*unit));
+  glScissor(0,r.bottom-int(top*unit),r.right,int(top*unit)-int(stripStart*unit));
   glClear(GL_DEPTH_BUFFER_BIT);
   // Project the piano plane, with elevation visible and only the nearest skin blended.
-  glLoadIdentity();glTranslatef(0,-68,0);glScalef(1000,1000,1000);
+  glLoadIdentity();glTranslatef(0,-handOffset,0);glScalef(1000,1000,1000);
   glRotatef(72,1,0,0);
   glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);glColorMask(0,0,0,0);triangles(hands);
   glColorMask(1,1,1,1);glDepthFunc(GL_EQUAL);triangles(hands);glDisable(GL_DEPTH_TEST);glDisable(GL_SCISSOR_TEST);
   if(fading)hands.colors.swap(original);
- }
- // Composite the foreground from the same camera frame over the tutor.
- if(live&&calibrated){glLoadIdentity();camera.draw(true);}
- if(sheet){
-  runway();draw.staff(song->timeline,t);
-  glLoadIdentity();glTranslatef(0,166,0);glScalef(900,900,900);triangles(draw);
  }
  glViewport(0,0,r.right,r.bottom);ortho();
  if(railDigits){
@@ -714,12 +743,13 @@ void render(){
   text(x,base+(bottom-base)*.49f,wide(pitch(k)),13,live?white:0x36516d);
  }
  // Marker and mesh share the same projection.
- if(tutorOn&&opacity.tip&&(!coaching||sheet)){
+ if(tutorOn&&opacity.tip){
   const float alpha=opacity.tip*.01f*(coaching?assist.alpha:1.f);
   for(int d=0;d<10;++d)if(song->tipVertex[d]>=0){
    const auto* v=hands.vertices.data()+3*song->tipVertex[d];
    float x=W*.5f+(1000*v[0]-mid)*W/(lane(100)-lane(28)+46);
-   float y=base+(68+1000*(.9510565f*v[2]-.309017f*v[1]))*scale;
+   float y=stripStart+(handOffset+1000*(.9510565f*v[2]-.309017f*v[1]))*scale;
+   y=std::clamp(y,stripStart+11,top-11);
    box(x-11,y-11,22,22,11,white,alpha);
    box(x-10,y-10,20,20,10,RecitalSkin::demoColor(d/5),alpha);
    box(x-8,y-8,16,16,8,ground,alpha);
