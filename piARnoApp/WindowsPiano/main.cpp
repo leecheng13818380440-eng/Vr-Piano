@@ -80,7 +80,9 @@ struct OverlayOpacity {
  void save()const{ofstream(root/"SolidTutorOpacity.txt")<<palm<<" "<<tip<<" "<<key<<" "<<demoPalm<<"\n";}
 } opacity;
 #include "LocalScore.h"
+#include "StudyMotion.h"
 struct Song {
+ StudyMotion motion;
  Mapping file,adapted;
  RecitalSkin skin;
  recorded::Session session;
@@ -127,6 +129,8 @@ struct Song {
    if(!session.build(full,src,id-1000))throw runtime_error("lesson");
    part=lesson->hands%3;
   }else full=move(src);
+  if(!mesh&&(id==repertoire::weddingIndex||id==repertoire::silenceIndex||id>=4000))
+   motion.build(full,skin);
   if(!selectPart(part))throw runtime_error("empty part");
  }
  bool selectPart(int p){
@@ -144,11 +148,15 @@ struct Song {
   for(int h=0;h<2;h++)if(!part||part==h+1){
    OVR::Vector3f eye{0,.65f,.24f};
    unsigned pressed=f.mask[h];
+   auto blend=motion.at(h,clip);
+   auto joints=f.hand[h];
+   if(!mesh)for(int d=0;d<5;++d)if(!(pressed&(1u<<d)))
+    joints[5+5*d]=clip.joint(h,5+5*d);
    auto approach=clip.fingerLight(h,false);
    int first=int(out.vertices.size()/3);
    if((mesh||f.hand[h][1].LengthSq()>.000001f)&&
       skin.draw(out,h,mesh?sample/stride:0,OVR::Matrix4f::Identity(),eye,pressed,approach,
-              mesh?nullptr:f.hand[h].data(),false,opacity.hand(demo)*.01f,opacity.tip*.01f,demo,true)){
+              mesh?nullptr:joints.data(),false,opacity.hand(demo)*.01f,opacity.tip*.01f,demo,true,&blend)){
     for(int d=0;d<5;++d)if(pressed&(1u<<d))
      tipVertex[h*5+d]=first+RecitalSkin::fingertip(d);
    }
@@ -1211,6 +1219,40 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     Song wedding;wedding.load(repertoire::weddingIndex);
     if(!wedding.selectPart(2))throw runtime_error("right hand");
     auto& gate=wedding.judge;auto& clip=wedding.clip;
+    int matched=0,crossed=0;
+    for(auto& a:wedding.motion.arcs[1])if(a.source){
+     ++matched;
+     if(a.crossing)++crossed;
+    }
+    if(matched<100||crossed<4)throw runtime_error("missing captured transitions "+to_string(matched)+" "+to_string(crossed));
+    log<<"captured right transitions "<<matched<<" crossings "<<crossed<<endl;
+    HandSurface sample;
+    bool tucked=false;
+    for(int i=1178;i<=1206;++i){
+     clip.cursor=i;wedding.hands(sample,false);
+     auto& frame=clip.frames[i];
+     auto tip=[&](int d){return sample.vertices.data()+3*RecitalSkin::fingertip(d);};
+     if(tip(0)[0]>tip(1)[0]&&tip(0)[2]>tip(1)[2])tucked=true;
+     for(int f=0;f<5;f++)if(frame.mask[1]&(1u<<f))
+      if(abs(tip(f)[0]-frame.hand[1][5+5*f].x)>.0001f)throw runtime_error("contact drift");
+    }
+    if(!tucked)throw runtime_error("missing thumb under");
+    // Check every matched attack, including repeated seeks and both hands.
+    for(int h=0;h<2;++h){
+     wedding.selectPart(h+1);
+     for(const auto& arc:wedding.motion.arcs[h])if(arc.source){
+      clip.cursor=arc.start;
+      wedding.hands(sample,false);
+      auto& frame=clip.frames[arc.start];
+      for(int f=0;f<5;++f)if(frame.mask[h]&(1u<<f)){
+       auto v=sample.vertices.data()+3*RecitalSkin::fingertip(f);
+       for(int axis=0;axis<3;axis++)
+        if(!isfinite(v[axis])||abs(v[axis]-frame.hand[h][5+5*f][axis])>.0001f)
+         throw runtime_error("retargeted contact");
+      }
+     }
+    }
+    log<<"transfer contact OK"<<endl;
     gate.seekPractice(clip,7);clip.paused=false;clip.fineSpeed=.55f;
     if(gate.count()!=650||!gate.missing()[81])throw runtime_error("wedding target");
     events.clear();
@@ -1231,7 +1273,15 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     song->clip.cursor=song->judge.stop();follow=true;sheet=false;render();
     if(draw.indices.empty()||glGetError()!=GL_NO_ERROR)throw runtime_error("render");
    if(row.id==repertoire::weddingIndex){
-    song->selectPart(2);jumpGroup(77);captureTest=true;render();
+    auto oldSelection=selection;selection=&row-menu.data();
+    song->selectPart(2);jumpGroup(69);
+    for(int n:{0,5,11}){
+     song->clip.cursor=song->judge.onset(69)+n;
+     captureTest=true;render();
+     fs::copy_file(root/"PianoNative.ppm",root/("Pass"+to_string(n)+".ppm"),fs::copy_options::overwrite_existing);
+    }
+    jumpGroup(77);captureTest=true;render();
+    selection=oldSelection;
     fs::copy_file(root/"PianoNative.ppm",root/"WeddingHands.ppm",fs::copy_options::overwrite_existing);
     song->selectPart(0);jumpGroup(0);
    }

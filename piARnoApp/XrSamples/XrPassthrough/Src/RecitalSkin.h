@@ -115,6 +115,29 @@ class RecitalSkin {
         }
     }
 public:
+    // Captures must use the same vertex order and connectivity as the fallback rig.
+    bool compatible(const RecitalSkin& other) const {
+        for(int h=0;h<2;++h) if(hands[h].triangles!=other.hands[h].triangles)return false;
+        return frames && other.frames;
+    }
+    V samplePoint(int h,float time,int vertex) const {
+        time=std::clamp(time,0.f,float(frames-1));
+        size_t i=size_t(time),j=std::min(i+1,frames-1);
+        auto a=hands[h].xyz+(count*i+vertex)*3,b=hands[h].xyz+(count*j+vertex)*3;
+        V v;
+        for(int k=0;k<3;++k)v[k]=(a[k]+(b[k]-a[k])*(time-i))*.0001f;
+        return v;
+    }
+    struct Motion {
+        const RecitalSkin* source=nullptr;
+        float time=0,weight=0;
+        V shift{0,0,0};
+    };
+    struct Blend {
+        std::array<Motion,2> arcs{};
+        std::array<float,5> lock{};
+        std::array<V,5> contact{};
+    };
     static constexpr unsigned strikeGold=0xffcd39;
     static constexpr unsigned demoColor(int side){return side?0x009fff:0xff297f;}
     static constexpr int fingertip(int f){return tip[f];}
@@ -138,7 +161,7 @@ public:
     }
 
     bool draw(HandSurface& mesh,int side,double cursor,const OVR::Matrix4f& model,V eye,unsigned pressed=0,
-              const std::array<float,5>& approach={},const V* targets=nullptr,bool guide=false, float palmOpacity=-1.f,float tipOpacity=-1.f,bool demo=false,bool solidTutor=false) {
+              const std::array<float,5>& approach={},const V* targets=nullptr,bool guide=false, float palmOpacity=-1.f,float tipOpacity=-1.f,bool demo=false,bool solidTutor=false,const Blend* motion=nullptr) {
         if(positions.empty() || (targets && frames!=16309)) return false;
         const auto& hand=hands[side];
         const double time=std::clamp(cursor,0.,double(frames-1));
@@ -146,7 +169,22 @@ public:
         const float blend=float(time-frame);
         const auto* a=hand.xyz+frame*count*3;
         const auto* b=frame+1<frames ? a+count*3 : a;
-        if(targets) adapt(side,targets,model);
+        if(targets) {
+            adapt(side,targets,model);
+            if(motion)for(auto& m:motion->arcs)if(m.source&&m.weight>0){
+                // Carry the recorded palm, wrist and unoccupied fingers together.
+                // Ease into and out of the constraint; lock exactly while sounding.
+                V pin[5]{};
+                for(int f=0;f<5;++f)if(motion->lock[f]>0)
+                    pin[f]=(motion->contact[f]-m.source->samplePoint(side,m.time,tip[f])-m.shift)*motion->lock[f];
+                for(int i=0;i<int(count);++i){
+                    V v=m.source->samplePoint(side,m.time,i)+m.shift;
+                    for(int f=0;f<5;++f)if(motion->lock[f]>0)v+=pin[f]*bank[side].influence[i][f];
+                    v.y=std::max(.0005f,v.y);
+                    positions[i]+=(model.Transform(v)-positions[i])*m.weight;
+                }
+            }
+        }
         else for(size_t i=0;i<count;++i) {
             V point;
             for(int j=0;j<3;++j) {
