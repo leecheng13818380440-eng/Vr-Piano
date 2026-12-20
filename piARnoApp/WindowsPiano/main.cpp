@@ -739,7 +739,7 @@ void render(){
  if(tutorOn&&opacity.tip){
   glEnable(GL_SCISSOR_TEST);
   glScissor(0,r.bottom-int(top*unit),r.right,int(top*unit)-int(stripStart*unit));
-  tutorCues(stripStart,top,scale,mid,hits);
+  tutorCues(stripStart,top,scale,mid);
   glDisable(GL_SCISSOR_TEST);
  }
  // Render after the hands and labels, even when paused or reading the score.
@@ -1059,26 +1059,51 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
      break;
     }
     if(!captured)throw runtime_error("missing Moonlight 2+2 chord");
-    if(cueIndex()!=upcomingIndex())throw runtime_error("demo cue index");
     log<<"mixed chord 2 white 2 black OK"<<endl;
    }
+   int singles=0;
+   for(size_t i=0;i<gate.count();++i){
+    clip.cursor=gate.onset(i);
+    auto beat=tutorBeat();
+    if(beat.notes.keys.none()||(beat.notes.keys&~gate.groupKeys(i)).any()||beat.progress!=0)
+     throw runtime_error("demo ring ownership");
+    if(singles<3){
+     singles=gate.groupKeys(i).count()==1?singles+1:0;
+     if(singles==3){
+      for(int n=0;n<3;n++){
+       size_t q=i-2+n;
+       clip.cursor=gate.onset(q);
+       if(q+1<gate.count()){
+        double mid=(gate.onset(q)+gate.onset(q+1))*.5;
+        if((clip.frames[size_t(mid)].keys&gate.groupKeys(q)).any())clip.cursor=mid;
+       }
+       if(tutorBeat().notes.keys!=gate.groupKeys(q))throw runtime_error("single circle handoff");
+       captureTest=true;render();
+       fs::copy_file(root/"PianoNative.ppm",root/("TutorStep"+to_string(n+1)+".ppm"),fs::copy_options::overwrite_existing);
+      }
+     }
+    }
+   }
+   if(singles!=3)throw runtime_error("three consecutive notes");
    follow=true;
    log<<"demo preview OK"<<endl;
    for(size_t i=0;i<gate.count();++i){
     gate.seekPractice(clip,i);
-    if(cueIndex()!=i+1)throw runtime_error("waiting circle timing");
+    auto beat=tutorBeat();
+    if(!beat.ready||beat.notes.keys!=gate.groupKeys(i))throw runtime_error("waiting circle timing");
     if(i&&gate.onset(i)>gate.onset(i-1)){
      clip.cursor=gate.onset(i)-1;
-     if(cueIndex()!=i)throw runtime_error("early circle timing");
+     if(tutorBeat().ready)throw runtime_error("early circle timing");
     }
    }
-   log<<"tutor cue timing OK"<<endl;
+   log<<"one group at a time OK"<<endl;
    log<<"rail continuity OK "<<gate.count()<<endl;
    gate.seekPractice(clip,53);
    if(gate.difficulty!=Difficulty::Beginner||gate.target().count()!=7)throw runtime_error("beginner default");
    for(int i=0;i<7;i++){
     if(prompt(0).fingers[chord[i]]!=digits[i])throw runtime_error("chord finger");
     gate.update(clip,.05,true,false,{{chord[i],true}});
+    if(i<6&&tutorBeat().notes.keys!=gate.missing())throw runtime_error("completed finger still lit");
     if(i==3){
      captureTest=true;render();
      if(ghostMode()!=Ghost::Full||hands.vertices.size()!=2*2380*3)throw runtime_error("persistent chord hands");

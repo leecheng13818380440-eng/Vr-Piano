@@ -1,23 +1,46 @@
 #pragma once
-// During a follow wait the current group is already on the fingers.
-// Before arrival it remains the first preview, even after an early MIDI hit.
-size_t cueIndex(){
- auto& j=song->judge;
- if(!follow)return upcomingIndex();
- return j.completed()+size_t(j.waiting(song->clip.cursor));
+// A single attack owns the rings. A sustained note never follows into a later attack.
+struct TutorBeat {
+ Prompt notes;
+ float progress=0;
+ bool ready=false;
+};
+TutorBeat tutorBeat(){
+ auto& j=song->judge;auto& c=song->clip;
+ TutorBeat beat;
+ if(follow){
+  if(j.done())return beat;
+  size_t i=j.completed();
+  double stop=j.stop(),from=max(stop-.95*c.fps,i?double(j.onset(i-1)):0.);
+  if(c.cursor<from)return beat;
+  beat.notes=groupPrompt(i,false);
+  beat.notes.keys &= j.missing();
+  beat.ready=j.waiting(c.cursor);
+  beat.progress=beat.ready?1.f:float(std::clamp((c.cursor-from)/max(1.,stop-from),0.,1.));
+ }else{
+  size_t next=upcomingIndex();
+  if(!next)return beat;
+  size_t i=next-1;
+  beat.notes=groupPrompt(i,false);
+  beat.notes.keys &= c.frames[c.index()].keys;
+  if(beat.notes.keys.none())return beat;
+  double from=j.onset(i),end=next<j.count()?double(j.onset(next)):double(c.frames.size());
+  beat.progress=float(std::clamp((c.cursor-from)/max(1.,end-from),0.,1.));
+  beat.ready=true;
+ }
+ return beat;
 }
-void tutorCues(float start,float bottom,float scale,float mid,const Keys& hits){
+void tutorCues(float start,float bottom,float scale,float mid){
  using namespace studio;
- auto& c=song->clip;auto& j=song->judge;
- const float alpha=opacity.tip*.01f;
- const size_t index=cueIndex();
- const float size=std::clamp(scale,.67f,1.f);
- auto keyX=[&](int k){return W*.5f+(lane(k)-mid)*scale;};
+ auto beat=tutorBeat();
+ auto& p=beat.notes;
+ if(p.keys.none())return;
+ const float alpha=opacity.tip*.01f,size=std::clamp(scale,.7f,1.f);
  auto disc=[](float x,float y,float r,Color ink,float a){box(x-r,y-r,2*r,2*r,r,ink,a);};
- auto ring=[](float x,float y,float r,float width,Color ink,float a){
+ auto ring=[](float x,float y,float r,float width,Color ink,float a,float fraction=1.f){
   color(ink,a);glBegin(GL_TRIANGLE_STRIP);
   for(int i=0;i<=48;i++){
-   float phi=i*.130899694f,dx=cosf(phi),dy=sinf(phi);
+   float phi=-1.570796327f+fraction*i*.130899694f,dx=cosf(phi),dy=sinf(phi);
    glVertex2f(x+r*dx,y+r*dy);glVertex2f(x+(r-width)*dx,y+(r-width)*dy);
   }
   glEnd();
@@ -28,101 +51,45 @@ void tutorCues(float start,float bottom,float scale,float mid,const Keys& hits){
   color(ink,a);glBegin(GL_QUADS);
   glVertex2f(x+dx,y+dy);glVertex2f(u+dx,v+dy);glVertex2f(u-dx,v-dy);glVertex2f(x-dx,y-dy);glEnd();
  };
- array<float,10> xs{},ys{};
- array<bool,10> correct{};
- for(int d=0;d<10;d++)if(song->tipVertex[d]>=0){
-  auto* v=hands.vertices.data()+3*song->tipVertex[d];
-  xs[d]=W*.5f+(1000*v[0]-mid)*scale;
-  ys[d]=std::clamp(start+(62+1000*(.9510565f*v[2]-.309017f*v[1]))*scale,start+12,bottom-12);
- }
- // Earlier notes are closer to the player. Separate rows preserve repeated pitches.
- auto nearNote=groupPrompt(index,false),farNote=groupPrompt(index+1,false);
- // Keep a chord bridge from passing through an unrelated active finger.
- // Prefer the back two rows, moving by a whole row only if a tip covers the cue.
- auto blocked=[&](const Prompt& p,float y,float radius){
-  float left=W,right=0;
-  for(int k=28;k<=100;k++)if(p.keys[k]){
-   left=min(left,keyX(k));right=max(right,keyX(k));
-  }
-  for(int d=0;d<10;d++)if(song->tipVertex[d]>=0){
-   if(xs[d]<left-radius||xs[d]>right+radius)continue;
-   if(abs(ys[d]-y)<14*size)return true;
-   if(abs(ys[d]-y)<radius)for(int k=28;k<=100;k++)
-    if(p.keys[k]&&abs(keyX(k)-xs[d])<radius)return true;
-  }
-  return false;
- };
- float nearY=start+48*size,farY=start+15*size;
- if(nearNote.keys.any()){
-  for(int i=0;i<3&&blocked(nearNote,nearY,28*size);i++)nearY+=31*size;
-  if(farNote.keys.any()&&blocked(farNote,farY,21*size)){
-   if(nearY<start+75*size&&!blocked(nearNote,nearY+31*size,28*size))nearY+=31*size;
-   for(float y=farY+30*size;y<nearY-25*size;y+=30*size)
-    if(!blocked(farNote,y,21*size)){farY=y;break;}
-  }
- }
- const bool showSecond=farNote.seconds<=2.6&&farNote.keys.any();
- if(nearNote.seconds<=2.6&&nearNote.keys.any()){
-  if(showSecond&&nearNote.keys.count()==1&&farNote.keys.count()==1){
-   int a=0,b=0;while(!nearNote.keys[a])++a;while(!farNote.keys[b])++b;
-   float x=keyX(a),u=keyX(b);
-   if(abs(u-x)<240){
-    stroke(x,nearY,u,farY,4,ground,.7f*alpha);
-    stroke(x,nearY,u,farY,1.7f,white,.88f*alpha);
+ struct Marker {float x,y,r;int finger;Color hand;};
+ array<Marker,128> marks{};
+ int count=0;
+ for(int k=28;k<=100;k++)if(p.keys[k]){
+  int finger=p.fingers[k];
+  float x=W*.5f+(lane(k)-mid)*scale;
+  float y=start+(sharp(k)?65:114)*scale;
+  int index=finger?song->tipVertex[p.side[k]*5+finger-1]:-1;
+  if(beat.ready&&index>=0){
+   const auto* v=hands.vertices.data()+3*index;
+   float tipX=W*.5f+(1000*v[0]-mid)*scale;
+   if(abs(tipX-x)<12*scale){
+    x=tipX;
+    y=start+(62+1000*(.9510565f*v[2]-.309017f*v[1]))*scale;
    }
   }
-  auto row=[&](const Prompt& p,float y,bool next){
-   float a=alpha*(next?1.f:.83f);
-   float radius=(next?10.5f:9.f)*size;
-   int prev=-1;
-   for(int k=28;k<=100;k++)if(p.keys[k]){
-    if(prev>=0){
-     stroke(keyX(prev),y,keyX(k),y,5,ground,a);
-     stroke(keyX(prev),y,keyX(k),y,2.4f,0x63f3eb,a);
-    }
-    prev=k;
-   }
-   for(int k=28;k<=100;k++)if(p.keys[k]){
-    float x=keyX(k);
-    Color tint=p.side[k]?0x6de1ff:0xff91bd;
-    float r=radius;
-    bool tight=p.keys[k-1]||p.keys[k+1];
-    if(tight)r=min(r,5.7f*scale);
-    if(next&&!tight){
-     float progress=std::clamp(float(p.seconds/max(.01,double(c.speed())))/1.35f,0.f,1.f);
-     float outer=r+(2+5*progress)*size;
-     ring(x,y,outer+1,3.6f*size,ground,a*.82f);
-     ring(x,y,outer,1.6f*size,tint,a);
-    }
-    disc(x,y,r,ground,a);
-    ring(x,y,r,2*size,tint,a);
-    if(p.fingers[k])text(x,y,to_wstring(p.fingers[k]),min(13*size,r*1.45f),white,.5f,r*1.65f,a);
-   }
-  };
-  if(showSecond)row(farNote,farY,false);
-  row(nearNote,nearY,true);
+  y=std::clamp(y,start+16,bottom-16);
+  marks[count++]={x,y,15*size,finger,p.side[k]?0x6de1ffu:0xff91bdu};
  }
- // Link only notes from one attack, never a held note from a previous chord.
- auto active=index?groupPrompt(index-1,false):Prompt{};
- if(follow&&!j.waiting(c.cursor))active={};
- int prev=-1;
- for(int k=28;k<=100;k++)if(active.keys[k]&&active.fingers[k]){
-  int d=5*active.side[k]+active.fingers[k]-1;
-  if(song->tipVertex[d]<0)continue;
-  correct[d]=hits[k];
-  if(prev>=0){
-   stroke(xs[prev],ys[prev],xs[d],ys[d],5,ground,.85f*alpha);
-   stroke(xs[prev],ys[prev],xs[d],ys[d],2.5f,RecitalSkin::strikeGold,alpha);
-  }
-  prev=d;
+ for(int i=0;i<count;i++)for(int j=0;j<i;j++){
+  auto& a=marks[i];auto& b=marks[j];
+  float limit=max(7.f,.48f*hypotf(a.x-b.x,a.y-b.y));
+  a.r=min(a.r,limit);b.r=min(b.r,limit);
  }
- for(int d=0;d<10;d++)if(song->tipVertex[d]>=0){
-  float x=xs[d],y=ys[d],r=11.5f*size;
-  Color ink=correct[d]?green:RecitalSkin::strikeGold;
-  disc(x,y,r+3*size,ink,.24f*alpha);
-  disc(x,y,r+1,ground,alpha);
-  ring(x,y,r,2*size,ink,alpha);
-  disc(x,y,r-4*size,ink,alpha);
-  text(x,y,to_wstring(d%5+1),13*size,ground,.5f,15*size,alpha);
+ for(int i=1;i<count;i++){
+  auto& a=marks[i-1];auto& b=marks[i];
+  stroke(a.x,a.y,b.x,b.y,5,ground,alpha*.9f);
+  stroke(a.x,a.y,b.x,b.y,2.2f,beat.ready?RecitalSkin::strikeGold:muted,alpha);
+ }
+ for(int i=0;i<count;i++){
+  auto [x,y,r,finger,hand]=marks[i];
+  Color ink=beat.ready?RecitalSkin::strikeGold:hand;
+  float inner=r*.62f;
+  disc(x,y,r+1,ground,.94f*alpha);
+  ring(x,y,r,r*.21f,hand,alpha*.45f);
+  ring(x,y,r,r*.21f,ink,alpha,beat.progress);
+  float angle=6.2831853f*beat.progress-1.5707963f;
+  disc(x+cosf(angle)*r*.895f,y+sinf(angle)*r*.895f,r*.14f,white,alpha);
+  disc(x,y,inner,beat.ready?ink:ground,alpha);
+  if(finger)text(x,y,to_wstring(finger),min(14.f,r*1.15f),beat.ready?ground:white,.5f,r*1.2f,alpha);
  }
 }
