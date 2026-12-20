@@ -159,7 +159,7 @@ void controls(const Prompt& preview){
  box(v-6,H-95.5f,12,12,6,white);buttons.push_back({12,a-8,H-104,b-a+16,28});
  text(44,H-90,timer(t/c.fps),15);text(W-44,H-90,timer((c.frames.size()-1)/c.fps),15,muted);
  button(4,20,y,74,song->part==0?L"双手":song->part==1?L"左手":L"右手");
- button(9,102,y,112,ghostMode()==Ghost::Light?L"幽灵手 · 轻":ghostMode()==Ghost::Full?L"幽灵手 · 全":L"幽灵手 · 关",ghostMode()!=Ghost::Off);
+ button(9,102,y,112,ghostMode()==Ghost::Light?L"上方示范 · 轻":ghostMode()==Ghost::Full?L"上方示范 · 全":L"上方示范 · 关",ghostMode()!=Ghost::Off);
  opacitySlider(22,y-21,opacity.hand(!follow),green);
  opacitySlider(23,y,opacity.tip,0x75d6ff);
  opacitySlider(24,y+21,opacity.key,0xffc46b);

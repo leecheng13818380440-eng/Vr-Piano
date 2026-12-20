@@ -77,7 +77,7 @@ struct OverlayOpacity {
    if(in>>d&&d>=0&&d<=100)demoPalm=d;
   }
  }
- void save()const{ofstream(root/"GhostOpacity.txt")<<palm<<" "<<tip<<" "<<key<<" "<<demoPalm<<"\n";}
+ void save()const{ofstream(root/"TutorOpacity.txt")<<palm<<" "<<tip<<" "<<key<<" "<<demoPalm<<"\n";}
 } opacity;
 #include "LocalScore.h"
 struct Song {
@@ -149,7 +149,7 @@ struct Song {
    int first=int(out.vertices.size()/3);
    if((mesh||f.hand[h][1].LengthSq()>.000001f)&&
       skin.draw(out,h,mesh?sample/stride:0,OVR::Matrix4f::Identity(),eye,pressed,approach,
-              mesh?nullptr:f.hand[h].data(),guide,opacity.hand(demo)*.01f,opacity.tip*.01f,demo)&&demo){
+              mesh?nullptr:f.hand[h].data(),guide,opacity.hand(demo)*.01f,opacity.tip*.01f,demo)){
     for(int d=0;d<5;++d)if(pressed&(1u<<d))
      tipVertex[h*5+d]=first+RecitalSkin::fingertip(d);
    }
@@ -499,7 +499,9 @@ void render(){
  glEnableClientState(GL_VERTEX_ARRAY);glEnableClientState(GL_COLOR_ARRAY);
  using namespace studio;
  unit=r.right/1440.f;W=1440;H=r.bottom/unit;
- float top=136,bottom=H-112,base=top+(bottom-top)*(camera.state==3?.515f:.59f);
+ const bool tutorOn=ghostMode()!=Ghost::Off;
+ const float tutorHeight=tutorOn?std::clamp((H-298)*.235f,66.f,138.f):0.f;
+ float top=136+tutorHeight,bottom=H-112,base=top+(bottom-top)*(camera.state==3?.515f:.59f);
  auto plane=[&]{
   glMatrixMode(GL_PROJECTION);glLoadIdentity();
   glOrtho(lane(28)-23,lane(100)+23,-250,332,-1000,1000);
@@ -632,24 +634,48 @@ void render(){
  triangles(draw);glLoadIdentity();
  glBegin(GL_QUADS);color(0x84dfff,.86f);glVertex2f(mid-507,0);glVertex2f(mid+507,0);
  color(0x84dfff,0);glVertex2f(mid+507,-3);glVertex2f(mid-507,-3);glEnd();
- if(ghostMode()!=Ghost::Off){
+ // Reuse the exact texture of the base pass, even if the worker has a newer frame.
+ if(live&&calibrated){glLoadIdentity();camera.draw(true);}
+ if(sheet){
+  runway();draw.staff(song->timeline,t);
+  glLoadIdentity();glTranslatef(0,166,0);glScalef(900,900,900);triangles(draw);
+ }
+ if(tutorOn){
   bool guide=ghostMode()==Ghost::Light;
   array<unsigned,2> pending{};
   bool waiting=guide&&follow&&(j.waiting(c.cursor)||j.done());
   if(waiting)pending=pendingFingers(focused?current:prompt(0),j.missing());
   song->hands(hands,guide,waiting?&pending:nullptr,!follow);
 
+  // Own viewport and scissor: neither a wrist nor a label can reach the camera.
+  int lowPixel=r.bottom-int(top*unit);
+  int stripHeight=int(top*unit)-int(136*unit);
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(0,lowPixel,r.right,stripHeight);
+  glViewport(0,lowPixel,r.right,stripHeight);
+  glMatrixMode(GL_PROJECTION);glLoadIdentity();
+  glOrtho(lane(28)-23,lane(100)+23,-205,4,-1000,1000);
+  glMatrixMode(GL_MODELVIEW);glLoadIdentity();
+  glClear(GL_DEPTH_BUFFER_BIT);
+  glScalef(1000,1000,1000);
+  draw.clear();
+  draw.box(mid,-100,1100,230,{7,16,28,255});
+  for(int black=0;black<2;++black)for(int k=28;k<=100;k++)if(sharp(k)==bool(black)){
+   const float x=lane(k),depth=black?83.f:135.f,width=black?14.f:22.6f;
+   bool active=follow&&j.waiting(c.cursor)?j.target()[k]:pose.keys[k];
+   Ink col=active?registerInk(k):black?Ink{19,32,51,255}:Ink{212,225,237,255};
+   Ink edge=col;
+   for(int v=0;v<3;v++)edge[v]=BYTE(col[v]*(black?.55f:.82f));
+   if(black)draw.box(x,-43,15.6f,86,{4,11,24,230});
+   draw.fadeStrip(x,-depth,width,0,edge,col);
+   draw.box(x,-depth+2,width-1,4,active?paper:edge);
+  }
+  triangles(draw);
   // Project the piano plane, with elevation visible and only the nearest skin blended.
   glLoadIdentity();glTranslatef(0,-68,0);glScalef(1000,1000,1000);
   glRotatef(72,1,0,0);
   glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);glColorMask(0,0,0,0);triangles(hands);
-  glColorMask(1,1,1,1);glDepthFunc(GL_EQUAL);triangles(hands);glDisable(GL_DEPTH_TEST);
- }
- // Reuse the exact texture of the base pass, even if the worker has a newer frame.
- if(live&&calibrated){glLoadIdentity();camera.draw(true);}
- if(sheet){
-  runway();draw.staff(song->timeline,t);
-  glLoadIdentity();glTranslatef(0,166,0);glScalef(900,900,900);triangles(draw);
+  glColorMask(1,1,1,1);glDepthFunc(GL_EQUAL);triangles(hands);glDisable(GL_DEPTH_TEST);glDisable(GL_SCISSOR_TEST);
  }
  glViewport(0,0,r.right,r.bottom);ortho();
  if(focused&&!sheet&&current.seconds<.65){
@@ -686,18 +712,29 @@ void render(){
   text(x,base+(bottom-base)*.49f,wide(pitch(k)),13,live?white:0x36516d);
  }
  // Project the actual mesh tips with the same 72-degree rotation as the hand.
- if(!follow&&ghostMode()!=Ghost::Off&&opacity.tip){
+ if(tutorOn){
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(0,r.bottom-int(top*unit),r.right,int(top*unit)-int(136*unit));
+  box(0,top-2,W,2,0,0x31516c);
+  text(22,top-16,L"指法示范",13,muted,0);
+  for(int k=36;k<=96;k+=12){
+   float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
+   text(x,top-16,wide(pitch(k)),12,muted);
+  }
+ }
+ if(tutorOn&&opacity.tip){
   const float alpha=opacity.tip*.01f;
   for(int d=0;d<10;++d)if(song->tipVertex[d]>=0){
    const auto* v=hands.vertices.data()+3*song->tipVertex[d];
    float x=W*.5f+(1000*v[0]-mid)*W/(lane(100)-lane(28)+46);
-   float y=base+(68+1000*(.9510565f*v[2]-.309017f*v[1]))*(bottom-base)/250;
+   float y=136+(72+1000*(.9510565f*v[2]-.309017f*v[1]))*tutorHeight/209;
    box(x-11,y-11,22,22,11,ground,alpha);
    box(x-10,y-10,20,20,10,RecitalSkin::demoColor(d/5),alpha);
    box(x-8,y-8,16,16,8,RecitalSkin::strikeColor,alpha);
    text(x,y,to_wstring(d%5+1),13,ground,.5f,16,alpha);
   }
  }
+ if(tutorOn)glDisable(GL_SCISSOR_TEST);
  // Render after the hands and labels, even when paused or reading the score.
  for(int k=28;k<=100;k++)if(held[k]){
   float x=W*.5f+(lane(k)-mid)*W/(lane(100)-lane(28)+46);
@@ -706,6 +743,7 @@ void render(){
   box(x-7,base-16,14,14,7,0x093e38);
   box(x-5,base-14,10,10,5,0x52ebad);
  }
+ if(captureTesting&&glIsEnabled(GL_SCISSOR_TEST))throw runtime_error("tutor clip leak");
  controls(preview);
  if(captureTest){
   vector<unsigned char> rgb(r.right*r.bottom*3);glPixelStorei(GL_PACK_ALIGNMENT,1);
@@ -885,7 +923,13 @@ void initWindow(HINSTANCE inst){
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
  wchar_t path[MAX_PATH];GetModuleFileNameW(nullptr,path,MAX_PATH);root=fs::path(path).parent_path();
  bool test=wcsstr(cmd,L"--test")!=nullptr;
- captureTesting=test;if(!test)opacity.load();
+ captureTesting=test;
+ if(!test){
+  opacity.load();
+  ifstream tutor(root/"TutorOpacity.txt");
+  if(tutor)opacity.read(tutor);
+  else {opacity.palm=68;opacity.demoPalm=75;opacity.tip=100;}
+ }
  ofstream log(root/(test?"NativeTest.log":"Native.log"));
  try{
   catalog();song=make_unique<Song>();song->load(0);
