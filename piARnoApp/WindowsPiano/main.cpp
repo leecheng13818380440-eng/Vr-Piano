@@ -484,6 +484,7 @@ void focusRails(const Prompt& now,const Prompt& next){
 
 #include "Studio.h"
 #include "TutorCues.h"
+#include "Harmony.h"
 struct Tag{float x,y;wstring value;float size;};
 // Match the camera overlay: white keys narrow between the raised black keys.
 // Keep the key front translucent so the player's fingers remain visible.
@@ -517,7 +518,7 @@ void render(){
  unit=r.right/1440.f;W=1440;H=r.bottom/unit;
  const bool tutorOn=ghostMode()!=Ghost::Off;
  // Both keyboards share a metric viewport. Fit the pair as a unit, never flatten the hand.
- const float stripStart=56,bottom=H-108,span=lane(100)-lane(28)+46;
+ const float stripStart=56,bottom=H-152,span=lane(100)-lane(28)+46;
  const float available=max(1.f,bottom-stripStart);
  const float handDepth=205.f,handOffset=62.f;
  const float desired=tutorOn?min(W/span,available*.355f/handDepth):W/span;
@@ -755,6 +756,12 @@ void render(){
  if(captureTesting&&tutorOn&&(abs((bottom-base)-strip)>.01f||strip/scale<200))
   throw runtime_error("mismatched tutor and camera bounds");
  if(captureTesting&&glIsEnabled(GL_SCISSOR_TEST))throw runtime_error("tutor clip leak");
+ Prompt scoreGroup=current;
+ if(!follow){
+  auto next=upcomingIndex();
+  if(next&& (j.groupKeys(next-1)&pose.keys).any())scoreGroup=groupPrompt(next-1,false);
+ }
+ harmony::draw(bottom,scoreGroup,preview);
  controls();
  if(captureTest){
   vector<unsigned char> rgb(r.right*r.bottom*3);glPixelStorei(GL_PACK_ALIGNMENT,1);
@@ -975,6 +982,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    camera.shutdown();return 0;
   }
   if(test){
+   harmony::test();log<<"harmony OK"<<endl;
    if(fs::exists(root/"sleeve.raw")){
     vector<unsigned char> gray(640*360);ifstream input(root/"sleeve.raw",ios::binary);
     if(!input.read((char*)gray.data(),gray.size())||!camera.detect(gray))throw runtime_error("detector");
