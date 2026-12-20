@@ -481,6 +481,7 @@ void focusRails(const Prompt& now,const Prompt& next){
 }
 
 #include "Studio.h"
+#include "TutorCues.h"
 struct Tag{float x,y;wstring value;float size;};
 // Match the camera overlay: white keys narrow between the raised black keys.
 // Keep the key front translucent so the player's fingers remain visible.
@@ -734,20 +735,12 @@ void render(){
   float x=W*.5f+(lane(k)-mid)*scale;
   text(x,base+min(119.f*scale,bottom-base-10.f),wide(pitch(k)),13,live?white:0x36516d);
  }
- // Marker and mesh share the same projection.
+ // Keep the guide entirely within the upper keyboard, including the approach rings.
  if(tutorOn&&opacity.tip){
-  const float alpha=opacity.tip*.01f;
-  for(int d=0;d<10;++d)if(song->tipVertex[d]>=0){
-   const auto* v=hands.vertices.data()+3*song->tipVertex[d];
-   float x=W*.5f+(1000*v[0]-mid)*scale;
-   float y=stripStart+(handOffset+1000*(.9510565f*v[2]-.309017f*v[1]))*scale;
-   y=std::clamp(y,stripStart+11,top-11);
-   // Keep the digit legible where a fingertip crosses a bright key.
-   box(x-11,y-11,22,22,11,ground,alpha);
-   box(x-9.5f,y-9.5f,19,19,9.5f,RecitalSkin::strikeGold,alpha);
-   box(x-8,y-8,16,16,8,ground,alpha);
-   text(x,y,to_wstring(d%5+1),13,white,.5f,16,alpha);
-  }
+  glEnable(GL_SCISSOR_TEST);
+  glScissor(0,r.bottom-int(top*unit),r.right,int(top*unit)-int(stripStart*unit));
+  tutorCues(stripStart,top,scale,mid,hits);
+  glDisable(GL_SCISSOR_TEST);
  }
  // Render after the hands and labels, even when paused or reading the score.
  for(int k=28;k<=100;k++)if(held[k]){
@@ -1066,10 +1059,20 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
      break;
     }
     if(!captured)throw runtime_error("missing Moonlight 2+2 chord");
+    if(cueIndex()!=upcomingIndex())throw runtime_error("demo cue index");
     log<<"mixed chord 2 white 2 black OK"<<endl;
    }
    follow=true;
    log<<"demo preview OK"<<endl;
+   for(size_t i=0;i<gate.count();++i){
+    gate.seekPractice(clip,i);
+    if(cueIndex()!=i+1)throw runtime_error("waiting circle timing");
+    if(i&&gate.onset(i)>gate.onset(i-1)){
+     clip.cursor=gate.onset(i)-1;
+     if(cueIndex()!=i)throw runtime_error("early circle timing");
+    }
+   }
+   log<<"tutor cue timing OK"<<endl;
    log<<"rail continuity OK "<<gate.count()<<endl;
    gate.seekPractice(clip,53);
    if(gate.difficulty!=Difficulty::Beginner||gate.target().count()!=7)throw runtime_error("beginner default");
