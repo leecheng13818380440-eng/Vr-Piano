@@ -163,6 +163,7 @@ HMIDIIN midi;
 HWAVEOUT audio;
 HWND host,view;
 HDC dc;HGLRC rc;
+int waterfallTilt=65;
 bool follow=false,sheet=false,scrub=false,focusMode=true;
 enum class Ghost {Smart,Full,Off};
 struct SmartGuide {
@@ -534,9 +535,12 @@ void render(){
  };
  runway();
  const float mid=(lane(28)+lane(100))*.5f;
+ // One perspective transform for the rails, text and fingertip cues.
+ const float depth=waterfallTilt*.015f,stretch=1+depth;
+ auto perspective=[&](float y){return 1/(1+depth*y/330);};
  auto projectRamp=[&]{
   glTranslatef(mid,0,0);
-  const float tilt[]={1,0,0,0,0,1.62f,0,.62f/330,0,0,1,0,0,0,0,1};
+  const float tilt[]={1,0,0,0,0,stretch,0,depth/330,0,0,1,0,0,0,0,1};
   glMultMatrixf(tilt);glTranslatef(-mid,0,0);
  };
  projectRamp();
@@ -568,14 +572,14 @@ void render(){
  else draw.waterfall(song->timeline,t,lane,[&](const Note& n,float x,float y,float,bool digit){
   if(coaching&&(digit||(railDigits&&current.fingers[n.midi]&&y<108)))return;
   wstring v=digit?to_wstring(n.finger):wide(pitch(n.midi));
-  float f=1/(1+.62f*y/330);
+  float f=perspective(y);
   float span=(lane(100)-lane(28)+46);
   float room=(sharp(n.midi)?11:17)*W/span*f;
   // Keep accidentals legible even at the far end of the perspective plane.
   if(!digit&&y>108)return;
   float size=std::clamp(room/(.56f*v.size()),digit?12.f:12.5f,digit?14.f:16.f);
   if(digit&&high/unit<330) return;
-  tags.push_back({W*.5f+(x-mid)*f*W/span,base-y*f*1.62f*high/(332*unit),v,size});
+  tags.push_back({W*.5f+(x-mid)*f*W/span,base-y*f*stretch*high/(332*unit),v,size});
  },follow?&hits:nullptr,cues,true,tutorOn&&opacity.tip);
  if(!focused){
   size_t start=follow?j.completed():upcomingIndex();
@@ -709,8 +713,10 @@ void render(){
  glViewport(0,0,r.right,r.bottom);ortho();
  if(railDigits){
   float lo=focused?rails.y:float(max(0.,current.seconds)*330/Cues::horizon);
-  float f=1/(1+.62f*lo/330);
-  float cy=base-15-lo*f*1.62f*high/(332*unit);
+  float f=perspective(lo);
+  float cy=base-15-lo*f*stretch*high/(332*unit);
+  // Centre the badge on the sloping rail at its own height.
+  f=max(1/stretch,f-15*depth*332*unit/(stretch*330*max(1,high)));
   // One small number per target, spaced at the minimum half-key interval.
   for(int k=28;k<=100;k++)if(current.keys[k]&&current.fingers[k]){
    float x=W*.5f+(lane(k)-mid)*scale*f;
@@ -865,16 +871,16 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
  case WM_MOUSEMOVE:{
   using namespace studio;
   hovered=hit(lp);
-  if(pressed>=22&&pressed<=24)adjustOpacity(pressed,lp);
+  if(isSlider(pressed))adjustSlider(pressed,lp);
   if(scrub)fraction=std::clamp((GET_X_LPARAM(lp)/unit-88)/(W-176),0.f,1.f);
   return 0;
  }
  case WM_LBUTTONDOWN:{
   using namespace studio;
   pressed=hit(lp);
-  if(pressed!=25&&pressed!=9&&pressed!=13&&(pressed<22||pressed>24))settings=false;
+  if(pressed!=25&&pressed!=9&&pressed!=13&&!isSlider(pressed))settings=false;
   if(pressed)SetCapture(win);
-  if(pressed>=22&&pressed<=24)adjustOpacity(pressed,lp);
+  if(isSlider(pressed))adjustSlider(pressed,lp);
   if(pressed==12){scrub=true;piano.silence();SendMessage(win,WM_MOUSEMOVE,0,lp);}
   return 0;
  }
@@ -882,9 +888,12 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
  case WM_LBUTTONUP:{
   using namespace studio;
   int id=pressed;
-  if(id>=22&&id<=24){
-   adjustOpacity(id,lp);
-   if(!captureTesting)opacity.save();
+  if(isSlider(id)){
+   adjustSlider(id,lp);
+   if(!captureTesting){
+    if(id==27)ofstream(root/"WaterfallTilt.txt")<<waterfallTilt<<"\n";
+    else opacity.save();
+   }
    ReleaseCapture();pressed=0;return 0;
   }
   if(scrub)seek(fraction*(song->clip.frames.size()-1));
@@ -968,6 +977,8 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
  captureTesting=test;
  if(!test){
   opacity.load();
+  int tiltSetting;
+  if(ifstream(root/"WaterfallTilt.txt")>>tiltSetting)waterfallTilt=std::clamp(tiltSetting,0,100);
   ifstream tutor(root/"TutorOpacity.txt");
   if(tutor)opacity.read(tutor);
   else {opacity.palm=68;opacity.demoPalm=75;opacity.tip=100;}
@@ -1108,6 +1119,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
       SendMessage(host,WM_LBUTTONUP,0,at(pos,y));
       render();
      };
+     int savedTilt=waterfallTilt;
+     drag(-56,248);
+     if(waterfallTilt!=0)throw runtime_error("flat waterfall");
+     drag(-56,406);
+     if(waterfallTilt!=100)throw runtime_error("tilted waterfall");
+     waterfallTilt=savedTilt;
      auto alpha=[](int i){return hands.colors[4*i+3];};
      drag(-28,248);
      if(opacity.palm||opacity.tip!=defaults.tip||alpha(745)<100)throw runtime_error("tip isolation");

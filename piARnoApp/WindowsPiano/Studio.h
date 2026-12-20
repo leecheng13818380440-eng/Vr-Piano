@@ -64,15 +64,16 @@ void tab(int id,float x,float y,float w,wstring title,bool active){
  text(x+w/2,y,title,14,active?white:muted);
 }
 constexpr float opacityX=266,opacityWidth=112;
-void adjustOpacity(int id,LPARAM l){
- int& value=id==22?opacity.hand(!follow):id==23?opacity.tip:opacity.key;
+bool isSlider(int id){return id==27||(id>=22&&id<=24);}
+void adjustSlider(int id,LPARAM l){
+ int& value=id==27?waterfallTilt:id==22?opacity.hand(!follow):id==23?opacity.tip:opacity.key;
  value=std::clamp(int(lround((GET_X_LPARAM(l)/unit-opacityX)*100/opacityWidth)),0,100);
 }
-void opacitySlider(int id,float y,int value,Color tint){
- bool on=id==24||ghostMode()!=Ghost::Off;
+void displaySlider(int id,float y,int value,Color tint){
+ bool on=id==27||id==24||ghostMode()!=Ghost::Off;
  if(on)buttons.push_back({id,opacityX-9,y-10,opacityWidth+18,20});
  else tint=0x43576c;
- text(opacityX-13,y,id==22?L"手掌":id==23?L"指尖":L"琴键",14,on?white:muted,1);
+ text(opacityX-13,y,id==27?L"倾斜":id==22?L"手掌":id==23?L"指尖":L"琴键",14,on?white:muted,1);
  float w=opacityWidth*value/100;
  box(opacityX,y-2,opacityWidth,4,2,0x354861);
  if(w>0)box(opacityX,y-2,w,4,min(2.f,w/2),tint);
@@ -160,14 +161,15 @@ void controls(){
   text(W/2-54,H-88,L"●  左手",14,0xff83b2);text(W/2+54,H-88,L"●  右手",14,0x60ceff);
  }
  if(settings){
-  box(169,H-214,276,142,12,0x293f56);
-  box(170,H-213,274,140,11,0x101f32);
-  button(9,179,H-189,117,ghostMode()==Ghost::Smart?L"智能幽灵手":ghostMode()==Ghost::Full?L"常驻幽灵手":L"关闭幽灵手",ghostMode()!=Ghost::Off);
-  if(follow)button(13,300,H-189,92,focusMode?L"精简提示":L"完整提示",focusMode);
-  button(26,402,H-189,32,L"×");
-  opacitySlider(22,H-153,opacity.hand(!follow),green);
-  opacitySlider(23,H-125,opacity.tip,0x75d6ff);
-  opacitySlider(24,H-97,opacity.key,0xffc46b);
+  box(169,H-242,276,170,12,0x293f56);
+  box(170,H-241,274,168,11,0x101f32);
+  button(9,179,H-217,117,ghostMode()==Ghost::Smart?L"智能幽灵手":ghostMode()==Ghost::Full?L"常驻幽灵手":L"关闭幽灵手",ghostMode()!=Ghost::Off);
+  if(follow)button(13,300,H-217,92,focusMode?L"精简提示":L"完整提示",focusMode);
+  button(26,402,H-217,32,L"×");
+  displaySlider(27,H-181,waterfallTilt,green);
+  displaySlider(22,H-153,opacity.hand(!follow),green);
+  displaySlider(23,H-125,opacity.tip,0x75d6ff);
+  displaySlider(24,H-97,opacity.key,0xffc46b);
  }
 }
 int hit(LPARAM l){
