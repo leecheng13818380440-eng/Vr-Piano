@@ -145,16 +145,16 @@ struct Song {
   return true;
  }
  array<int,10> tipVertex{},allTips{};
- void hands(HandSurface& out,bool demo){
+ void hands(HandSurface& out,bool demo,const array<unsigned,2>& highlights){
   tipVertex.fill(-1);allTips.fill(-1);
   out.clear();auto& f=clip.frames[clip.index()];
   double sample=session.sourceFrames.empty()?clip.cursor:session.sourceTime(clip.cursor);
   for(int h=0;h<2;h++)if(!part||part==h+1){
    OVR::Vector3f eye{0,.65f,.24f};
-   unsigned pressed=f.mask[h];
+   unsigned pressed=highlights[h];
    auto blend=motion.at(h,clip);
    auto joints=f.hand[h];
-   if(!mesh)for(int d=0;d<5;++d)if(!(pressed&(1u<<d)))
+   if(!mesh)for(int d=0;d<5;++d)if(!(f.mask[h]&(1u<<d)))
     joints[5+5*d]=clip.joint(h,5+5*d);
    auto approach=clip.fingerLight(h,false);
    int first=int(out.vertices.size()/3);
@@ -526,6 +526,8 @@ void render(){
  using namespace studio;
  unit=r.right/1440.f;W=1440;H=r.bottom/unit;
  const bool tutorOn=ghostMode()!=Ghost::Off;
+ // Sustained notes still shape the pose, but only the ring owners light up.
+ const auto beat=tutorOn?tutorBeat():TutorBeat{};
  // Both keyboards share a metric viewport. Fit the pair as a unit, never flatten the hand.
  const float stripStart=56,bottom=H-152,span=lane(100)-lane(28)+46;
  const float available=max(1.f,bottom-stripStart);
@@ -699,7 +701,7 @@ void render(){
   glDisable(GL_SCISSOR_TEST);
  }
  if(tutorOn){
-  song->hands(hands,!follow);
+  song->hands(hands,!follow,beat.fingers());
   glEnable(GL_SCISSOR_TEST);
   glScissor(0,r.bottom-int(top*unit),r.right,int(top*unit)-int(stripStart*unit));
   glClear(GL_DEPTH_BUFFER_BIT);
@@ -751,7 +753,7 @@ void render(){
  if(tutorOn&&opacity.tip){
   glEnable(GL_SCISSOR_TEST);
   glScissor(0,r.bottom-int(top*unit),r.right,int(top*unit)-int(stripStart*unit));
-  tutorCues(stripStart,top,scale,mid);
+  tutorCues(stripStart,top,scale,mid,beat);
   glDisable(GL_SCISSOR_TEST);
  }
  // Render after the hands and labels, even when paused or reading the score.
@@ -1128,6 +1130,26 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
      if(tutorBeat().ready)throw runtime_error("early circle timing");
     }
    }
+   int heldThumbCases=0;
+   for(size_t i=0;i<gate.count();++i){
+    gate.seekPractice(clip,i);
+    auto mask=tutorBeat().fingers();
+    auto& pose=clip.frames[clip.index()];
+    if(!((pose.mask[0]&~mask[0]|pose.mask[1]&~mask[1])&1u))continue;
+    ++heldThumbCases;
+    if(heldThumbCases<=3||i==17){
+     sheet=true;render();sheet=false;
+     for(int d=0;d<10;d++){
+      bool expected=(mask[d/5]>>(d%5))&1u;
+      if((song->tipVertex[d]>=0)!=expected)throw runtime_error("extra finger highlight");
+      int v=4*song->allTips[d];
+      if(v<0||(!expected&&hands.colors[v]>220&&hands.colors[v+1]>170&&hands.colors[v+2]<100))
+       throw runtime_error("sustained finger still gold");
+     }
+    }
+   }
+   if(!heldThumbCases)throw runtime_error("missing sustained thumb fixture");
+   log<<"sustained thumbs filtered "<<heldThumbCases<<endl;
    log<<"one group at a time OK"<<endl;
    log<<"rail continuity OK "<<gate.count()<<endl;
    gate.seekPractice(clip,53);
@@ -1138,6 +1160,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     if(i<6&&tutorBeat().notes.keys!=gate.missing())throw runtime_error("completed finger still lit");
     if(i==3){
      captureTest=true;render();
+     if(song->tipVertex[0]>=0||song->tipVertex[5]<0)throw runtime_error("partial chord thumbs");
      if(ghostMode()!=Ghost::Full||hands.vertices.size()!=2*2380*3)throw runtime_error("persistent chord hands");
      int bright=0;
      for(size_t v=3;v<hands.colors.size();v+=4){
@@ -1303,7 +1326,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     HandSurface sample;
     bool tucked=false;
     for(int i=1178;i<=1206;++i){
-     clip.cursor=i;wedding.hands(sample,false);
+     clip.cursor=i;wedding.hands(sample,false,{});
      auto& frame=clip.frames[i];
      auto tip=[&](int d){return sample.vertices.data()+3*RecitalSkin::fingertip(d);};
      if(tip(0)[0]>tip(1)[0]&&tip(0)[2]>tip(1)[2])tucked=true;
@@ -1316,7 +1339,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
      wedding.selectPart(h+1);
      for(const auto& arc:wedding.motion.arcs[h])if(arc.source){
       clip.cursor=arc.start;
-      wedding.hands(sample,false);
+      wedding.hands(sample,false,{});
       auto& frame=clip.frames[arc.start];
       for(int f=0;f<5;++f)if(frame.mask[h]&(1u<<f)){
        auto v=sample.vertices.data()+3*RecitalSkin::fingertip(f);
@@ -1387,10 +1410,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
       if(hands.colors[v]!=255)throw runtime_error("translucent demo");
      log<<"solid demo vertices "<<hands.colors.size()/4<<" ";
      opacity=savedOpacity;
-     auto& frame=song->clip.frames[song->clip.index()];
+     auto highlighted=tutorBeat().fingers();
      for(int d=0;d<10;++d){
       int v=song->tipVertex[d];
-      if((v>=0)!=bool(frame.mask[d/5]&(1u<<(d%5))))throw runtime_error("demo finger mask");
+      if((v>=0)!=bool(highlighted[d/5]&(1u<<(d%5))))throw runtime_error("demo finger mask");
       if(v>=0){
        if(hands.colors.at(4*v)<220||hands.colors.at(4*v+1)<170||hands.colors.at(4*v+2)>100)
         throw runtime_error("expected gold demo fingertip");

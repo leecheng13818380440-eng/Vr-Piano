@@ -4,6 +4,14 @@ struct TutorBeat {
  Prompt notes;
  float progress=0;
  bool ready=false;
+ array<unsigned,2> fingers()const{
+  array<unsigned,2> mask{};
+  for(int k=28;k<=100;++k)if(notes.keys[k]){
+   int f=notes.fingers[k];
+   if(f>=1&&f<=5)mask[notes.side[k]]|=1u<<(f-1);
+  }
+  return mask;
+ }
 };
 TutorBeat tutorBeat(){
  auto& j=song->judge;auto& c=song->clip;
@@ -30,9 +38,8 @@ TutorBeat tutorBeat(){
  }
  return beat;
 }
-void tutorCues(float start,float bottom,float scale,float mid){
+void tutorCues(float start,float bottom,float scale,float mid,const TutorBeat& beat){
  using namespace studio;
- auto beat=tutorBeat();
  auto& p=beat.notes;
  if(p.keys.none())return;
  const float alpha=opacity.tip*.01f,size=std::clamp(scale,.7f,1.f);
