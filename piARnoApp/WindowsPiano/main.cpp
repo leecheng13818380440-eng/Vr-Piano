@@ -63,7 +63,7 @@ void catalog(){
 using Difficulty=MoonPractice::Difficulty;
 Difficulty level=Difficulty::Beginner;
 struct OverlayOpacity {
- int palm=28,tip=74,key=57,demoPalm=48;
+ int palm=100,tip=100,key=57,demoPalm=100;
  int& hand(bool demo){return demo?demoPalm:palm;}
  void load(){
   ifstream in(root/"GhostOpacity.txt");
@@ -77,7 +77,7 @@ struct OverlayOpacity {
    if(in>>d&&d>=0&&d<=100)demoPalm=d;
   }
  }
- void save()const{ofstream(root/"TutorOpacity.txt")<<palm<<" "<<tip<<" "<<key<<" "<<demoPalm<<"\n";}
+ void save()const{ofstream(root/"SolidTutorOpacity.txt")<<palm<<" "<<tip<<" "<<key<<" "<<demoPalm<<"\n";}
 } opacity;
 #include "LocalScore.h"
 struct Song {
@@ -149,7 +149,7 @@ struct Song {
    int first=int(out.vertices.size()/3);
    if((mesh||f.hand[h][1].LengthSq()>.000001f)&&
       skin.draw(out,h,mesh?sample/stride:0,OVR::Matrix4f::Identity(),eye,pressed,approach,
-              mesh?nullptr:f.hand[h].data(),guide,opacity.hand(demo)*.01f,opacity.tip*.01f,demo)){
+              mesh?nullptr:f.hand[h].data(),guide,opacity.hand(demo)*.01f,opacity.tip*.01f,demo,true)){
     for(int d=0;d<5;++d)if(pressed&(1u<<d))
      tipVertex[h*5+d]=first+RecitalSkin::fingertip(d);
    }
@@ -756,6 +756,7 @@ void render(){
    float x=W*.5f+(1000*v[0]-mid)*W/(lane(100)-lane(28)+46);
    float y=stripStart+(handOffset+1000*(.9510565f*v[2]-.309017f*v[1]))*scale;
    y=std::clamp(y,stripStart+11,top-11);
+   box(x-14,y-14,28,28,14,RecitalSkin::demoColor(d/5),alpha*.42f);
    box(x-11,y-11,22,22,11,white,alpha);
    box(x-10,y-10,20,20,10,RecitalSkin::demoColor(d/5),alpha);
    box(x-8,y-8,16,16,8,ground,alpha);
@@ -981,7 +982,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   if(ifstream(root/"WaterfallTilt.txt")>>tiltSetting)waterfallTilt=std::clamp(tiltSetting,0,100);
   ifstream tutor(root/"TutorOpacity.txt");
   if(tutor)opacity.read(tutor);
-  else {opacity.palm=68;opacity.demoPalm=75;opacity.tip=100;}
+  // Migrate only the keyboard preference from the translucent tutor.
+  opacity.palm=opacity.demoPalm=opacity.tip=100;
+  ifstream solid(root/"SolidTutorOpacity.txt");
+  if(solid)opacity.read(solid);
  }
  ofstream log(root/(test?"NativeTest.log":"Native.log"));
  try{
@@ -1104,11 +1108,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
      assist.tick(.26,true,false,false);
      captureTest=true;render();
      if(hands.vertices.size()!=2380*3)throw runtime_error("completed hand visible");
-     int faint=0,bright=0;
+     int bright=0;
      for(size_t v=3;v<hands.colors.size();v+=4){
-      faint+=hands.colors[v]<40;bright+=hands.colors[v]>125;
+      if(hands.colors[v]!=255)throw runtime_error("translucent tutor");
+      if(hands.colors[v-2]>160&&hands.colors[v-1]>200)++bright;
      }
-     if(faint<500||bright<3)throw runtime_error("ghost contrast");
+     if(bright<30)throw runtime_error("finger highlight");
      auto defaults=opacity;
      SendMessage(host,WM_COMMAND,25,0);render();
      if(!studio::settings||studio::hit(at(320,int(studio::H-125)))!=23)throw runtime_error("settings menu");
@@ -1148,7 +1153,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
      settings.read(legacy);
      if(settings.palm!=13||settings.tip!=68||settings.key!=57)throw runtime_error("legacy opacity");
      settings.read(saved);
-     if(settings.key!=0||settings.demoPalm!=48)throw runtime_error("saved key opacity");
+     if(settings.key!=0||settings.demoPalm!=100)throw runtime_error("saved key opacity");
      istringstream glass("100 90 80 32");
      settings.read(glass);
      if(settings.hand(true)!=32||settings.hand(false)!=100)throw runtime_error("demo palm isolation");
@@ -1162,7 +1167,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
      if(!assist.visible||assist.alpha<=0)throw runtime_error("wrong note help");
      assist={};
      log<<"smart timing OK"<<endl;
-     log<<"guide OK "<<faint<<" faint, "<<bright<<" accents"<<endl;
+     log<<"opaque guide OK "<<bright<<" accents"<<endl;
      fs::copy_file(root/"PianoNative.ppm",root/"ChordPreview.ppm",fs::copy_options::overwrite_existing);
     }
     gate.update(clip,.05,true,false,{{chord[i],false}});
@@ -1283,11 +1288,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
      auto savedOpacity=opacity;
      opacity.tip=opacity.demoPalm=opacity.key=100;
      captureTest=true;render();
-     size_t smoke=0;
-     for(size_t v=0;v<hands.colors.size();v+=4)
-      if(abs(int(hands.colors[v])-hands.colors[v+2])>55&&hands.colors[v+3]>40&&hands.colors[v+3]<210)++smoke;
-     if(smoke<500)throw runtime_error("smoked glass contrast");
-     log<<"glass vertices "<<smoke<<" ";
+     if(hands.colors.empty())throw runtime_error("missing demo hand");
+     for(size_t v=3;v<hands.colors.size();v+=4)
+      if(hands.colors[v]!=255)throw runtime_error("translucent demo");
+     log<<"solid demo vertices "<<hands.colors.size()/4<<" ";
      opacity=savedOpacity;
      auto& frame=song->clip.frames[song->clip.index()];
      for(int d=0;d<10;++d){
@@ -1295,7 +1299,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
       if((v>=0)!=bool(frame.mask[d/5]&(1u<<(d%5))))throw runtime_error("demo finger mask");
       if(v>=0){
        int delta=int(hands.colors.at(4*v))-hands.colors.at(4*v+2);
-       if(d<5?delta<110:delta>-220)throw runtime_error("demo fingertip color");
+       if(d<5?delta<70:delta>-190)throw runtime_error("demo fingertip color");
       }
      }
      fs::copy_file(root/"PianoNative.ppm",root/"DemoTips.ppm",fs::copy_options::overwrite_existing);

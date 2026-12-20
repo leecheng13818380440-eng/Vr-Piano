@@ -137,7 +137,7 @@ public:
     }
 
     bool draw(HandSurface& mesh,int side,double cursor,const OVR::Matrix4f& model,V eye,unsigned pressed=0,
-              const std::array<float,5>& approach={},const V* targets=nullptr,bool guide=false, float palmOpacity=-1.f,float tipOpacity=-1.f,bool demo=false) {
+              const std::array<float,5>& approach={},const V* targets=nullptr,bool guide=false, float palmOpacity=-1.f,float tipOpacity=-1.f,bool demo=false,bool solidTutor=false) {
         if(positions.empty() || (targets && frames!=16309)) return false;
         const auto& hand=hands[side];
         const double time=std::clamp(cursor,0.,double(frames-1));
@@ -202,7 +202,13 @@ public:
             for(int j=0;j<3;++j) {
                 float body=tint[j]*diffuse+20.f;
                 float color=body+(accent[j]*(.82f+.18f*diffuse)-body)*pigment+shine;
-                if(demo){
+                if(solidTutor){
+                    // A shaded matte hand, with only the striking digit lit along its full length.
+                    const V neutral=side?V{52,84,128}:V{136,65,98};
+                    const V lit=side?V{8,208,255}:V{255,56,133};
+                    color=neutral[j]*diffuse+12.f+rim*37.f;
+                    if(down)color=lit[j]*(.63f+.28f*diffuse+.12f*cap)+rim*22.f+cap*11.f;
+                }else if(demo){
                     // Tint the glass and its rim with the same hue as the key.
                     float key=float((demoColor(side)>>(16-8*j))&255);
                     float glass=key*(.27f+.20f*diffuse+.55f*edge)+5.f;
@@ -218,6 +224,11 @@ public:
                     float d=(v-positions[tip[digit-1]]).LengthSq();
                     float u=std::clamp((.000625f-d)/.000525f,0.f,1.f);
                     pad=u*u*(3-2*u);
+                }
+                if(solidTutor){
+                    float alpha=palmOpacity+(tipOpacity-palmOpacity)*pad;
+                    mesh.colors.push_back(uint8_t(255.f*std::clamp(alpha,0.f,1.f)+.5f));
+                    continue;
                 }
                 float body=guide ? (digit?.34f:.23f)+.61f*rim+.16f*level
                                  : (digit?.72f:.57f)+.28f*rim;
