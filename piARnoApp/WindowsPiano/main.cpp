@@ -515,8 +515,11 @@ void render(){
  unit=r.right/1440.f;W=1440;H=r.bottom/unit;
  const bool tutorOn=ghostMode()!=Ghost::Off;
  // Both keyboards share a metric viewport. Fit the pair as a unit, never flatten the hand.
- const float stripStart=56,bottom=H-108,span=lane(100)-lane(28)+46;
- const float available=max(1.f,bottom-stripStart);
+ const float cueStart=56,bottom=H-108,span=lane(100)-lane(28)+46;
+ const float available=max(1.f,bottom-cueStart);
+ // Only the runway gives up space. Keep both keyboards and the hands at their original scale.
+ const float cueHeight=tutorOn&&opacity.tip?std::clamp(available*.067f,28.f,42.f):0.f;
+ const float stripStart=cueStart+cueHeight;
  const float handDepth=205.f,handOffset=62.f;
  const float desired=tutorOn?min(W/span,available*.355f/handDepth):W/span;
  const int inset=max(0,int((r.right-desired*span*unit)*.5f+.5f));
@@ -735,11 +738,13 @@ void render(){
   float x=W*.5f+(lane(k)-mid)*scale;
   text(x,base+min(119.f*scale,bottom-base-10.f),wide(pitch(k)),13,live?white:0x36516d);
  }
- // Keep the guide entirely within the upper keyboard, including the approach rings.
- if(tutorOn&&opacity.tip){
+ // Adjacent pixel boundaries make it impossible to overdraw the hand, even at fractional DPI.
+ if(cueHeight>0){
   glEnable(GL_SCISSOR_TEST);
-  glScissor(0,r.bottom-int(top*unit),r.right,int(top*unit)-int(stripStart*unit));
-  tutorCues(stripStart,top,scale,mid);
+  glScissor(0,r.bottom-int(stripStart*unit),r.right,int(stripStart*unit)-int(cueStart*unit));
+  box(0,cueStart,W,cueHeight,0,0x102138);
+  box(0,stripStart-1,W,1,0,0x304762);
+  tutorCues(cueStart,stripStart,scale,mid);
   glDisable(GL_SCISSOR_TEST);
  }
  // Render after the hands and labels, even when paused or reading the score.

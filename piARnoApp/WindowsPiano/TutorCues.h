@@ -57,22 +57,17 @@ void tutorCues(float start,float bottom,float scale,float mid){
  for(int k=28;k<=100;k++)if(p.keys[k]){
   int finger=p.fingers[k];
   float x=W*.5f+(lane(k)-mid)*scale;
-  float y=start+(sharp(k)?65:114)*scale;
-  int index=finger?song->tipVertex[p.side[k]*5+finger-1]:-1;
-  if(beat.ready&&index>=0){
-   const auto* v=hands.vertices.data()+3*index;
-   float tipX=W*.5f+(1000*v[0]-mid)*scale;
-   if(abs(tipX-x)<12*scale){
-    x=tipX;
-    y=start+(62+1000*(.9510565f*v[2]-.309017f*v[1]))*scale;
-   }
-  }
-  y=std::clamp(y,start+16,bottom-16);
-  marks[count++]={x,y,15*size,finger,p.side[k]?0x6de1ffu:0xff91bdu};
+  // Anchor the cue to the key center, independent of hand movement.
+  const float center=(start+bottom)*.5f;
+  const float radius=min(14.f*size,(bottom-start)*.37f);
+  bool close=(k>28&&p.keys[k-1])||(k<100&&p.keys[k+1]);
+  float y=center+(close?(sharp(k)?-1.f:1.f)*(bottom-start)*.20f:0.f);
+  float r=close?min(radius,(bottom-start)*.25f):radius;
+  marks[count++]={x,y,r,finger,p.side[k]?0x6de1ffu:0xff91bdu};
  }
  for(int i=0;i<count;i++)for(int j=0;j<i;j++){
   auto& a=marks[i];auto& b=marks[j];
-  float limit=max(7.f,.48f*hypotf(a.x-b.x,a.y-b.y));
+  float limit=.46f*hypotf(a.x-b.x,a.y-b.y);
   a.r=min(a.r,limit);b.r=min(b.r,limit);
  }
  for(int i=1;i<count;i++){
@@ -82,6 +77,8 @@ void tutorCues(float start,float bottom,float scale,float mid){
  }
  for(int i=0;i<count;i++){
   auto [x,y,r,finger,hand]=marks[i];
+  if(captureTesting&&(y+r+1>bottom||y-r-1<start))
+   throw runtime_error("cue outside dedicated strip");
   Color ink=beat.ready?RecitalSkin::strikeGold:hand;
   float inner=r*.62f;
   disc(x,y,r+1,ground,.94f*alpha);
