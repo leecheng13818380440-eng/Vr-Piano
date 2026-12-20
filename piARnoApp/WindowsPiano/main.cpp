@@ -403,6 +403,11 @@ struct RailMotion {
   // Keep a visible gap before a repeated strike on the same key.
   return last.keys[k]?min(h,max(0.f,y-3)):h;
  }
+ Keys visibleTails()const{
+  Keys visible;
+  for(int k=28;k<=100;k++)if(tailSize(k)>=.1f)visible.set(k);
+  return visible;
+ }
  static float ease(double t){
   float u=float(std::clamp(t,0.,1.));
   return u*u*(3-2*u);
@@ -619,6 +624,18 @@ void render(){
  };
  const bool calibrated=camera.state==3;
  bool live=camera.draw();
+ // A held MIDI key can outlive its visual note. Keep the actual input intact.
+ Keys feedback;
+ if(!follow||(c.paused&&!j.done()))feedback.set();
+ else{
+  feedback=hits|cues.wrong;
+  if(focused)feedback|=rails.visibleTails();
+  else for(const auto& n:song->timeline.notes){
+   if(n.start>t)break;
+   if((n.end-t)*330/waterfallSeconds>=.5&&n.midi>=28&&n.midi<=100)feedback.set(n.midi);
+  }
+ }
+ const Keys shownHeld=held&feedback;
  const double lightTime=GetTickCount64()*.001;
  glScalef(1000,1000,1000);
  draw.clear();
@@ -639,9 +656,9 @@ void render(){
    col[3]=min(col[3],BYTE(b?208:198));
   }
   if(hits[k])col={82,235,173,BYTE(live?72:255)};
-  float amount=lights[k].intensity(lightTime);
-  if(held[k]||amount>.01f){
-   float mix=held[k]?1.f:amount;
+  float amount=feedback[k]?lights[k].intensity(lightTime):0.f;
+  if(shownHeld[k]||amount>.01f){
+   float mix=shownHeld[k]?1.f:amount;
    Ink tint={70,245,172,255};
    if(!live||col[3])for(int i=0;i<3;i++)tint[i]=BYTE(col[i]+(tint[i]-col[i])*mix);
    tint[3]=live?max(col[3],BYTE(213*amount)):255;
@@ -658,7 +675,7 @@ void render(){
   virtualKey(k,b,col);
  }
  // A hollow notch at the key front previews position only. It never crosses the strike line.
- if(!sheet&&opacity.key>0)for(int k=28;k<=100;k++)if(preview.keys[k]&&!held[k]){
+ if(!sheet&&opacity.key>0)for(int k=28;k<=100;k++)if(preview.keys[k]&&!shownHeld[k]){
   const float x=lane(k),y=sharp(k)?-80.f:-128.f,w=sharp(k)?9.f:17.f;
   auto tint=accent(preview.side[k]);
   float alpha=opacity.key*.01f;
@@ -730,9 +747,9 @@ void render(){
  vector<pair<float,float>> used;
  if(!sheet)for(auto& a:tags){
   if(a.y+6>base||a.y<top+6)continue;
-  if(a.y>base-28&&held.any()){
+  if(a.y>base-28&&shownHeld.any()){
    bool covered=false;
-   for(int k=28;k<=100;k++)if(held[k]&&abs(a.x-(W*.5f+(lane(k)-mid)*scale))<18)covered=true;
+   for(int k=28;k<=100;k++)if(shownHeld[k]&&abs(a.x-(W*.5f+(lane(k)-mid)*scale))<18)covered=true;
    if(covered)continue;
   }
   bool occupied=false;
@@ -757,7 +774,7 @@ void render(){
   glDisable(GL_SCISSOR_TEST);
  }
  // Render after the hands and labels, even when paused or reading the score.
- for(int k=28;k<=100;k++)if(held[k]){
+ for(int k=28;k<=100;k++)if(shownHeld[k]){
   float x=W*.5f+(lane(k)-mid)*scale;
   if(railDigits&&current.fingers[k]&&hits[k])continue;
   if(cues.wrong[k]){box(x-5,base-14,10,10,5,0xff3840);continue;}
@@ -1065,7 +1082,11 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     testRail.frame(2,{},{});
     testRail.advance(.13,1);
     if(testRail.tailSize(60)<38||testRail.tailSize(64)!=0)throw runtime_error("overlap");
+    Keys stillDown=chord.keys;
+    if((stillDown&testRail.visibleTails())!=Keys{}.set(60))throw runtime_error("short key feedback lingered");
     testRail.advance(1,1);
+    if((stillDown&testRail.visibleTails()).any())throw runtime_error("held feedback after tail");
+    log<<"key feedback follows note tails OK"<<endl;
     if(testRail.tail.keys.any())throw runtime_error("tail release");
     log<<"independent note tails OK"<<endl;
    }
