@@ -137,19 +137,18 @@ struct Song {
   return true;
  }
  array<int,10> tipVertex{};
- void hands(HandSurface& out,bool guide,const array<unsigned,2>* remaining,bool demo){
+ void hands(HandSurface& out,bool demo){
   tipVertex.fill(-1);
   out.clear();auto& f=clip.frames[clip.index()];
   double sample=session.sourceFrames.empty()?clip.cursor:session.sourceTime(clip.cursor);
   for(int h=0;h<2;h++)if(!part||part==h+1){
    OVR::Vector3f eye{0,.65f,.24f};
-   if(remaining&&!(*remaining)[h])continue;
-   unsigned pressed=remaining?(*remaining)[h]:f.mask[h];
-   auto approach=clip.fingerLight(h,remaining!=nullptr);
+   unsigned pressed=f.mask[h];
+   auto approach=clip.fingerLight(h,false);
    int first=int(out.vertices.size()/3);
    if((mesh||f.hand[h][1].LengthSq()>.000001f)&&
       skin.draw(out,h,mesh?sample/stride:0,OVR::Matrix4f::Identity(),eye,pressed,approach,
-              mesh?nullptr:f.hand[h].data(),guide,opacity.hand(demo)*.01f,opacity.tip*.01f,demo,true)){
+              mesh?nullptr:f.hand[h].data(),false,opacity.hand(demo)*.01f,opacity.tip*.01f,demo,true)){
     for(int d=0;d<5;++d)if(pressed&(1u<<d))
      tipVertex[h*5+d]=first+RecitalSkin::fingertip(d);
    }
@@ -166,20 +165,8 @@ HDC dc;HGLRC rc;
 constexpr float waterfallSeconds=3.4f;
 int waterfallTilt=65;
 bool follow=false,sheet=false,scrub=false,focusMode=true;
-enum class Ghost {Smart,Full,Off};
-struct SmartGuide {
- double idle=0;
- float alpha=0;
- bool mistake=false,visible=false;
- void tick(double dt,bool waiting,bool error,bool progress){
-  if(!waiting||progress){idle=0;mistake=false;}
-  else idle+=dt;
-  if(waiting&&error)mistake=true;
-  visible=waiting&&(mistake||idle>=1.5);
-  alpha=std::clamp(alpha+float(dt)*(visible?(mistake?10.f:4.f):-5.f),0.f,1.f);
- }
-} assist;
-Ghost practiceHand=Ghost::Smart,showHand=Ghost::Smart;
+enum class Ghost {Full,Off};
+Ghost practiceHand=Ghost::Full,showHand=Ghost::Full;
 Ghost& ghostMode(){return follow?practiceHand:showHand;}
 bool captureTesting=false,captureTest=false; int speed=50,selection=0;
 vector<practice::Change> events;
@@ -373,15 +360,6 @@ void joinMelody(size_t i,float low,float high){
   draw.line(x,y,xx,yy,1.8f,col);x=xx;y=yy;
  }
 }
-array<unsigned,2> pendingFingers(const Prompt& p,const Keys& missing){
- array<unsigned,2> mask{};
- for(int k=28;k<=100;k++)if(missing[k]&&p.keys[k]){
-  // An unlabelled note may show a hand outline but never a guessed finger.
-  int digit=p.fingers[k];
-  mask[p.side[k]]|=digit?1u<<(digit-1):32u;
- }
- return mask;
-}
 // Use the same visual position on both sides of a group change. Travel is
 // tied to the score cursor, so pauses freeze it and speed changes stay in sync.
 struct RailMotion {
@@ -526,8 +504,7 @@ void render(){
  glEnableClientState(GL_VERTEX_ARRAY);glEnableClientState(GL_COLOR_ARRAY);
  using namespace studio;
  unit=r.right/1440.f;W=1440;H=r.bottom/unit;
- const bool coaching=follow&&practiceHand==Ghost::Smart&&(!c.paused||j.done());
- const bool tutorOn=ghostMode()!=Ghost::Off&&(!coaching||assist.alpha>0);
+ const bool tutorOn=ghostMode()!=Ghost::Off;
  // Use the same number of pixels per millimetre in both axes. Crop the
  // wrist on a short window instead of squeezing it into a fixed strip.
  const float scale=W/(lane(100)-lane(28)+46);
@@ -579,12 +556,12 @@ void render(){
  vector<Tag> tags;
  const bool focused=follow&&focusMode;
  const Prompt current=follow?prompt(0):Prompt{};
- const bool railDigits=follow&&!sheet&&current.seconds<.65&&(coaching||!tutorOn||!opacity.tip);
+ const bool railDigits=follow&&!sheet&&current.seconds<.65;
  if(!focused)rails.visible=false;
  const Prompt preview=previewGroup();
  if(focused)focusRails(current,preview);
  else draw.waterfall(song->timeline,t,lane,[&](const Note& n,float x,float y,float,bool digit){
-  if(coaching&&(digit||(railDigits&&current.fingers[n.midi]&&y<108)))return;
+  if(follow&&(digit||(railDigits&&current.fingers[n.midi]&&y<108)))return;
   wstring v=digit?to_wstring(n.finger):wide(pitch(n.midi));
   float f=perspective(y);
   float span=(lane(100)-lane(28)+46);
@@ -703,17 +680,7 @@ void render(){
   glDisable(GL_SCISSOR_TEST);
  }
  if(tutorOn){
-  // Freeze the previous pose on dismissal so the next chord never flashes.
-  if(!coaching||assist.visible){
-   auto pending=pendingFingers(current,j.missing());
-   song->hands(hands,coaching,coaching?&pending:nullptr,!follow);
-  }
-  static vector<BYTE> original;
-  const bool fading=coaching&&assist.alpha<1;
-  if(fading){
-   original=hands.colors;
-   for(size_t i=3;i<hands.colors.size();i+=4)hands.colors[i]=BYTE(original[i]*assist.alpha);
-  }
+  song->hands(hands,!follow);
   glEnable(GL_SCISSOR_TEST);
   glScissor(0,r.bottom-int(top*unit),r.right,int(top*unit)-int(stripStart*unit));
   glClear(GL_DEPTH_BUFFER_BIT);
@@ -722,7 +689,6 @@ void render(){
   glRotatef(72,1,0,0);
   glEnable(GL_DEPTH_TEST);glDepthFunc(GL_LESS);glColorMask(0,0,0,0);triangles(hands);
   glColorMask(1,1,1,1);glDepthFunc(GL_EQUAL);triangles(hands);glDisable(GL_DEPTH_TEST);glDisable(GL_SCISSOR_TEST);
-  if(fading)hands.colors.swap(original);
  }
  glViewport(0,0,r.right,r.bottom);ortho();
  if(railDigits){
@@ -764,7 +730,7 @@ void render(){
  }
  // Marker and mesh share the same projection.
  if(tutorOn&&opacity.tip){
-  const float alpha=opacity.tip*.01f*(coaching?assist.alpha:1.f);
+  const float alpha=opacity.tip*.01f;
   for(int d=0;d<10;++d)if(song->tipVertex[d]>=0){
    const auto* v=hands.vertices.data()+3*song->tipVertex[d];
    float x=W*.5f+(1000*v[0]-mid)*W/(lane(100)-lane(28)+46);
@@ -797,11 +763,10 @@ void render(){
  SwapBuffers(dc);
 }
 void setRun(bool run){
- if(!song->judge.done())assist={};
  song->clip.paused=!run;piano.silence();
 }
 void seek(double where){
- rails={};assist={};
+ rails={};
  auto& c=song->clip;auto& j=song->judge;
  where=std::clamp(where,0.,double(c.frames.size()-1));
  size_t n=0;while(n+1<j.count()&&j.onset(n+1)<=where)n++;
@@ -818,7 +783,7 @@ void jumpGroup(int n){
  n=std::clamp(n,0,int(j.count())-1);
  if(segment.outside(n))segment={};
  j.seekPractice(song->clip,size_t(n));
- rails={};assist={};events.clear();piano.silence();
+ rails={};events.clear();piano.silence();
 }
 void markLoop(){
  auto& j=song->judge;
@@ -836,13 +801,7 @@ void update(double dt){
  const auto before=j.completed();
  if(follow&&!scrub){
   if(!c.paused||j.done())rails.advance(dt,c.speed());
-  auto missing=j.missing();
-  auto errors=j.review.wrong;
   j.update(c,dt,midi!=nullptr,false,events);
-  if(practiceHand==Ghost::Smart&&(!c.paused||j.done())){
-   bool progress=before!=j.completed()||(missing&~j.missing()).any();
-   assist.tick(dt,j.waiting(c.cursor),j.review.wrong>errors||j.retryChord()||(j.wrong>=0&&!progress),progress);
-  }
   if(segment.active()&&int(j.completed())>segment.b){
    ++segment.round;
    jumpGroup(segment.a);
@@ -875,7 +834,7 @@ void loadChoice(int ix){
  setRun(false);
  try{
   auto next=make_unique<Song>();next->load(menu.at(ix).id);
-  segment={};rails={};assist={};song=move(next);selection=ix;events.clear();
+  segment={};rails={};song=move(next);selection=ix;events.clear();
  }catch(exception& e){MessageBoxW(host,wide(e.what()).c_str(),L"曲目加载失败",MB_OK);}
 
 }
@@ -946,9 +905,8 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
    case 18:if(follow)markLoop();break;
    case 8:sheet=!sheet;break;
    case 9:{
-    assist={};
     auto& mode=ghostMode();
-    mode=mode==Ghost::Smart?Ghost::Full:mode==Ghost::Full?Ghost::Off:Ghost::Smart;
+    mode=mode==Ghost::Full?Ghost::Off:Ghost::Full;
     break;
    }
    case 14:
@@ -1111,17 +1069,8 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     if(prompt(0).fingers[chord[i]]!=digits[i])throw runtime_error("chord finger");
     gate.update(clip,.05,true,false,{{chord[i],true}});
     if(i==3){
-     auto pending=pendingFingers(prompt(0),gate.missing());
-     if(pending[0]||pending[1]!=11)throw runtime_error("guide finger mask");
-     assist={};
-     assist.tick(2,false,false,false);
-     assist.tick(1.49,true,false,false);
-     if(assist.alpha||assist.visible)throw runtime_error("premature guide");
-     assist.tick(.02,true,false,false);
-     if(!assist.visible||assist.alpha>=1)throw runtime_error("guide fade in");
-     assist.tick(.26,true,false,false);
      captureTest=true;render();
-     if(hands.vertices.size()!=2380*3)throw runtime_error("completed hand visible");
+     if(ghostMode()!=Ghost::Full||hands.vertices.size()!=2*2380*3)throw runtime_error("persistent chord hands");
      int bright=0;
      for(size_t v=3;v<hands.colors.size();v+=4){
       if(hands.colors[v]!=255)throw runtime_error("translucent tutor");
@@ -1172,15 +1121,6 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
      settings.read(glass);
      if(settings.hand(true)!=32||settings.hand(false)!=100)throw runtime_error("demo palm isolation");
      log<<"opacity sliders OK"<<endl;
-     assist.tick(.05,true,false,true);
-     if(assist.visible||assist.alpha<=0||assist.alpha>=1)throw runtime_error("guide fade out");
-     render();
-     assist.tick(.21,false,false,false);
-     if(assist.alpha)throw runtime_error("guide linger");
-     assist.tick(.03,true,true,false);
-     if(!assist.visible||assist.alpha<=0)throw runtime_error("wrong note help");
-     assist={};
-     log<<"smart timing OK"<<endl;
      log<<"opaque guide OK "<<bright<<" accents"<<endl;
      fs::copy_file(root/"PianoNative.ppm",root/"ChordPreview.ppm",fs::copy_options::overwrite_existing);
     }
@@ -1259,12 +1199,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
       corrected[edge+88*5+1]!=fixture[edge+88*5+1])throw runtime_error("finger depth continuity");
    log<<"key feedback and camera matte OK"<<endl;
    focusMode=false;
-   for(auto expected:{Ghost::Full,Ghost::Off,Ghost::Smart}){
+   for(auto expected:{Ghost::Off,Ghost::Full}){
     SendMessage(host,WM_COMMAND,9,0);
     if(ghostMode()!=expected)throw runtime_error("ghost switch");
     render();
    }
-   if(showHand!=Ghost::Smart)throw runtime_error("independent ghost switch");
+   if(showHand!=Ghost::Full)throw runtime_error("independent ghost switch");
    focusMode=true;
    log<<"focus OK"<<endl;
    {
@@ -1290,7 +1230,6 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     if(!song->judge.count())throw runtime_error("groups");
     song->clip.cursor=song->judge.stop();follow=true;sheet=false;render();
     if(draw.indices.empty()||glGetError()!=GL_NO_ERROR)throw runtime_error("render");
-    practiceHand=Ghost::Full;render();practiceHand=Ghost::Smart;
     if(hands.indices.empty()||glGetError()!=GL_NO_ERROR)throw runtime_error("hands");
     if(row.id>=4000){
      log<<"groups "<<song->judge.count()<<" ";

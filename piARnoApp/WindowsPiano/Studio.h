@@ -163,7 +163,7 @@ void controls(){
  if(settings){
   box(169,H-242,276,170,12,0x293f56);
   box(170,H-241,274,168,11,0x101f32);
-  button(9,179,H-217,117,ghostMode()==Ghost::Smart?L"智能幽灵手":ghostMode()==Ghost::Full?L"常驻幽灵手":L"关闭幽灵手",ghostMode()!=Ghost::Off);
+  button(9,179,H-217,117,ghostMode()==Ghost::Full?L"幽灵手 · 开":L"幽灵手 · 关",ghostMode()!=Ghost::Off);
   if(follow)button(13,300,H-217,92,focusMode?L"精简提示":L"完整提示",focusMode);
   button(26,402,H-217,32,L"×");
   displaySlider(27,H-181,waterfallTilt,green);
