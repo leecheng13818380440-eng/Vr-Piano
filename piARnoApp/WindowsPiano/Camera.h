@@ -10,7 +10,9 @@
 #pragma comment(lib,"mfreadwrite")
 #pragma comment(lib,"mfuuid")
 using Microsoft::WRL::ComPtr;
+#include "CameraTuning.h"
 struct Camera {
+ CameraTuning tuning;
  using Grid=array<float,44*21*2>;
  Grid grid{},displayGrid{};
  // The key bed has two different planes. A finger spanning them must not
@@ -224,7 +226,21 @@ struct Camera {
   vector<unsigned char> rgb(width*height*4),gray(640*360);
   KeyImage correction;
   int frames=0;Grid previous{};bool pending=false;
+  ComPtr<IAMCameraControl> exposure;
+  ComPtr<IAMVideoProcAmp> balance;
+  ULONGLONG refreshAt=0;
+  if(raw){
+   src.As(&exposure);src.As(&balance);
+   tuning.init(exposure.Get(),0,CameraControl_Exposure);
+   tuning.init(balance.Get(),1,VideoProcAmp_WhiteBalance);
+  }
   while(!stop){
+   if(raw){
+    auto now=GetTickCount64();bool poll=now>=refreshAt;
+    if(poll)refreshAt=now+800;
+    tuning.update(exposure.Get(),0,CameraControl_Exposure,poll);
+    tuning.update(balance.Get(),1,VideoProcAmp_WhiteBalance,poll);
+   }
    DWORD flags=0;ComPtr<IMFSample> sample;
    check(rd->ReadSample(video,0,nullptr,&flags,nullptr,&sample));
    if(flags&(MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_ENDOFSTREAM|MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED))throw runtime_error("stream");
@@ -283,7 +299,7 @@ struct Camera {
  void shutdown(){stop=true;if(worker.joinable())worker.join();state=0;}
  ~Camera(){shutdown();}
  void start(bool desktop=false,int index=-1){
-  shutdown();stop=false;raw=desktop;selected=index;deviceIndex=-1;
+  shutdown();tuning.reset();stop=false;raw=desktop;selected=index;deviceIndex=-1;
   deviceName.clear();deviceCount=0;frameTime=0;dirty=false;pixels.clear();w=h=0;state=1;
   worker=thread([this]{
    CoInitializeEx(nullptr,COINIT_MULTITHREADED);MFStartup(MF_VERSION);

@@ -84,14 +84,19 @@ struct Monitor {
  void end(){stop=true;if(output.joinable())output.join();}
  ~Monitor(){end();}
 };
-enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar};
 constexpr int KeyId=300;
 struct Mode {
  Live live;
  Monitor monitor;
  Engine engine;
  Microphone mic;
- bool debug=true;
+ bool debug=true,tuningOpen=false;
+ bool tuningSlider(int id)const{return id==ExposureBar||id==BalanceBar;}
+ void dragTuning(int id,LPARAM lp){
+  for(auto& b:studio::buttons)if(b.id==id)
+   camera.tuning.change(id==BalanceBar,CameraTuning::Slide,std::clamp((GET_X_LPARAM(lp)/studio::unit-b.x)/b.w,0.f,1.f));
+ }
  void syncMic(){
   bool want=active&&engine.requireSound&&!background&&!pausedInput&&camera.state==2&&live.status==1;
   if(!want){if(mic.device||mic.failed)mic.close();return;}
@@ -154,7 +159,12 @@ struct Mode {
     clear();mic.close();engine.fixed=id==Fixed;engine.requireSound=id==Fusion;
     if(engine.requireSound)debug=true;
     break;
-   case Debug:debug=!debug;break;
+   case Tune:tuningOpen=!tuningOpen;break;
+   case ResetImage:for(int i:{0,1})camera.tuning.change(i,CameraTuning::Restore);break;
+   case ExposureAuto:case BalanceAuto:camera.tuning.change(id==BalanceAuto,CameraTuning::Toggle);break;
+   case ExposureLess:case BalanceLess:camera.tuning.change(id==BalanceLess,CameraTuning::Less);break;
+   case ExposureMore:case BalanceMore:camera.tuning.change(id==BalanceMore,CameraTuning::More);break;
+   case Debug:debug=tuningOpen||!debug;tuningOpen=false;break;
    case Higher:case Lower:clear();engine.base=std::clamp(engine.base+(id==Lower?-12:12),36,72);break;
    case Pause:clear();pausedInput=!pausedInput;break;
   }
@@ -307,6 +317,37 @@ struct Mode {
   }else text(1366,cy,mic.failed?L"检查录音权限或切回纯视觉":L"选择「视觉＋声音」开启波形",13,muted,1);
   text(793,79+ph-27,engine.fixed?L"每手 C D E F G":engine.requireSound?L"落指＋敲击确认":L"按位置弹奏",14,green,0);
  }
+ void imagePanel(float ph,const wstring& state){
+  using namespace studio;
+  auto pair=camera.tuning.snapshot();
+  text(797,108,L"相机调节",20,studio::white,0);
+  text(906,109,state,14,muted,0,247);
+  if(camera.state==2&&(pair[0].manual()||pair[1].manual()))button(ResetImage,1173,108,114,L"恢复初始");
+  button(Tune,1297,108,85,L"收起",true);
+  float space=min(119.f,(ph-110)/2);
+  for(int i=0;i<2;++i){
+   auto v=pair[i];
+   float y=149+i*space;
+   Color ink=i?0xffc575:green;
+   text(797,y,i?L"白平衡":L"曝光",16,studio::white,0);
+   if(camera.state!=2||!v.manual()){
+    text(887,y,camera.state!=2?L"等待相机连接":L"此相机不支持手动调节",14,muted,0);continue;
+   }
+   text(884,y,to_wstring(v.value)+(i?L" K":L""),17,ink,0);
+   text(996,y,v.failed?L"调节失败，请重试":v.pending?L"正在应用":v.automatic?L"拖动切换到手动":L"手动调节",13,v.failed?0xff927d:muted,0);
+   if(v.toggle())button(i?BalanceAuto:ExposureAuto,1270,y,112,v.automatic?L"自动 · 开":L"自动 · 关",v.automatic);
+   y+=37;
+   button(i?BalanceLess:ExposureLess,797,y,39,L"−");
+   button(i?BalanceMore:ExposureMore,1343,y,39,L"+");
+   float f=std::clamp(float(v.value-v.lo)/(v.hi-v.lo),0.f,1.f);
+   box(857,y-3,465,6,3,0x354961);
+   if(f>.013f)box(857,y-3,465*f,6,3,ink);
+   box(848+465*f,y-9,18,18,9,ink);
+   buttons.push_back({i?BalanceBar:ExposureBar,857,y-16,465,32});
+   text(857,y+21,i?L"偏冷":L"更暗",12,muted,0);
+   text(1322,y+21,i?L"偏暖":L"更亮",12,muted,1);
+  }
+ }
  void renderPage(){
   using namespace studio;
   RECT r;GetClientRect(view,&r);if(!r.right||!r.bottom)return;
@@ -319,7 +360,7 @@ struct Mode {
   for(int i=0;i<5;i++){float len=25-abs(2-i)*8.f;box(34+i*5,31-len*.5f,3,len,1.5f,green);}
   text(68,30,L"piARno",21,studio::white,0);
   text(180,30,L"十指桌面琴",19,studio::white,0);
-  text(307,31,L"实验版",13,green,0);
+  button(Tune,284,31,82,L"调相机",tuningOpen);
   bool liveVideo=camera.state==2;
   wstring source=liveVideo?camera.deviceName:L"相机";
   box(374,11,353,40,10,0x101f32);
@@ -332,7 +373,7 @@ struct Mode {
   button(Turn,1098,31,90,L"转 180°",turn);
   button(Back,1254,31,152,L"返回练习室   Esc",true);
   float kh=std::clamp(H*.255f,158.f,245.f),ky=H-kh-28,ph=ky-147;
-  float pw=debug?720.f:898.f;
+  float pw=(debug||tuningOpen)?720.f:898.f;
   preview(34,79,pw,ph);
   float mid=79+ph/2;
   if(!liveVideo)text(34+pw/2,mid,camera.state==4?L"相机未就绪，请检查占用和相机权限":L"正在打开摄像头…",19,studio::muted);
@@ -342,7 +383,8 @@ struct Mode {
     live.status==0?L"正在启动手部识别":pausedInput?L"已暂停感应":engine.ready?L"自由弹奏":engine.visible==2?L"保持双手静止":L"双手平放，准备校准";
   if(background)state=L"已暂停 · 点击窗口恢复";
   if(mic.failed)state=L"麦克风不可用 · 点视觉＋声音重试";
-  if(debug)diagnostics(ph,state);
+  if(tuningOpen)imagePanel(ph,state);
+  else if(debug)diagnostics(ph,state);
   else{
   box(976,104,8,8,4,engine.ready?green:0xffc36c);
   text(997,107,state,20,studio::white,0,274);
@@ -363,7 +405,7 @@ struct Mode {
   button(Sensitivity,1138,cy,130,engine.sensitivity==0?L"灵敏度 低":engine.sensitivity==1?L"灵敏度 中":L"灵敏度 高",true);
   button(Pause,1279,cy,103,pausedInput?L"恢复感应":L"暂停感应",pausedInput);
   float line=ky-33;
-  button(Debug,34,line,128,debug?L"收起调试":L"调试面板",debug);
+  button(Debug,34,line,128,debug&&!tuningOpen?L"收起调试":L"调试面板",debug&&!tuningOpen);
   button(Lower,176,line,39,L"−");button(Higher,327,line,39,L"+");
   text(271,line,wide(pitch(engine.base))+L" – "+wide(pitch(engine.base+23)),15);
   wstring notes;

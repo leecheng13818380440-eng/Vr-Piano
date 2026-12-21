@@ -7,6 +7,7 @@
 #include "PerformanceScore.h"
 #include "GrandPiano.h"
 #include <windows.h>
+#include <strmif.h>
 #include <shlobj.h>
 #include <mmsystem.h>
 #include <commctrl.h>
@@ -906,7 +907,7 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
    return 0;
   }
   if(msg==WM_COMMAND){
-   if(wp>=desk::Back&&wp<=desk::Pause)table.command(int(wp));
+   if(wp>=desk::Back&&wp<=desk::BalanceBar)table.command(int(wp));
    return 0;
   }
   if(msg==WM_CAPTURECHANGED||msg==WM_LBUTTONUP){
@@ -930,6 +931,7 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
  case WM_MOUSEMOVE:{
   using namespace studio;
   hovered=hit(lp);
+  if(table.active&&table.tuningSlider(pressed)){table.dragTuning(pressed,lp);return 0;}
   if(isSlider(pressed))adjustSlider(pressed,lp);
   if(scrub)fraction=std::clamp((GET_X_LPARAM(lp)/unit-88)/(W-176),0.f,1.f);
   return 0;
@@ -937,6 +939,7 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
  case WM_LBUTTONDOWN:{
   using namespace studio;
   pressed=hit(lp);
+  if(table.active&&table.tuningSlider(pressed)){SetCapture(win);table.dragTuning(pressed,lp);return 0;}
   if(table.active&&pressed>=desk::KeyId){
    table.mouse=pressed-desk::KeyId;table.play();SetCapture(win);return 0;
   }
@@ -950,6 +953,7 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
  case WM_LBUTTONUP:{
   using namespace studio;
   int id=pressed;
+  if(table.active&&table.tuningSlider(id)){table.dragTuning(id,lp);pressed=0;ReleaseCapture();return 0;}
   if(isSlider(id)){
    adjustSlider(id,lp);
    if(!captureTesting){
@@ -1085,6 +1089,37 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
       <<" audio="<<!page.monitor.error.load()<<endl;
    auto& keys=studio::buttons;
    bool ui=std::count_if(keys.begin(),keys.end(),[](auto hit){return hit.id>=desk::KeyId;})==24;
+   if(feeds&&wcsstr(cmd,L"--tune-test")){
+    page.command(desk::Tune);page.renderPage();
+    auto initial=camera.tuning.snapshot();
+    auto waitControl=[&](int i){
+     for(int tries=0;tries<120&&camera.tuning.snapshot()[i].pending;tries++)Sleep(15);
+     page.renderPage();
+     return camera.tuning.snapshot()[i];
+    };
+    for(int i=0;i<2;i++){
+     auto before=initial[i];
+     if(!before.manual()){ui=false;continue;}
+     int id=i?desk::BalanceBar:desk::ExposureBar;
+     auto bar=find_if(keys.begin(),keys.end(),[&](auto& v){return v.id==id;});
+     if(bar==keys.end()){ui=false;continue;}
+     float fraction=(before.value-before.lo)>(before.hi-before.lo)/2?.4f:.6f;
+     LPARAM xy=MAKELPARAM(int((bar->x+bar->w*fraction)*studio::unit),int((bar->y+16)*studio::unit));
+     SendMessage(host,WM_LBUTTONDOWN,MK_LBUTTON,xy);
+     SendMessage(host,WM_LBUTTONUP,0,xy);
+     auto manual=waitControl(i);
+     ui=ui&&!manual.failed&&!manual.automatic&&!manual.pending&&manual.value!=before.value;
+     if(before.toggle()){
+      page.command(i?desk::BalanceAuto:desk::ExposureAuto);
+      auto automatic=waitControl(i);
+      ui=ui&&!automatic.failed&&automatic.automatic;
+     }
+     page.command(desk::ResetImage);
+     auto restored=waitControl(i);
+     ui=ui&&!restored.failed&&before.automatic==restored.automatic&&(before.automatic||before.value==restored.value);
+     log<<"property "<<i<<" initial "<<before.value<<" manual "<<manual.value<<" restored "<<restored.value<<" ok "<<ui<<endl;
+    }
+   }
    bool soundOK=!page.monitor.error&&audio;
    page.leave(false);if(audio)waveOutClose(audio);
    const int gl=glGetError();
@@ -1579,6 +1614,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   waveOutOpen(&audio,WAVE_MAPPER,&wave,0,0,CALLBACK_NULL);
   log<<"MIDI="<<bool(midi)<<" audio="<<bool(audio)<<" GL="<<glGetString(GL_RENDERER)<<endl;
   if(wcsstr(cmd,L"--desk"))desk::mode.enter();
+  if(wcsstr(cmd,L"--tune"))desk::mode.tuningOpen=true;
   auto last=chrono::steady_clock::now();bool run=true;
   while(run){
    MSG msg;while(PeekMessage(&msg,nullptr,0,0,PM_REMOVE)){

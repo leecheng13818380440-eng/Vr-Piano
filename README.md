@@ -991,3 +991,6 @@ Windows 的对位、指法、MIDI 等待和幽灵手测试通过。对位与幽�
 ### Windows 桌面琴研发交接与 MIDI 导入
 - [技术方案、测试与下一步](piARnoApp/WindowsPiano/DeskLab/技术方案.md)及[离线仿真实验室](piARnoApp/WindowsPiano/DeskLab/desk-piano-lab.html)。已实现单目三模式。双目与压电为待验证设计，曝光和白平衡调节尚未实现。
 - 练习室拖放 MIDI、自动分手与指法、真人动作匹配、手动换指和重载已验证。verify --built 通过 270 入口、70 网格、874 组。DeskTest 离线通过，四个辅助工具已编译检查。下一步实测触键延迟、遮挡及误触。
+
+### Windows 桌面琴相机调节
+顶部「调相机」可以设置曝光与白平衡，两个参数可分别自动、手动、滑动和微调，支持恢复本次连接初值。操作说明见 piARnoApp/WindowsPiano/DeskPiano.md。--test 通过 270 个入口。--desk-check --tune-test 在 icspring 上验证滑杆、切换自动和恢复（曝光 -5 到 -8 再回 -5，白平衡 4000 到 5018 再回 4000 K），重新打开设备回读一致。已安装并以 --desk --tune 打开。内置摄像头只检查了支持范围，后续需复测其他驱动和不同光线下的识别表现。
