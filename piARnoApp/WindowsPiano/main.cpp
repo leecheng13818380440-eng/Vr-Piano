@@ -907,7 +907,7 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
    return 0;
   }
   if(msg==WM_COMMAND){
-   if(wp>=desk::Back&&wp<=desk::FlipSide)table.command(int(wp));
+   if(wp>=desk::Back&&wp<=desk::Skip)table.command(int(wp));
    return 0;
   }
   if(msg==WM_CAPTURECHANGED||msg==WM_LBUTTONUP){
@@ -1134,6 +1134,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    camera.shutdown();return 0;
   }
   if(test){
+   desk::testLesson();log<<"finger lesson OK"<<endl;
    desk::testPair();log<<"pair gate OK"<<endl;
    harmony::test();log<<"harmony OK"<<endl;
    if(fs::exists(root/"sleeve.raw")){
@@ -1617,6 +1618,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   desk::mode.dual=wcsstr(cmd,L"--desk-dual")!=nullptr;
   if(wcsstr(cmd,L"--desk-trace"))desk::mode.startTrace();
   if(wcsstr(cmd,L"--desk"))desk::mode.enter();
+  if(wcsstr(cmd,L"--desk-learn"))desk::mode.engine.lesson.step=0;
   if(wcsstr(cmd,L"--tune"))desk::mode.tuningOpen=true;
   auto last=chrono::steady_clock::now();bool run=true;
   while(run){

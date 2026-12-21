@@ -1,5 +1,6 @@
 #pragma once
 #include "DeskTracker.h"
+#include "DeskLearn.h"
 #include <bitset>
 namespace desk {
 using Chord=std::bitset<128>;
@@ -56,6 +57,8 @@ struct Palm {
  void clear(){for(auto& f:tips)f.clear();}
 };
 struct Engine {
+ FingerLesson lesson;
+ std::array<float,10> motion{};
  enum class Reason {Hands,Edge,Move,Span,Hold};
  Reason reason=Reason::Hands;
  bool auxiliary=false;
@@ -84,7 +87,7 @@ struct Engine {
   chord.reset();for(auto& palm:palms)palm.clear();
  }
  void reset(){
-  cancel();ready=false;reason=Reason::Hands;lastStable=0;since=0;progress=0;samples=visible=0;palms={};
+  cancel();lesson={};motion={};ready=false;reason=Reason::Hands;lastStable=0;since=0;progress=0;samples=visible=0;palms={};
  }
  void expire(int64_t ms){
   for(auto& p:palms)if(ms-p.seen>lossMs())p.clear();
@@ -124,6 +127,7 @@ struct Engine {
    slot[0]=flip;slot[1]=1-flip;
   }else if(n==1)slot[cost(0,in.hands[0],aspect)>cost(1,in.hands[0],aspect)]=0;
   bool stable=n==2,edge=false;
+  bool reacquired[2]{};
   float lo=1,hi=0;
   for(int side=0;side<2;side++){
    auto& p=palms[side];
@@ -132,6 +136,7 @@ struct Engine {
    float scale=scaleOf(h,aspect);
    float move=std::hypot(p.x-a[9].x,(p.y-a[9].y)/aspect)/scale;
    bool acquired=now-p.seen>lossMs() || move>.78f;
+   reacquired[side]=acquired;
    if(acquired)p.clear();
    if(move>(auxiliary?.18f:.12f)||acquired)stable=false;
    p.seen=now;p.scale=scale;p.x=a[9].x;p.y=a[9].y;
@@ -167,6 +172,7 @@ struct Engine {
    float cy=(a[5].y+a[9].y+a[13].y+a[17].y)*.25f;
    float cz=(a[5].z+a[9].z+a[13].z+a[17].z)*.25f;
    float top=std::clamp(distance(a[0],a[9],aspect)/p.scale-.45f,0.f,1.f);
+   FingerLesson::Five delta{};
    for(int i=0;i<5;i++){
     auto& f=p.tips[i];auto tip=a[4*i+4];
     float measure=((cy-tip.y)/aspect*(.93f-.56f*top)+(cz-tip.z)*(.48f+.45f*top))/p.scale;
@@ -174,6 +180,17 @@ struct Engine {
      f.rest+=(measure-f.rest)/samples;f.restY+=(tip.y-f.restY)/samples;
      continue;
     }
+    motion[side*5+i]=delta[i]=measure-f.rest;
+   }
+   if(!ready)continue;
+   auto relative=FingerLesson::centered(delta);
+   if(lesson.active()&&lesson.target()/5==side){
+    bool valid=visible==2&&!reacquired[side];
+    for(auto& finger:p.tips)valid=valid&&finger.x>0&&finger.x<1&&finger.y>0&&finger.y<1;
+    if(valid)lesson.train(relative,now);else lesson.restartStroke();
+   }
+   for(int i=0;i<5;i++){
+    auto& f=p.tips[i];
     if(f.x<=0||f.x>=1||f.y<=0||f.y>=1){f.clear();continue;}
     // The key fronts are at the neutral positions. Moving forward into
     // the rear row is relative to each fingertip, including both thumbs.
@@ -181,7 +198,10 @@ struct Engine {
     bool rear=(f.y-f.restY)*direction>p.scale*aspect*.25f;
     int key=fixed?white[side?7+i:4-i]:locate(14*(f.x-left)/span,rear);
     float threshold=(sensitivity==0?.245f:sensitivity==1?.165f:.105f)*(i==0?.88f:1.f);
-    f.sample(measure-f.rest,threshold,key<0?-1:base+key,now,requireSound);
+    int id=side*5+i;
+    float amplitude=lesson.amplitude[id];
+    if(amplitude)threshold=std::clamp(.55f*std::abs(amplitude),.085f,.26f)*(sensitivity==0?1.25f:sensitivity==1?1.f:.8f);
+    f.sample(lesson.lift(id,delta[i],relative[i]),threshold,key<0?-1:base+key,now,requireSound);
    }
   }
   if(!ready&&progress>=1){

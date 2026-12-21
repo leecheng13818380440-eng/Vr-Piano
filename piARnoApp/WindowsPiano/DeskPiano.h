@@ -85,7 +85,7 @@ struct Monitor {
  void end(){stop=true;if(output.joinable())output.join();}
  ~Monitor(){end();}
 };
-enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,Skip};
 constexpr int KeyId=300;
 struct Mode {
  Camera second;
@@ -159,9 +159,15 @@ struct Mode {
     trace<<"T "<<engine.now<<' '<<i<<' '<<int(f.height*100)<<' '<<f.key<<' '<<f.armed
          <<' '<<f.pending<<' '<<f.down<<' '<<f.ignored<<'\n';
   }
+  if(engine.ready){
+   trace<<"M "<<engine.now<<' '<<engine.lesson.target();
+   for(int i=0;i<10;i++)trace<<' '<<(engine.palms[i/5].seen==engine.now?int(engine.motion[i]*1000):-9999);
+   trace<<'\n';
+  }
   if(t>=flushAt){trace.flush();flushAt=t+500;}
  }
  void play(){
+  if(engine.lesson.active())return;
   if(dual&&!pausedInput&&!background){
    if(engine.ready)pairGate.update(engine,clockMs(),trace.is_open()?&trace:nullptr);
    else pairGate.output.reset();
@@ -180,6 +186,7 @@ struct Mode {
    for(int k=0;k<128;k++)if(sent[k])trace<<"OFF "<<clockMs()<<' '<<k<<" 0 "<<engine.now<<'\n';
    trace<<"RESET "<<clockMs()<<endl;
   }
+  engine.lesson.restartStroke();
   mouse=-1;sent.reset();engine.cancel();witness.cancel();pairGate.reset();piano.silence();
   accept=clockMs();
   mic.signal.tap=-10000;
@@ -210,6 +217,13 @@ struct Mode {
  }
  void command(int id){
   switch(id){
+   case Learn:
+    if(engine.lesson.active()){engine.lesson.step=-1;clear();}
+    else{calibrate();engine.lesson.step=0;tuningOpen=false;}
+    break;
+   case Skip:
+    if(engine.lesson.active()){engine.lesson.advance();clear();}
+    break;
    case Back:leave();break;
    case Dual:
     dual=!dual;calibrate();if(!dual)stopSide();break;
@@ -254,7 +268,12 @@ struct Mode {
    lock_guard<mutex> guard(live.gate);
    auto t=clockMs();
    for(auto& obs:live.queue)if(obs.ms>accept&&t-obs.ms<180){
+    int before=engine.lesson.target();
     engine.update(obs,mirror,turn);
+    if(before>=0&&before!=engine.lesson.target()){
+     if(trace.is_open())trace<<"LEARN "<<obs.ms<<' '<<before<<' '<<engine.lesson.amplitude[before]<<'\n';
+     engine.cancel();witness.cancel();pairGate.reset();
+    }
     engine.confirm(mic.signal.tap,t);
     play();traceFrame(t);
    }
@@ -303,6 +322,7 @@ struct Mode {
     auto& f=palm.tips[i];
     float xx=x+std::clamp(f.x,0.f,1.f)*width,yy=y+std::clamp(f.y,0.f,1.f)*height;
     Color tone=f.down>=0&&(!dual||sent[f.down])?green:((s^(reverse && &engine==&witness))?0x74cdfc:0xff99bb);
+    if(engine.lesson.active())tone=engine.lesson.target()==s*5+i?0xffc364:0x8195ab;
     float r=f.down>=0?15.f:12.f;
     yy=std::clamp(yy,y+r+9,y+height-r-2);
     box(xx-r-2,yy-r-2,2*r+4,2*r+4,r+2,ground);
@@ -515,7 +535,22 @@ struct Mode {
   text(271,line,wide(pitch(engine.base))+L" – "+wide(pitch(engine.base+23)),15);
   wstring notes;
   for(int i=0;i<128;i++)if(sent[i])notes+=wide(pitch(i))+L"   ";
-  text(728,line,notes.empty()?L"等待触键":notes,18,notes.empty()?studio::muted:green,.5f,640);
+  auto& lesson=engine.lesson;
+  button(Learn,378,line,120,lesson.active()?L"结束并试弹":L"逐指校准",lesson.active());
+  if(lesson.active()){
+   button(Skip,958,line,82,L"跳过");
+   int id=lesson.target();
+   const wchar_t* fingers[]={L"拇指",L"食指",L"中指",L"无名指",L"小指"};
+   wstring name=wstring(id>=5?L"右手":L"左手")+fingers[id%5];
+   wstring action=lesson.high>=2?L"放回桌面":lesson.quiet<5?L"平放双手":L"单独抬起稍停";
+   wstring prompt=!engine.ready?L"双手分开放平，校准期间静音":
+     to_wstring(lesson.step+1)+L"/10  "+name+L"  "+to_wstring(lesson.attempt+1)+L"/2  "+(lesson.retry?L"重试 · ":L"")+action;
+   text(728,line,prompt,16,0xffc364,.5f,441);
+  }else{
+   int count=0;for(float a:lesson.amplitude)if(a)++count;
+   if(notes.empty())notes=count?L"已校准 "+to_wstring(count)+L" 指 · 请试弹":L"等待触键";
+   text(772,line,notes,17,green,.5f,523);
+  }
   if(dual)text(98,line,L"双视角",16,green);
   else text(1406,line,engine.fixed?L"五指位  ·  左右手各五个白键":L"双八度  ·  14 个白键  /  10 个黑键",14,studio::muted,1,196);
   keyboard(ky,kh);
