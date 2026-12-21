@@ -233,6 +233,7 @@ struct Camera {
    src.As(&exposure);src.As(&balance);
    tuning.init(exposure.Get(),0,CameraControl_Exposure);
    tuning.init(balance.Get(),1,VideoProcAmp_WhiteBalance);
+   tuning.load(root,deviceName);
   }
   while(!stop){
    if(raw){

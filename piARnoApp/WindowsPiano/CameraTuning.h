@@ -17,6 +17,21 @@ struct CameraTuning {
  using Pair=array<Value,2>;
  mutex guard;
  Pair values{};
+ std::filesystem::path profiles[2];
+ void load(const std::filesystem::path& folder,const std::wstring& device){
+  // Separate files so adjusting exposure never overwrites white balance.
+  std::wstring name=device.substr(0,80);
+  for(auto& ch:name)if(!iswalnum(ch))ch=L'_';
+  lock_guard<mutex> l(guard);
+  for(int i=0;i<2;i++){
+   profiles[i]=folder/(L"DeskCamera_"+name+(i?L"_wb.txt":L"_exp.txt"));
+   std::ifstream in(profiles[i]);long value;bool automatic;
+   auto& v=values[i];
+   if(!(in>>value>>automatic)||!v.manual()||(automatic&&!v.toggle())||
+      value<v.lo||value>v.hi)continue;
+   v.value=v.snap(value);v.automatic=automatic;v.pending=true;++v.revision;
+  }
+ }
  void reset(){lock_guard<mutex> l(guard);values={};}
  Pair snapshot(){lock_guard<mutex> l(guard);return values;}
  enum Action {Slide,Less,More,Toggle,Restore};
@@ -53,5 +68,10 @@ struct CameraTuning {
   if(read){dest.value=actual;dest.automatic=bool(mode&1);}
   if(v.pending)dest.failed=failed||!read||dest.automatic!=v.automatic;
   dest.pending=false;
+  if(v.pending&&!dest.failed&&!profiles[i].empty()){
+   std::ofstream file(profiles[i]);
+   file<<dest.value<<' '<<dest.automatic<<std::endl;
+   if(!file)dest.failed=true;
+  }
  }
 };

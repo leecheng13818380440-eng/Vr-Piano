@@ -107,7 +107,11 @@ struct Mode {
   for(auto& obs:frames)if(obs.ms>accept&&t-obs.ms<180){
    witness.update(obs,mirror,turn);
    if(witness.ready&&engine.ready)pairGate.observe(witness,reverse);
-   if(trace.is_open())trace<<"S "<<obs.ms<<' '<<t-obs.ms<<' '<<witness.visible<<' '<<witness.ready<<' '<<reverse<<'\n';
+   if(trace.is_open()){
+    int valid=0;
+    for(auto& palm:witness.palms)for(auto& f:palm.tips)valid+=f.measured==obs.ms;
+    trace<<"S "<<obs.ms<<' '<<t-obs.ms<<' '<<witness.visible<<' '<<witness.ready<<' '<<reverse<<' '<<valid<<'\n';
+   }
   }
   witness.expire(t);
  }
@@ -172,7 +176,10 @@ struct Mode {
    trace<<(next[k]?"ON ":"OFF ")<<clockMs()<<' '<<k<<' '<<(mouse==k)<<' '<<engine.now<<'\n';
  }
  void clear(){
-  if(trace.is_open())trace<<"RESET "<<clockMs()<<endl;
+  if(trace.is_open()){
+   for(int k=0;k<128;k++)if(sent[k])trace<<"OFF "<<clockMs()<<' '<<k<<" 0 "<<engine.now<<'\n';
+   trace<<"RESET "<<clockMs()<<endl;
+  }
   mouse=-1;sent.reset();engine.cancel();witness.cancel();pairGate.reset();piano.silence();
   accept=clockMs();
   mic.signal.tap=-10000;
@@ -471,10 +478,10 @@ struct Mode {
    wstring msg=background||pausedInput||!liveVideo||live.status==2?state:
     camera.deviceCount<2?L"只有一台相机，请关闭双摄":second.state==4||side.status==2?L"副摄启动失败，请关闭双摄后重试":
     second.state!=2?L"正在连接副摄…":!engine.ready||!witness.ready?L"两幅画面都要看到双手 · 十指平放桌面约 1 秒":
-    !both?L"手部跟踪不完整 · 只响两边都确认的音":L"双摄已就绪 · 抬指敲桌";
+    !both?L"跟踪不完整 · 请让两边都看到双手":L"主摄识别 · 副摄辅助";
    box(34,79+ph-51,1372,48,9,ground);
    text(52,79+ph-27,msg,16,both?green:0xffc36c,0,454);
-   text(518,79+ph-27,L"主摄 "+to_wstring(pairGate.candidates)+L"    确认 "+to_wstring(pairGate.confirmed)+L"    拦截 "+to_wstring(pairGate.blocked),16,studio::white,0,440);
+   text(518,79+ph-27,L"主摄 "+to_wstring(pairGate.candidates)+L"   双摄 "+to_wstring(pairGate.confirmed-pairGate.solo)+L"   单指 "+to_wstring(pairGate.solo)+L"   拦截 "+to_wstring(pairGate.blocked),16,studio::white,0,440);
   }else if(tuningOpen)imagePanel(ph,state);
   else if(debug)diagnostics(ph,state);
   else{
