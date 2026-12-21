@@ -297,6 +297,7 @@ struct Mode {
     float xx=x+std::clamp(f.x,0.f,1.f)*width,yy=y+std::clamp(f.y,0.f,1.f)*height;
     Color tone=f.down>=0&&(!dual||sent[f.down])?green:((s^(reverse && &engine==&witness))?0x74cdfc:0xff99bb);
     float r=f.down>=0?15.f:12.f;
+    yy=std::clamp(yy,y+r+9,y+height-r-2);
     box(xx-r-2,yy-r-2,2*r+4,2*r+4,r+2,ground);
     box(xx-r,yy-r,2*r,2*r,r,tone);
     text(xx,yy,to_wstring(i+1),15,ground);
@@ -444,8 +445,12 @@ struct Mode {
   float pw=(debug||tuningOpen)?720.f:898.f;
   bool split=dual&&!tuningOpen;
   if(split)pw=677;
-  preview(34,79,pw,ph,camera,engine);
-  float mid=79+ph/2;
+  // Fit both full frames between the camera headers and the controls.
+  const float videoTop=split?120.f:79.f;
+  const float videoBottom=79+ph-(split?59.f:0.f);
+  const float videoHeight=videoBottom-videoTop;
+  preview(34,videoTop,pw,videoHeight,camera,engine);
+  float mid=videoTop+videoHeight/2;
   if(!liveVideo)text(34+pw/2,mid,camera.state==4?L"相机未就绪，请检查占用和相机权限":L"正在打开摄像头…",19,studio::muted);
   if(camera.state==4)button(Retry,pw/2-36,mid+50,140,L"重试",false,true);
   if(!split)box(52+pw,79,1354-pw,ph,12,0x112135);
@@ -454,20 +459,20 @@ struct Mode {
   if(background)state=L"已暂停 · 点击窗口恢复";
   if(mic.failed)state=L"麦克风不可用 · 点视觉＋声音重试";
   if(split){
-   preview(729,79,677,ph,second,witness);
+   preview(729,videoTop,pw,videoHeight,second,witness);
    auto badge=[&](float x,const wstring& name,Engine& e,Live& tracker){
-    box(x,83,660,34,8,ground,.93f);
-    text(x+11,100,name,15,studio::white,0,340);
-    text(x+649,100,to_wstring(tracker.fps.load())+L" FPS    "+to_wstring(e.visible)+L" / 2 手    "+(e.ready?L"已校准":L"待校准"),15,e.ready?green:0xffc36c,1);
+    box(x,78,677,34,8,ground);
+    text(x+11,95,name,15,studio::white,0,340);
+    text(x+666,95,to_wstring(tracker.fps.load())+L" FPS    "+to_wstring(e.visible)+L" / 2 手    "+(e.ready?L"已校准":L"待校准"),15,e.ready?green:0xffc36c,1);
    };
-   badge(42,L"主摄 · 定琴键   "+source,engine,live);
-   badge(737,L"副摄 · 核对手指   "+(second.state==2?second.deviceName:L""),witness,side);
+   badge(34,L"主摄 · 定琴键   "+source,engine,live);
+   badge(729,L"副摄 · 核对手指   "+(second.state==2?second.deviceName:L""),witness,side);
    bool both=engine.ready&&witness.ready&&engine.visible==2&&witness.visible==2;
    wstring msg=background||pausedInput||!liveVideo||live.status==2?state:
     camera.deviceCount<2?L"只有一台相机，请关闭双摄":second.state==4||side.status==2?L"副摄启动失败，请关闭双摄后重试":
     second.state!=2?L"正在连接副摄…":!engine.ready||!witness.ready?L"两幅画面都要看到双手 · 十指平放桌面约 1 秒":
     !both?L"手部跟踪不完整 · 只响两边都确认的音":L"双摄已就绪 · 抬指敲桌";
-   box(40,79+ph-51,1360,48,9,ground,.95f);
+   box(34,79+ph-51,1372,48,9,ground);
    text(52,79+ph-27,msg,16,both?green:0xffc36c,0,454);
    text(518,79+ph-27,L"主摄 "+to_wstring(pairGate.candidates)+L"    确认 "+to_wstring(pairGate.confirmed)+L"    拦截 "+to_wstring(pairGate.blocked),16,studio::white,0,440);
   }else if(tuningOpen)imagePanel(ph,state);
