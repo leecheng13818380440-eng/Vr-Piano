@@ -90,22 +90,30 @@ struct Result{
  int tp=0,fp=0,fn=0;
  vector<array<int,5>> events;
 };
-Result run(const Work& w,Param p,bool detail){
+#include "TapNet.h"
+using Scores=vector<array<float,10>>;
+Result run(const Work& w,Param p,bool detail,const Scores* scores=nullptr,float cut=0){
+ array<int,10> fired{};
  Result r;array<desk::Finger,10> state{};
  array<float,10> smooth{};array<int,10> last{};array<vector<int>,10> truth;
  int index[10]={};
  for(int i=0;i<int(w.truth.size());i++)truth[w.truth[i].f].push_back(i);
  vector<bool> used(w.truth.size());
  for(auto& a:w.samples){
-  if(a.t<0){state={};last={};continue;}
+  if(a.t<0){state={};last={};fired={};continue;}
   for(int i=0;i<10;i++){
    if(a.y[i]<-900)continue;
    auto& f=state[i];
    int t=10000+a.t;
+   if(scores){
+    if((*scores)[&a-w.samples.data()][i]<cut||t-fired[i]<125)continue;
+    fired[i]=t;
+   }else{
    if(t-last[i]>150){f.clear();smooth[i]=a.y[i];}
    last[i]=t;smooth[i]+=p.alpha*(a.y[i]-smooth[i]);
    f.sample(smooth[i]-p.zero-p.adapt*a.floor[i/5],p.threshold*(i%5==0?.88f:1.f),i,t);
    if(f.lastOn!=t)continue;
+   }
    auto& refs=truth[i];int& j=index[i];
    while(j<int(refs.size())&&w.truth[refs[j]].t<a.t-85)j++;
    if(j<int(refs.size())&&w.truth[refs[j]].t<=a.t+85){
@@ -138,8 +146,22 @@ int main(int argc,char**argv){
   if(score>best){best=score;win=k;}
  }
  cout<<"W "<<win<<"\n";
- for(auto& w:all)for(int k:{0,1}){
-  auto r=run(w,grid[k?win:0],true);
+ TapNet net;
+ net.fit(all,atoi(argv[1]));
+ vector<Scores> scores;
+ for(auto& w:all)scores.push_back(net.predict(w.samples));
+ double top=-1;float cut=0;
+ for(int q=10;q<=95;q+=5){
+  double sum=0;int songs=0;
+  for(size_t j=0;j<all.size();j++)if(!all[j].held){
+   auto r=run(all[j],{},false,&scores[j],q*.01f);
+   sum+=2.*r.tp/max(1,2*r.tp+r.fp+r.fn);songs++;
+  }
+  if(sum/songs>top){top=sum/songs;cut=q*.01f;}
+ }
+ cout<<"T "<<cut<<"\n";
+ for(auto& w:all)for(int k:{0,1,2}){
+  auto r=run(w,grid[k?win:0],true,k==2?&scores[&w-all.data()]:nullptr,cut);
   cout<<"R "<<w.id<<" "<<k<<" "<<w.unknown<<" "<<r.tp<<" "<<r.fp<<" "<<r.fn<<"\n";
   for(auto& e:r.events)cout<<"E "<<e[0]<<" "<<e[1]<<" "<<e[2]<<" "<<e[3]<<" "<<e[4]<<"\n";
  }

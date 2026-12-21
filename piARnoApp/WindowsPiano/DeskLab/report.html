@@ -1,15 +1,15 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>piARno · 虚拟钢琴算法实验室</title>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>piARno · 虚拟钢琴算法实验室 · AI 训练</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#eff3f5;color:#162d38;font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}main{max-width:1580px;width:94%;margin:auto;padding:22px 0 55px}header,nav,.row,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{margin-bottom:20px}b.logo{font-size:24px;letter-spacing:-1px;display:flex;align-items:center;gap:9px}i{font-style:normal}svg{vertical-align:middle}h1,h2,h3,p{margin:0}h1{font-size:19px;font-weight:600;border-left:1px solid #c4d1d7;padding-left:14px}h2{font-size:17px}h3{font-size:15px}small,.muted,p{color:#5d7280;font-size:13px}.push{margin-left:auto}button,select{font:inherit;color:inherit;border:1px solid #d3dfe2;background:white;border-radius:8px;padding:7px 12px;cursor:pointer}button:hover,select:hover{border-color:#129885}button:disabled{opacity:.55;cursor:progress}nav{gap:3px}nav button{background:transparent;border:none;font-weight:600;padding:9px 14px}nav button.on,.primary{background:#103e42;color:white}button.primary{font-weight:600;padding:9px 20px;background:#006f62;border:none}a{color:#006f62}section,.panel{padding:19px 22px;border-radius:16px;background:white;border:1px solid #dfe7eb;margin-bottom:16px}.bar{gap:14px;padding:14px 17px}.bar label{display:flex;align-items:center;gap:7px;font-size:13px;color:#516977}.bar select{font-weight:600;color:#193440;background:#f6f9fa;padding:7px 9px}.pill{background:#ddf5ef;color:#086c60;padding:4px 10px;border-radius:6px;font-size:12px;font-weight:600}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:14px 0}.tile{border-radius:14px;border:1px solid #dde6ea;background:#fff;padding:15px 20px}.value{font-size:30px;font-weight:650;line-height:1.45;letter-spacing:-1px}.delta{font-size:13px;font-weight:600;margin-left:10px;letter-spacing:0}.ok{color:#007d68}.bad{color:#c05036}.grid{display:grid;grid-template-columns:minmax(0,2.1fr) minmax(305px,1fr);gap:16px}.stage{background:#10232e;border:0;color:#e8f3f4;padding:16px 20px;overflow:hidden}.stage select,.stage button{background:#1e3845;border-color:#395561;color:#f6fbfc}.stage button.primary{background:#61e3c4;color:#10232e}.stage small{color:#a4bdc7}.stage canvas{width:100%;height:235px;display:block}.stage #strip{height:44px;cursor:crosshair}input{accent-color:#65ddc0;min-width:60px;flex:1}.legend{font-size:12px;color:#adc6d0}.legend b{font-size:15px}.barline{height:10px;background:#edf1f3;border-radius:4px;display:flex;overflow:hidden;margin:7px 0}.barline i{display:block}.compare{padding:11px 0}.note{border-radius:9px;padding:10px 13px;background:#f5f7f8;margin-top:10px;font-size:13px;line-height:1.75}table{border-collapse:collapse;width:100%;font-size:13px;text-align:right;margin-top:13px}td,th{padding:9px 11px;border-bottom:1px solid #e4ecef;white-space:nowrap}th{color:#516977;background:#f4f7f9;font-weight:500}td:first-child,th:first-child{text-align:left}tr.pick{cursor:pointer}tr.pick:hover,tr.here{background:#ebfaf7}.scroll{overflow:auto;max-height:430px}thead{position:sticky;top:0}details{margin-top:14px;color:#506977}summary{cursor:pointer;font-weight:600}details p{margin:8px 0}footer{color:#506977;font-size:12px} [hidden]{display:none!important}#status{font-size:13px;color:#087665}#warning{padding:12px;color:#9f3923}#matrix td,#matrix th{text-align:center}#matrix td:first-child{text-align:left} @media(max-width:1050px){.grid{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}.stage canvas{height:270px}}@media(max-width:600px){main{width:97%}.tile{padding:10px}.value{font-size:23px}section{padding:12px}.bar{gap:7px}}
 </style>
 <main><header><b class="logo"><svg width="34" height="36" viewBox="0 0 34 36" stroke="#008872" stroke-linecap="round" stroke-width="4"><path d="M3 14v8 M10 7v22 M17 3v30 M24 9v18 M31 15v6"/></svg>piARno</b><h1>虚拟钢琴算法实验室</h1><nav class="push"><button class="on" id="mainTab">动作回放与优化</button><button id="vamTab">指法标注核验</button></nav></header>
 <div id="warning" hidden></div>
 <div id="mainPage">
-<section class="bar"><label>采样<select id="fps"></select></label><label>视角 ±<select id="angle"></select></label><label>噪声<select id="noise"></select></label><label>缺失<select id="drop"></select></label><label>时差<select id="lag"></select></label><span class="push" id="status">读取实验结果…</span><button id="run" class="primary">运行自动优化</button><button id="reset">默认实验</button></section>
-<div class="row"><h2>留出验证</h2><span class="pill" id="split"></span><span class="muted" id="summary"></span><button class="push" id="export">导出结果 CSV</button></div>
+<section class="bar"><label>采样<select id="fps"></select></label><label>视角 ±<select id="angle"></select></label><label>噪声<select id="noise"></select></label><label>缺失<select id="drop"></select></label><label>时差<select id="lag"></select></label><span class="push" id="status">读取实验结果…</span><button id="run" class="primary">训练 AI 并对比</button><button id="reset">默认实验</button></section>
+<div class="row"><h2>AI 留出验证</h2><span class="pill" id="split"></span><span class="muted" id="summary"></span><button class="push" id="export">导出结果 CSV</button></div>
 <div class="cards" id="metrics"></div>
 <div class="grid">
-<section class="stage"><div class="row"><select id="song"></select><small id="tag"></small><select class="push" id="version"><option value="1">候选参数</option><option value="0">基准参数</option></select></div>
+<section class="stage"><div class="row"><select id="song"></select><small id="tag"></small><select class="push" id="version"><option value="2">AI · 时序网络</option><option value="1">调参规则</option><option value="0">原始规则</option></select></div>
 <canvas id="hands"></canvas>
 <div class="row legend"><span><b style="color:#ff94ac">●</b> 左手</span><span><b style="color:#75c8ff">●</b> 右手</span><span class="push" style="color:#6ce4c5">● 命中</span><span style="color:#ff9788">● 漏检</span><span style="color:#ffd37d">● 误报</span></div>
 <canvas id="strip"></canvas>
@@ -31,34 +31,37 @@ const controls=['fps','angle','noise','drop','lag']
 })
 function totals(hold,m){return all.filter(s=>s.hold===hold).map(s=>s.runs[m].count).reduce(add,[0,0,0])}
 function render(){
- all=Object.values(data.songs);let a=totals(true,0),b=totals(true,1),n=all.filter(s=>s.hold).length
+ all=Object.values(data.songs);let a=totals(true,1),b=totals(true,2),n=all.filter(s=>s.hold).length
  controls.forEach((id,i)=>$(id).value=data.params[i])
- $('split').textContent=(all.length-n)+' 份调参 / '+n+' 份留出'
- $('status').textContent=data.grid.length+' 组参数 · '+data.elapsed+' 秒'
+ $('split').textContent=(all.length-n)+' 份训练 / '+n+' 份留出'
+ $('status').textContent=data.ai.epochs+' 轮训练 · '+data.grid.length+' 组规则 · '+data.elapsed+' 秒'
  $('summary').textContent='模拟双视角 · '+fmt(b[0]+b[2])+' 个有指号的起音 · '+data.params[0]+' FPS'
- $('metrics').innerHTML=tile('综合得分 F1',pct(score(b))+delta(+((score(b)-score(a))*100).toFixed(1),score(b)>=score(a)),'基准 '+pct(score(a))+' · 差值为百分点')+[0,2,1].map(i=>tile(['命中','误报','漏检'][i],fmt(b[i])+delta(b[i]-a[i],i?b[i]<=a[i]:b[i]>=a[i]),'基准 '+fmt(a[i])+' 次')).join('')
+ $('metrics').innerHTML=tile('综合得分 F1',pct(score(b))+delta(+((score(b)-score(a))*100).toFixed(1),score(b)>=score(a)),'调参规则 '+pct(score(a))+' · 差值为百分点')+[0,2,1].map(i=>tile(['命中','误报','漏检'][i],fmt(b[i])+delta(b[i]-a[i],i?b[i]<=a[i]:b[i]>=a[i]),'调参规则 '+fmt(a[i])+' 次')).join('')
  $('song').innerHTML=all.sort((a,b)=>b.hold-a.hold||b.frames-a.frames).map(s=>'<option value="'+s.id+'">'+s.title+' · '+s.id+'</option>').join('')
  $('song').value=current?.id||81
  let g=data.grid[data.win],cnt=all.reduce((n,s)=>n+s.frames,0)
  $('method').innerHTML='<p>共 '+fmt(cnt)+' 帧，约 59.94 FPS。取每指末端三维坐标，模拟两个正交投影视角（绕横轴对称倾斜），通过两路投影反解高度。噪声为投影坐标高斯标准差，缺失为随机丢失指尖样本，时差按原始帧计。未模拟相机实际曝光和视觉模型错误。</p><p>复用桌面琴 Finger.sample 抬起与回落判定。基准用假设掌宽 80 mm × 0.165，拇指再乘 0.88。搜索触发幅度、参考面偏移、指数平滑系数和是否按手估计移动参考面。按调参曲目的平均 F1 选参数，留出曲目不参与搜索。F1 = 2 × 命中 ÷ (2 × 命中 + 误报 + 漏检)。汇总卡按事件合计。</p><p>与琴键起音按估计指号、时间顺序一对一匹配，不判音高。缺失指号的 '+fmt(all.reduce((n,s)=>n+s.unknown,0))+' 个起音不计入参考数，附近预测仍可能算误报。动作与估计指号同源，留出按素材划分，演奏者可能重合。界面只做离线对比。</p>'
+ $('method').innerHTML+='<p>规则候选使用 '+(g[3]?'动态':'固定')+'参考面，抬指 '+g[0]+' mm，偏移 '+g[1]+' mm，平滑 '+g[2]+'。AI 使用当前和过去共 6 帧的指尖高度、相对同手其他指的位置、缺失标志和指序，输入 36 维，隐藏层 16 个 ReLU 单元。以最近约 50 ms（15 FPS 时约 67 ms）有起音为正例，负例随机保留约 1/12。共 '+fmt(data.ai.samples)+' 个训练窗口，其中 '+fmt(data.ai.positive)+' 个正例。输出分数阈值按训练曲目平均 F1 选择，同指触发间隔至少 125 ms。每次按所选环境从头训练，固定随机种子。6 份留出素材用于开发对比，仍需独立实测。</p>'
  $('ranking').innerHTML=table('排名|抬指 mm|偏移 mm|平滑 α|参考面|调参平均 F1',data.grid.slice().sort((a,b)=>b[7]-a[7]).slice(0,12).map((v,i)=>row([i+1,v[0],v[1],v[2],v[3]?'动态':'固定',pct(v[7])])))
  $('session').innerHTML='<option value="-1">全部 '+data.vam.length+' 段</option>'+data.vam.map(([n],i)=>'<option value="'+i+'">'+n+'</option>').join('')
  vam();library();choose()
 }
 function library(){
- $('library').innerHTML=table('素材|分组|有效起音|基准 F1|候选 F1|变化 (百分点)|命中|漏检|误报',all.filter(s=>!$('filter').selectedIndex||s.hold===($('filter').selectedIndex===1)).map(s=>{
- let [a,b]=s.runs.map(x=>x.count),d=score(b)-score(a)
- return row([s.title+' · '+s.id,s.hold?'留出':'调参',fmt(b[0]+b[2]),pct(score(a)),pct(score(b)),delta(+(100*d).toFixed(1),d>=0),b[0],b[2],b[1]],'class="pick '+(s.id===+$('song').value?'here':'')+'" data-id="'+s.id+'"')
+ $('library').innerHTML=table('素材|分组|有效起音|原始 F1|调参 F1|AI F1|AI 对调参 (百分点)|AI 命中|AI 漏检|AI 误报',all.filter(s=>!$('filter').selectedIndex||s.hold===($('filter').selectedIndex===1)).map(s=>{
+ let [base,a,b]=s.runs.map(x=>x.count),d=score(b)-score(a)
+ return row([s.title+' · '+s.id,s.hold?'留出':'调参',fmt(b[0]+b[2]),pct(score(base)),pct(score(a)),pct(score(b)),delta(+(100*d).toFixed(1),d>=0),b[0],b[2],b[1]],'class="pick '+(s.id===+$('song').value?'here':'')+'" data-id="'+s.id+'"')
  }))
  $('library').querySelectorAll('tr.pick').forEach(x=>x.onclick=()=>{$('song').value=x.dataset.id;choose();document.querySelector('.stage').scrollIntoView({behavior:'smooth',block:'center'})})
 }
 function compare(){
- let g=data.grid[data.win],a=totals(true,0),b=totals(true,1)
- $('comparison').innerHTML='<div class="row"><h2>留出集对照</h2><span class="pill push">仅仿真</span></div>'+[a,b].map(([tp,fp,fn],i)=>'<div class="compare"><div class="row"><b>'+(i?'候选参数':'基准参数')+'</b><b class="push">'+pct(score([tp,fp,fn]))+'</b></div>'+[['检出率',tp/(tp+fn),'#0aa589'],['查准率',tp/(tp+fp||1),'#488dcd']].map(([n,v,c])=>'<div style="display:grid;grid-template-columns:54px 1fr 54px;align-items:center;gap:12px"><small>'+n+'</small><div class="barline"><i style="background:'+c+';width:'+pct(v)+'"></i></div><span style="text-align:right">'+pct(v)+'</span></div>').join('')+'</div>').join('')+
- '<div class="note"><b>候选 · '+(g[3]?'动态':'固定')+'参考面</b><br>抬指 '+g[0]+' mm　偏移 '+g[1]+' mm　平滑 '+g[2]+'<br>'+(b[2]<a[2]?'漏检减少':'漏检未减少')+'，'+(b[1]>a[1]?'误报增加':'误报未增加')+'。仅用于回放，未应用到实弹。</div><div class="note" id="piece"></div>'
+ const ai=data.ai,loss=ai.loss,counts=[0,1,2].map(i=>totals(true,i))
+ const points=loss.map((v,i)=>[i*124/(loss.length-1),3+30*(v-Math.min(...loss))/(Math.max(...loss)-Math.min(...loss)||1)].join(',')).join(' ')
+ $('comparison').innerHTML='<div class="row"><h2>三种算法对比</h2><span class="pill push">仅仿真</span></div>'+
+ table('算法|F1|检出率|查准率',counts.map(([a,b,c],i)=>row([['原始规则','调参规则','AI 时序网络'][i],'<b>'+pct(score([a,b,c]))+'</b>',pct(a/(a+c)),pct(a/(a+b||1))],i===2?'style="background:#dcf6ef;color:#00685d"':'')))+
+ '<div class="note"><div class="row"><b>训练损失 · '+ai.epochs+' 轮</b><span class="push">'+loss[0].toFixed(3)+' → '+loss.at(-1).toFixed(3)+'</span></div>'+
+ '<svg width="100%" height="42" viewBox="0 0 124 38" preserveAspectRatio="none"><polyline points="'+points+'" stroke="#008e79" stroke-width="2" vector-effect="non-scaling-stroke" fill="none"/></svg>'+
+ fmt(ai.samples)+' 个窗口　·　6 帧 / 窗口　·　阈值 '+ai.cut+'<br>仅用于动作回放，未修改桌面琴。</div><div class="note" id="piece"></div>'
 }
-
-
 const stamp=e=>e[0]<0?e[3]:e[0],colors=['#ff9788','#ffd37d','#6ce4c5'],duration=()=>current.frames*1001/60
 function warn(e){$('warning').hidden=false;$('warning').textContent='读取或计算失败，请检查本机服务和素材。'+e}
 function play(v){running=v;last=performance.now();$('play').textContent=v?'暂停':'播放'}
@@ -155,13 +158,13 @@ function vam(){
 $('session').onchange=vam
 for(let tab of ['main','vam'])$(tab+'Tab').onclick=()=>{play(false);for(let k of ['main','vam']){$(k+'Page').hidden=k!==tab;$(k+'Tab').classList.toggle('on',k===tab)}window.onresize()}
 $('export').onclick=()=>{
- let lines=['编号,素材,分组,参数,命中,误报,漏检,F1,FPS,角度,噪声,缺失率,时差,抬指,偏移,平滑,动态面']
- for(let s of all)s.runs.forEach((r,i)=>lines.push([s.id,s.title,s.hold?'留出':'调参',i?'候选':'基准',...r.count,score(r.count),...data.params,...data.grid[i?data.win:0].slice(0,4)].join(',')))
+ let lines=['编号,素材,分组,参数,命中,误报,漏检,F1,FPS,角度,噪声,缺失率,时差,抬指,偏移,平滑,动态面,AI阈值']
+ for(let s of all)s.runs.forEach((r,i)=>lines.push([s.id,s.title,s.hold?'留出':'调参',['原始规则','调参规则','AI'][i],...r.count,score(r.count),...data.params,...(i===2?['','','','',data.ai.cut]:[...data.grid[i?data.win:0].slice(0,4),''])].join(',')))
  let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv'}));a.download='钢琴实验.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
 }
 async function run(path){
  let busy=[...controls,'run','reset','export'];busy.forEach(k=>$(k).disabled=true)
- $('warning').hidden=true;$('status').textContent=path==='/run'?'正在回放并搜索参数…':'读取结果…'
+ $('warning').hidden=true;$('status').textContent=path==='/run'?'正在训练 AI 和评测规则…':'读取结果…'
  try{
  let res=await fetch(path,path==='/run'?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(controls.map(k=>+$(k).value))}:{})
  if(!res.ok)throw Error('HTTP '+res.status)

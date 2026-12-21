@@ -42,6 +42,10 @@ def evaluate(params):
     r=dict(grid=[],songs={},vam=vam(),params=params)
     for line in raw.stdout.splitlines():
         tag,*v=line.split()
+        if tag=='N':
+            r['ai']=dict(positive=int(v[0]),samples=int(v[1]),epochs=int(v[2]),loss=list(map(float,v[3:])))
+        if tag=='P':r['ai']['weights']=list(map(float,v))
+        if tag=='T':r['ai']['cut']=float(v[0])
         if tag=='G':r["grid"].append(list(map(float,v)))
         if tag=='W':r["win"]=int(v[0])
         if tag=='R':
@@ -75,7 +79,7 @@ def pack(r):
 default=(30,30,2,0,0)
 def summary(r):
     for h in (False,True):
-        for mode in (0,1):
+        for mode in (0,1,2):
             a,b,c=map(sum,zip(*(s['runs'][mode]['count'] for s in r['songs'].values() if s['hold']==h)))
             print(h,mode,a,b,c,2*a/(2*a+b+c))
     print(r['elapsed'],len(works),r['grid'][r['win']],len(r['vam']))
@@ -83,10 +87,11 @@ if __name__=='__main__' and '--test' in sys.argv:
     r=evaluate(default)
     summary(r)
     for k,(_,n,_) in works.items():assert len(pose(k))==400*n
+    print(r['ai']['cut'],r['ai']['loss'])
     (DATA/'reference.json').write_bytes(pack(r))
     sys.exit()
 
-PORT=18763
+PORT=18764
 HOST=f"127.0.0.1:{PORT}"
 busy=threading.Lock()
 class Handler(BaseHTTPRequestHandler):
@@ -103,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Host')!=HOST:return self.send_error(403)
         path=urlsplit(self.path).path
         if path=='/':return self.send((HERE/'report.html').read_bytes(),'text/html; charset=utf-8')
-        if path=='/report':return self.send((DATA/'latest.json').read_bytes())
+        if path=='/report':return self.send((DATA/'latest-ai.json').read_bytes())
         if path=='/reference':return self.send((DATA/'reference.json').read_bytes())
         if path=='/favicon.ico':return self.send(b'', 'image/x-icon')
         if path.startswith('/pose/') and path[6:].isdigit() and int(path[6:]) in works:
@@ -119,8 +124,8 @@ class Handler(BaseHTTPRequestHandler):
         if not busy.acquire(False):return self.send_error(409)
         try:
             data=pack(evaluate(params))
-            tmp=DATA/'latest.tmp'
-            tmp.write_bytes(data);tmp.replace(DATA/'latest.json')
+            tmp=DATA/'latest-ai.tmp'
+            tmp.write_bytes(data);tmp.replace(DATA/'latest-ai.json')
             self.send(data)
         except Exception as ex:
             self.send_error(500,str(ex))
@@ -133,12 +138,17 @@ if __name__=='__main__':
         exe=Path(os.environ["ProgramFiles(x86)"])/"Microsoft/Edge/Application/msedge.exe"
         if exe.exists():subprocess.Popen([str(exe),"--app="+url,"--start-maximized"])
         else:webbrowser.open(url)
+    ThreadingHTTPServer.allow_reuse_address=False
     try:server=ThreadingHTTPServer(("127.0.0.1",PORT),Handler)
     except OSError:
         if b'piARno' not in urllib.request.urlopen(url,timeout=3).read():raise
         show();sys.exit()
-    if not (DATA/'latest.json').exists():
-        if not (DATA/'reference.json').exists():(DATA/'reference.json').write_bytes(pack(evaluate(default)))
-        (DATA/'latest.json').write_bytes((DATA/'reference.json').read_bytes())
+    def compatible(name):
+        path=DATA/name
+        return path.exists() and 'ai' in json.loads(path.read_bytes())
+    if not compatible('reference.json'):
+        (DATA/'reference.json').write_bytes(pack(evaluate(default)))
+    if not compatible('latest-ai.json'):
+        (DATA/'latest-ai.json').write_bytes((DATA/'reference.json').read_bytes())
     if '--serve' not in sys.argv:show()
     server.serve_forever()
