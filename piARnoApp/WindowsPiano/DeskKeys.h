@@ -56,6 +56,10 @@ struct Palm {
  void clear(){for(auto& f:tips)f.clear();}
 };
 struct Engine {
+ enum class Reason {Hands,Edge,Move,Span,Hold};
+ Reason reason=Reason::Hands;
+ bool auxiliary=false;
+ int64_t lastStable=0;
  std::array<Palm,2> palms{};
  int64_t since=0,now=0;
  int gapMs=34;
@@ -80,7 +84,7 @@ struct Engine {
   chord.reset();for(auto& palm:palms)palm.clear();
  }
  void reset(){
-  cancel();ready=false;since=0;progress=0;samples=visible=0;palms={};
+  cancel();ready=false;reason=Reason::Hands;lastStable=0;since=0;progress=0;samples=visible=0;palms={};
  }
  void expire(int64_t ms){
   for(auto& p:palms)if(ms-p.seen>lossMs())p.clear();
@@ -119,7 +123,7 @@ struct Engine {
    int flip=cost(0,a,aspect)+cost(1,b,aspect)>cost(1,a,aspect)+cost(0,b,aspect);
    slot[0]=flip;slot[1]=1-flip;
   }else if(n==1)slot[cost(0,in.hands[0],aspect)>cost(1,in.hands[0],aspect)]=0;
-  bool stable=n==2;
+  bool stable=n==2,edge=false;
   float lo=1,hi=0;
   for(int side=0;side<2;side++){
    auto& p=palms[side];
@@ -129,24 +133,32 @@ struct Engine {
    float move=std::hypot(p.x-a[9].x,(p.y-a[9].y)/aspect)/scale;
    bool acquired=now-p.seen>lossMs() || move>.78f;
    if(acquired)p.clear();
-   if(move>.12f||acquired)stable=false;
+   if(move>(auxiliary?.18f:.12f)||acquired)stable=false;
    p.seen=now;p.scale=scale;p.x=a[9].x;p.y=a[9].y;
    if(std::abs(h.label)>.60f)p.label=h.label;
    for(int i=0;i<5;i++){
     auto& f=p.tips[i];auto tip=a[4*i+4];
-    if(!acquired&&distance(tip,{f.x,f.y,0},aspect)>.18f*scale)stable=false;
+    if(!acquired&&distance(tip,{f.x,f.y,0},aspect)>(auxiliary?.26f:.18f)*scale)stable=false;
     f.x=tip.x;f.y=tip.y;
     lo=std::min(lo,f.x);hi=std::max(hi,f.x);
     bool inside=f.x>.006f&&f.x<.994f&&f.y>.005f&&f.y<.995f;
-    if(!inside)stable=false;
+    if(!inside){stable=false;edge=true;}
    }
   }
   if(!ready){
-   if(!stable||hi-lo<.23f){samples=0;progress=0;return;}
+   // Auxiliary camera checks motion only, not the keyboard scale.
+   reason=n!=2?Reason::Hands:edge?Reason::Edge:!stable?Reason::Move:
+    (!auxiliary&&hi-lo<.23f)?Reason::Span:Reason::Hold;
+   if(reason!=Reason::Hold){
+    if(!auxiliary||now-lastStable>120){samples=0;progress=0;}
+    return;
+   }
+   if(auxiliary&&(now-lastStable>120||now-since>1000))samples=0;
+   lastStable=now;
    if(!samples){since=now;left=lo;span=hi-lo;}
    samples++;
    left+=(lo-left)/samples;span+=(hi-lo-span)/samples;
-   progress=std::min({1.f,float(now-since)/850.f,samples/6.f});
+   progress=std::min({1.f,float(now-since)/(auxiliary?550.f:850.f),samples/(auxiliary?8.f:6.f)});
   }
   for(int side=0;side<2;side++)if(slot[side]>=0){
    auto& p=palms[side];auto& a=in.hands[slot[side]].p;

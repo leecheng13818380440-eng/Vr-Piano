@@ -110,7 +110,7 @@ struct Mode {
    if(trace.is_open()){
     int valid=0;
     for(auto& palm:witness.palms)for(auto& f:palm.tips)valid+=f.measured==obs.ms;
-    trace<<"S "<<obs.ms<<' '<<t-obs.ms<<' '<<witness.visible<<' '<<witness.ready<<' '<<reverse<<' '<<valid<<'\n';
+    trace<<"S "<<obs.ms<<' '<<t-obs.ms<<' '<<witness.visible<<' '<<witness.ready<<' '<<reverse<<' '<<valid<<' '<<int(witness.reason)<<' '<<witness.samples<<'\n';
    }
   }
   witness.expire(t);
@@ -163,7 +163,7 @@ struct Mode {
  }
  void play(){
   if(dual&&!pausedInput&&!background){
-   if(engine.ready&&witness.ready)pairGate.update(engine,clockMs(),trace.is_open()?&trace:nullptr);
+   if(engine.ready)pairGate.update(engine,clockMs(),trace.is_open()?&trace:nullptr);
    else pairGate.output.reset();
   }
   auto next=pausedInput||background?Chord{}:(dual?pairGate.output:engine.chord);
@@ -184,7 +184,7 @@ struct Mode {
   accept=clockMs();
   mic.signal.tap=-10000;
  }
- void calibrate(){clear();engine.reset();witness.reset();witness.fixed=true;witness.sensitivity=2;pausedInput=false;}
+ void calibrate(){clear();engine.reset();witness.reset();witness.auxiliary=true;witness.fixed=true;witness.sensitivity=2;pausedInput=false;}
  void startCamera(){
   calibrate();stopSide();live.end();camera.start(true,index);live.start();
  }
@@ -475,9 +475,13 @@ struct Mode {
    badge(34,L"主摄 · 定琴键   "+source,engine,live);
    badge(729,L"副摄 · 核对手指   "+(second.state==2?second.deviceName:L""),witness,side);
    bool both=engine.ready&&witness.ready&&engine.visible==2&&witness.visible==2;
+   using Reason=Engine::Reason;
+   wstring help=witness.reason==Reason::Hands?L"双手入镜":witness.reason==Reason::Edge?L"指尖移离边缘":
+    witness.reason==Reason::Move?L"双手放稳":L"保持静止 "+to_wstring(int(witness.progress*100))+L"%";
    wstring msg=background||pausedInput||!liveVideo||live.status==2?state:
-    camera.deviceCount<2?L"只有一台相机，请关闭双摄":second.state==4||side.status==2?L"副摄启动失败，请关闭双摄后重试":
-    second.state!=2?L"正在连接副摄…":!engine.ready||!witness.ready?L"两幅画面都要看到双手 · 十指平放桌面约 1 秒":
+    !engine.ready?L"主摄校准 · 十指平放，双手分开约 1 秒":
+    camera.deviceCount<2||second.state==4||side.status==2?L"主摄单指可用 · 副摄不可用":
+    !witness.ready?L"主摄单指可用 · 副摄请"+help:
     !both?L"跟踪不完整 · 请让两边都看到双手":L"主摄识别 · 副摄辅助";
    box(34,79+ph-51,1372,48,9,ground);
    text(52,79+ph-27,msg,16,both?green:0xffc36c,0,454);

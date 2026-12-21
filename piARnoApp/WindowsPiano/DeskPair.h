@@ -73,6 +73,22 @@ struct PairGate {
 };
 inline void testPair(){
  PairGate gate;Engine a,b;
+ // A narrow secondary view may verify fingers without spanning 23% of the image.
+ Engine aux;aux.auxiliary=true;aux.fixed=true;
+ Observation sample;sample.count=2;
+ for(int i=0;i<2;i++){
+  auto& h=sample.hands[i];
+  for(auto& pt:h.p)pt={.42f+.16f*i,.5f,0};
+  h.p[5].x-=.04f;h.p[17].x+=.04f;
+ }
+ for(int i=0;i<18;i++){
+  sample.ms=1000+40*i;sample.count=i==8?1:2;
+  aux.update(sample,false,false);
+ }
+ if(!aux.ready)throw runtime_error("secondary calibration");
+ aux.reset();sample.hands[1].p[8].x=1;
+ for(int i=0;i<24;i++){sample.ms+=40;aux.update(sample,false,false);}
+ if(aux.ready||aux.reason!=Engine::Reason::Edge)throw runtime_error("edge calibration");
  auto check=[](bool ok){if(!ok)throw runtime_error("desk pair");};
  auto hit=[](Engine& e,int i,int key,int64_t t){
   auto& f=e.palms[i/5].tips[i%5];f.down=key;f.measured=f.lastOn=e.now=t;
