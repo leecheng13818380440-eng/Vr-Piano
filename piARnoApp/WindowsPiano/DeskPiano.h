@@ -1,0 +1,294 @@
+#pragma once
+#include "DeskKeys.h"
+#include <deque>
+namespace desk {
+inline int64_t clockMs(){
+ return chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now().time_since_epoch()).count();
+}
+struct Live {
+ atomic<bool> quit{false};
+ atomic<int> status{0},fps{0}; // booting, ready, inference error
+ thread worker;
+ mutex gate;
+ deque<Observation> queue;
+ void start(){
+  quit=false;status=0;fps=0;
+  worker=thread([this]{
+   ofstream info(root/"DeskHands"/"tracker.log");
+   try{
+    Tracker tracker;tracker.open(root/"DeskHands");
+    info<<"model OK"<<endl;status=1;
+    vector<BYTE> frame;int64_t last=0,epoch=0;int count=0;
+    while(!quit){
+     int w=0,h=0;int64_t stamp=0;
+     if(camera.state==2){
+      lock_guard<mutex> guard(camera.lock);
+      if(camera.frameTime>last){
+       frame=camera.pixels;stamp=camera.frameTime;w=camera.w;h=camera.h;
+      }
+     }
+     if(!stamp){Sleep(3);continue;}
+     if(!last)info<<"camera "<<w<<" x "<<h<<" device "<<camera.deviceIndex<<endl;
+     last=stamp;
+     auto data=tracker.infer(frame,w,h,stamp);
+     int64_t t=clockMs();
+     if(!epoch)epoch=t;
+     else ++count;
+     if(t-epoch>=1000){
+      fps=int((count*1000+(t-epoch)/2)/(t-epoch));
+      if(epoch&&count&&info.tellp()<160)info<<"fps "<<fps.load()<<" processing ms "<<t-stamp<<endl;
+      count=0;epoch=t;
+     }
+     lock_guard<mutex> guard(gate);
+     if(queue.size()==4)queue.pop_front();
+     queue.push_back(data);
+    }
+   }catch(const exception& e){info<<"error "<<e.what()<<endl;status=2;}
+  });
+ }
+ void end(){
+  quit=true;if(worker.joinable())worker.join();
+  queue.clear();status=0;fps=0;
+ }
+ ~Live(){end();}
+};
+// Keep a 3 x 5 ms queue fed even during a slow render or model invocation.
+// GrandPiano already publishes play/release commands atomically.
+struct Monitor {
+ atomic<bool> stop{false},error{false};
+ thread output;
+ void start(){
+  error=false;if(!audio){error=true;return;}
+  waveOutReset(audio);stop=false;
+  output=thread([this]{
+   Block buffers[3]{};
+   while(!stop&&!error){
+    for(auto& b:buffers){
+     auto& h=b.header;
+     if(h.dwFlags&WHDR_INQUEUE)continue;
+     if(!h.lpData){
+      h.lpData=(char*)b.pcm;h.dwBufferLength=240*sizeof(short);
+      if(waveOutPrepareHeader(audio,&h,sizeof h)!=MMSYSERR_NOERROR){error=true;break;}
+     }
+     float pcm[240];piano.render(pcm,240);
+     for(int i=0;i<240;i++)b.pcm[i]=short(std::clamp(pcm[i],-1.f,1.f)*32767);
+     if(waveOutWrite(audio,&h,sizeof h)!=MMSYSERR_NOERROR){error=true;break;}
+    }
+    Sleep(1);
+   }
+   waveOutReset(audio);
+   for(auto& b:buffers)if(b.header.dwFlags&WHDR_PREPARED)waveOutUnprepareHeader(audio,&b.header,sizeof b.header);
+  });
+ }
+ void end(){stop=true;if(output.joinable())output.join();}
+ ~Monitor(){end();}
+};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Layout,Lower,Higher,Switch,Pause};
+constexpr int KeyId=300;
+struct Mode {
+ Live live;
+ Monitor monitor;
+ Engine engine;
+ bool active=false,mirror=true,turn=false,restoreFront=false,muted=false,background=false;
+ int mouse=-1,index=-1;
+ int64_t accept=0;
+ Chord sent;
+ void play(){
+  auto next=muted||background?Chord{}:engine.chord;
+  if(mouse>=0)next.set(mouse);
+  if(next==sent)return;
+  sent=next;piano.keys(next);
+ }
+ void clear(){
+  mouse=-1;sent.reset();engine.cancel();piano.silence();
+  accept=clockMs();
+ }
+ void calibrate(){clear();engine.reset();muted=false;}
+ void startCamera(){
+  calibrate();live.end();camera.start(true,index);live.start();
+ }
+ void enter(){
+  if(active)return;
+  setRun(false);studio::settings=false;studio::buttons.clear();
+  restoreFront=camera.state!=0&&camera.state!=4;
+  if(midi)midiInStop(midi);
+  active=true;background=false;startCamera();monitor.start();
+  SetWindowTextW(host,L"piARno    /    十指桌面琴   ·   相机输入");
+ }
+ void leave(bool restore=true){
+  if(!active)return;
+  clear();live.end();camera.shutdown();monitor.end();active=false;
+  studio::buttons.clear();studio::hovered=0;
+  if(restore){
+   // Resume the lesson paused, with no stale hardware input from free play.
+   connect();
+   if(restoreFront)camera.start();
+   SetWindowTextW(host,midi?L"piARno  /  Windows 钢琴练习室  ·  MIDI 已连接":L"piARno  /  Windows 钢琴练习室  ·  MIDI 未连接");
+  }
+ }
+ void command(int id){
+  switch(id){
+   case Back:leave();break;
+   case Switch:
+    if(camera.state>=2&&camera.deviceCount>0)index=(camera.deviceIndex+1)%camera.deviceCount;
+    startCamera();break;
+   case Retry:startCamera();break;
+   case Turn:turn=!turn;calibrate();break;
+   case Mirror:mirror=!mirror;calibrate();break;
+   case Calibrate:calibrate();break;
+   case Sensitivity:clear();engine.sensitivity=(engine.sensitivity+1)%3;break;
+   case Layout:clear();engine.fixed=!engine.fixed;break;
+   case Higher:case Lower:clear();engine.base=std::clamp(engine.base+(id==Lower?-12:12),36,72);break;
+   case Pause:clear();muted=!muted;break;
+  }
+ }
+ void poll(){
+  {
+   lock_guard<mutex> guard(live.gate);
+   auto t=clockMs();
+   for(auto& obs:live.queue)if(obs.ms>accept&&t-obs.ms<180){
+    engine.update(obs,mirror,turn);
+    play();
+   }
+   live.queue.clear();
+  }
+  if(camera.state==4||live.status==2)engine.cancel();
+  engine.expire(clockMs());play();
+ }
+ void preview(float x,float y,float width,float height){
+  using namespace studio;
+  box(x,y,width,height,12,0x060f1d);
+  if(camera.state!=2)return;
+  if(!camera.tex)glGenTextures(1,&camera.tex);
+  glBindTexture(GL_TEXTURE_2D,camera.tex);
+  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+  {
+   lock_guard<mutex> guard(camera.lock);
+   if(!camera.w||!camera.h)return;
+   float k=min(width/camera.w,height/camera.h);
+   x+=(width-camera.w*k)/2;y+=(height-camera.h*k)/2;width=camera.w*k;height=camera.h*k;
+   if(camera.dirty){
+    glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,camera.w,camera.h,0,0x80E1,GL_UNSIGNED_BYTE,camera.pixels.data());camera.dirty=false;
+   }
+  }
+  float u=mirror!=turn?1.f:0.f,v=turn?1.f:0.f;
+  glEnable(GL_TEXTURE_2D);color(studio::white);
+  glBegin(GL_QUADS);
+  glTexCoord2f(u,v);glVertex2f(x,y);glTexCoord2f(1-u,v);glVertex2f(x+width,y);
+  glTexCoord2f(1-u,1-v);glVertex2f(x+width,y+height);glTexCoord2f(u,1-v);glVertex2f(x,y+height);
+  glEnd();glDisable(GL_TEXTURE_2D);
+  if(engine.ready&&!engine.fixed){
+   for(int i=0;i<=14;i++){
+    float pos=engine.left+i*engine.span/14;if(pos<0||pos>1)continue;
+    bool edge=i==0||i==7||i==14;
+    box(x+pos*width,y,edge?2.f:1.f,height,0,edge?green:studio::white,edge?.62f:.24f);
+    if(hasBlack(i)){
+     float kw=width*engine.span*.66f/14;
+     box(x+pos*width-kw/2,y,kw,19,2,0x071323,.82f);
+    }
+   }
+  }
+  for(int s=0;s<2;s++){
+   auto& palm=engine.palms[s];if(engine.now!=palm.seen||!engine.visible)continue;
+   for(int i=0;i<5;i++){
+    auto& f=palm.tips[i];
+    float xx=x+std::clamp(f.x,0.f,1.f)*width,yy=y+std::clamp(f.y,0.f,1.f)*height;
+    Color tone=f.down>=0?green:(s?0x74cdfc:0xff99bb);
+    float r=f.down>=0?15.f:12.f;
+    box(xx-r-2,yy-r-2,2*r+4,2*r+4,r+2,ground);
+    box(xx-r,yy-r,2*r,2*r,r,tone);
+    text(xx,yy,to_wstring(i+1),15,ground);
+    if(f.armed)box(xx-4,yy-r-9,8,5,2,0xffc364);
+   }
+  }
+ }
+ void keyboard(float y,float h){
+  using namespace studio;
+  const float w=98,x=34;
+  auto key=[&](int offset,float xx,float width,bool black){
+   int k=engine.base+offset;
+   float height=black?h*.59f:h;
+   bool on=sent[k];auto bg=on?green:black?0x142239u:0xe1eaf4u;
+   if(!on&&hovered==KeyId+k)bg=black?0x344e70:0xc1e3fa;
+   box(xx,y,width,height,4,bg);
+   if(black&&!on)box(xx+3,y+height-8,width-6,5,2,0x34445a);
+   buttons.push_back({KeyId+k,xx,y,width,height});
+   Color tc=on?ground:black?0xc5d6e9:0x36526c;
+   text(xx+width/2,y+height-(black?18:19),wide(pitch(k)),black?13:16,tc);
+   int c=0;
+   for(int side=0;side<2;side++)for(int i=0;i<5;i++){
+    auto& palm=engine.palms[side];auto& f=palm.tips[i];
+    if(!engine.visible||engine.now!=palm.seen||(f.down>=0?f.down:f.key)!=k)continue;
+    float cy=y+height-(black?41:min(47.f,h*.30f));
+    if(c>=2)continue;
+    float cx=xx+width/2+(c++?17.f:-5.f);
+    Color tint=on?ground:side?0x2480ba:0xc34376;
+    box(cx-10,cy-10,20,20,10,tint);text(cx,cy,to_wstring(i+1),13,studio::white);
+   }
+  };
+  // hit() checks in registration order, so black keys must be first.
+  auto start=buttons.size();
+  for(int i=0;i<14;i++)key(desk::white[i],x+w*i,w-2,false);
+  for(int i=1;i<14;i++)if(hasBlack(i))key(desk::white[i]-1,x+w*i-.33f*w,.66f*w,true);
+  std::reverse(buttons.begin()+start,buttons.end());
+ }
+ void renderPage(){
+  using namespace studio;
+  RECT r;GetClientRect(view,&r);if(!r.right||!r.bottom)return;
+  unit=min(r.right/1440.f,r.bottom/640.f);W=r.right/unit;H=r.bottom/unit;
+  glViewport(0,0,r.right,r.bottom);glClearColor(.032f,.068f,.12f,1);glClear(GL_COLOR_BUFFER_BIT);
+  glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);ortho();buttons.clear();
+  float dx=(W-1440)*.5f;
+  glTranslatef(dx,0,0);
+  box(0,0,1440,62,0,ground);box(0,61,1440,1,0,0x263950);
+  for(int i=0;i<5;i++){float len=25-abs(2-i)*8.f;box(34+i*5,31-len*.5f,3,len,1.5f,green);}
+  text(68,30,L"piARno",21,studio::white,0);
+  text(180,30,L"十指桌面琴",19,studio::white,0);
+  text(307,31,L"实验版",13,green,0);
+  bool liveVideo=camera.state==2;
+  wstring source=liveVideo?camera.deviceName:L"相机";
+  text(887,31,source,14,muted,1,300);
+  button(Switch,902,31,92,liveVideo&&camera.deviceCount>1?L"换摄像头":L"重连相机");
+  button(Mirror,1003,31,86,L"左右镜像",mirror);
+  button(Turn,1098,31,90,L"转 180°",turn);
+  button(Back,1254,31,152,L"返回练习室   Esc",true);
+  float kh=std::clamp(H*.255f,158.f,245.f),ky=H-kh-28,ph=ky-147;
+  preview(34,79,898,ph);
+  float mid=79+ph/2;
+  if(!liveVideo)text(483,mid,camera.state==4?L"相机未就绪，请检查占用和相机权限":L"正在打开摄像头…",19,muted);
+  if(camera.state==4)button(Retry,413,mid+50,140,L"重试",false,true);
+  box(950,79,456,ph,12,0x112135);
+  box(976,104,8,8,4,engine.ready?green:0xffc36c);
+  wstring state=live.status==2?L"手部模型加载失败":camera.state==4?L"请检查相机":!liveVideo?L"连接相机中":
+    live.status==0?L"正在启动手部识别":muted?L"已暂停感应":engine.ready?L"自由弹奏":engine.visible==2?L"保持双手静止":L"双手平放，准备校准";
+  text(997,107,state,20,studio::white,0,274);
+  text(1380,108,to_wstring(live.fps.load())+L" 帧/秒",13,muted,1);
+  text(976,145,L"已识别 "+to_wstring(engine.visible)+L" 只手     "+to_wstring(engine.visible*5)+L" / 10 指",15,green,0);
+  text(1335,145,L"左手",14,0xff99bb,1);text(1380,145,L"右手",14,0x74cdfc,1);
+  box(976,167,404,4,2,0x2c4057);
+  if(engine.progress>.01f)box(976,167,404*engine.progress,4,2,green);
+  bool error=live.status==2||monitor.error;
+  wstring tip=live.status==2?L"请运行 SetupDesk.ps1 安装手部模型。":monitor.error?L"音频不可用，请检查播放设备。":
+   !engine.ready?L"相机斜向下拍桌面，双手左右分开。":engine.fixed?L"每只手的五根手指对应 C D E F G。":L"左右移手换音，向前伸进黑键区。";
+  text(976,198,tip,16,error?0xffc36c:studio::white,0,410);
+  text(976,224,engine.ready?L"抬起一指再敲桌，黄色短线表示已抬起。":L"十指自然张开，指尖贴桌静止约 1 秒。",15,muted,0,406);
+  if(ph>292)text(976,254,L"可点下方琴键试音。空格键重新校准。",14,muted,0);
+  float cy=79+ph-30;
+  button(Calibrate,973,cy,156,L"重新校准",false,true);
+  button(Sensitivity,1138,cy,130,engine.sensitivity==0?L"灵敏度 低":engine.sensitivity==1?L"灵敏度 中":L"灵敏度 高",true);
+  button(Pause,1279,cy,103,muted?L"恢复感应":L"暂停感应",muted);
+  float line=ky-33;
+  button(Layout,34,line,128,engine.fixed?L"固定五指位":L"按位置弹奏",true);
+  button(Lower,176,line,39,L"−");button(Higher,327,line,39,L"+");
+  text(271,line,wide(pitch(engine.base))+L" – "+wide(pitch(engine.base+23)),15);
+  wstring notes;
+  for(int i=0;i<128;i++)if(sent[i])notes+=wide(pitch(i))+L"   ";
+  text(728,line,notes.empty()?L"等待触键":notes,18,notes.empty()?muted:green,.5f,640);
+  text(1406,line,engine.fixed?L"五指位  ·  左右手各五个白键":L"双八度  ·  14 个白键  /  10 个黑键",14,muted,1);
+  keyboard(ky,kh);
+  for(auto& b:buttons)b.x+=dx;
+  SwapBuffers(dc);
+ }
+} mode;
+}

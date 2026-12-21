@@ -55,6 +55,11 @@ struct Camera {
  UINT w=0,h=0;
  GLuint tex=0;
  bool dirty=false;
+ // Desktop mode takes the latest unwarped frame, with no piano detector.
+ bool raw=false;
+ int selected=-1,deviceIndex=-1,deviceCount=0;
+ wstring deviceName;
+ int64_t frameTime=0;
  // Derive a neutral point from the white fronts, never from the entire room.
  // The detector continues to see the original, unmodified sensor data.
  struct KeyImage {
@@ -162,10 +167,14 @@ struct Camera {
   attrs->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
   IMFActivate** devs=nullptr;UINT32 n=0;check(MFEnumDeviceSources(attrs.Get(),&devs,&n));
   ComPtr<IMFActivate> device;
+  deviceCount=int(n);
   for(UINT i=0;i<n;i++){
    WCHAR name[256]{};
    devs[i]->GetString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME,name,256,nullptr);
-   if(wcsstr(_wcslwr(name),L"icspring"))device=devs[i];
+   wstring lower=name;bool dedicated=wcsstr(_wcslwr(lower.data()),L"icspring")!=nullptr;
+   if(raw?(selected>=0?int(i)==selected%int(n):(!device||dedicated)):dedicated){
+    device=devs[i];deviceIndex=int(i);deviceName=name;
+   }
    devs[i]->Release();
   }
   CoTaskMemFree(devs);if(!device)throw runtime_error("icspring");
@@ -173,18 +182,45 @@ struct Camera {
   struct Close{IMFMediaSource* s;~Close(){s->Shutdown();}} close{src.Get()};
   ComPtr<IMFSourceReader> rd;
   check(MFCreateAttributes(&attrs,1));attrs->SetUINT32(MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING,TRUE);
+  if(raw)attrs->SetUINT32(MF_LOW_LATENCY,TRUE);
   check(MFCreateSourceReaderFromMediaSource(src.Get(),attrs.Get(),&rd));
   constexpr DWORD video=MF_SOURCE_READER_FIRST_VIDEO_STREAM;
   ComPtr<IMFMediaType> fmt;check(MFCreateMediaType(&fmt));fmt->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video);
   fmt->SetGUID(MF_MT_SUBTYPE,MFVideoFormat_RGB32);
   HRESULT result=E_FAIL;
-  for(int width:{1280,1920,640}){
+  bool yuy=false;
+  if(raw){
+   // Prefer native 30+ Hz YUY2. Asking the RGB converter for 30 Hz can
+   // silently select a webcam's slow 720p mode even when VGA is faster.
+   ComPtr<IMFMediaType> best;
+   int score=-1;
+   for(DWORD i=0;i<256;i++){
+    ComPtr<IMFMediaType> native;
+    if(FAILED(rd->GetNativeMediaType(video,i,&native)))break;
+    GUID subtype{};native->GetGUID(MF_MT_SUBTYPE,&subtype);
+    UINT32 x=0,y=0,num=0,den=1;
+    MFGetAttributeSize(native.Get(),MF_MT_FRAME_SIZE,&x,&y);
+    MFGetAttributeRatio(native.Get(),MF_MT_FRAME_RATE,&num,&den);
+    if(subtype!=MFVideoFormat_YUY2||x<640||x>1280||x%2||y<360||y>720||!den||num<29*den)continue;
+    int rank=10000*min(60,int(num/den)) - abs(int(x)-640) - abs(int(y)-360);
+    if(rank>score){score=rank;best=native;}
+   }
+   if(best)yuy=SUCCEEDED(result=rd->SetCurrentMediaType(video,nullptr,best.Get()));
+  }
+  if(raw&&!yuy){
+   MFSetAttributeRatio(fmt.Get(),MF_MT_FRAME_RATE,30,1);
+   for(auto size:{SIZE{640,360},SIZE{640,480},SIZE{1280,720},SIZE{0,0}}){
+    if(size.cx)MFSetAttributeSize(fmt.Get(),MF_MT_FRAME_SIZE,size.cx,size.cy);
+    else{fmt->DeleteItem(MF_MT_FRAME_SIZE);fmt->DeleteItem(MF_MT_FRAME_RATE);}
+    result=rd->SetCurrentMediaType(video,nullptr,fmt.Get());if(SUCCEEDED(result))break;
+   }
+  }else if(!raw)for(int width:{1280,1920,640}){
    MFSetAttributeSize(fmt.Get(),MF_MT_FRAME_SIZE,width,width*9/16);
    result=rd->SetCurrentMediaType(video,nullptr,fmt.Get());if(SUCCEEDED(result))break;
   }
   check(result);check(rd->GetCurrentMediaType(video,&fmt));
   UINT width,height;check(MFGetAttributeSize(fmt.Get(),MF_MT_FRAME_SIZE,&width,&height));
-  if(width>4096||height>2160||width<640||height<360)throw runtime_error("size");
+  if(width>4096||height>2160||width<(raw?320:640)||height<(raw?240:360))throw runtime_error("size");
   vector<unsigned char> rgb(width*height*4),gray(640*360);
   KeyImage correction;
   int frames=0;Grid previous{};bool pending=false;
@@ -195,7 +231,24 @@ struct Camera {
    if(!sample)continue;
    ComPtr<IMFMediaBuffer> buf;check(sample->ConvertToContiguousBuffer(&buf));
    ComPtr<IMF2DBuffer> flat;BYTE* data;LONG pitch;
-   if(SUCCEEDED(buf.As(&flat))){
+   if(yuy){
+    DWORD len=0;check(buf->Lock(&data,nullptr,&len));
+    if(len<width*height*2||len%height){buf->Unlock();throw runtime_error("YUY2 stride");}
+    auto channel=[](int n){return BYTE(std::clamp((n+128)>>8,0,255));};
+    for(UINT j=0;j<height;j++){
+     const BYTE* row=data+j*(len/height);
+     auto* dst=rgb.data()+j*width*4;
+     for(UINT i=0;i<width;i+=2,row+=4){
+      int u=int(row[1])-128,v=int(row[3])-128;
+      for(int k:{0,2}){
+       int l=298*(int(row[k])-16);
+       *dst++=channel(l+516*u);*dst++=channel(l-100*u-208*v);
+       *dst++=channel(l+409*v);*dst++=255;
+      }
+     }
+    }
+    buf->Unlock();
+   }else if(SUCCEEDED(buf.As(&flat))){
     check(flat->Lock2D(&data,&pitch));
     for(UINT j=0;j<height;j++)memcpy(rgb.data()+j*width*4,data+static_cast<long long>(j)*pitch,width*4);
     flat->Unlock2D();
@@ -208,7 +261,7 @@ struct Camera {
    }
    bool acquired=false;
    if(state==1)state=2;
-   if(state==2&&++frames%12==0){
+   if(!raw&&state==2&&++frames%12==0){
     for(UINT j=0;j<360;j++)for(UINT i=0;i<640;i++){
      auto q=rgb.data()+4*((height-1-j*height/360)*width+width-1-i*width/640);
      gray[j*640+i]=(q[0]+2*q[1]+q[2])/4;
@@ -222,14 +275,16 @@ struct Camera {
    }
    if(acquired||state==3)correction.process(rgb,width,height,grid);
    lock_guard<mutex> guard(lock);w=width;h=height;pixels.swap(rgb);dirty=true;
+   if(raw)frameTime=chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now().time_since_epoch()).count();
    rgb.resize(width*height*4);
    if(acquired)state=3;
   }
  }
  void shutdown(){stop=true;if(worker.joinable())worker.join();state=0;}
  ~Camera(){shutdown();}
- void start(){
-  shutdown();stop=false;state=1;
+ void start(bool desktop=false,int index=-1){
+  shutdown();stop=false;raw=desktop;selected=index;deviceIndex=-1;
+  deviceName.clear();deviceCount=0;frameTime=0;dirty=false;pixels.clear();w=h=0;state=1;
   worker=thread([this]{
    CoInitializeEx(nullptr,COINIT_MULTITHREADED);MFStartup(MF_VERSION);
    try{stream();}catch(...){state=4;}

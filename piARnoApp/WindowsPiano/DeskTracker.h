@@ -1,0 +1,108 @@
+#pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <string>
+#include <windows.h>
+#include <filesystem>
+#include <fstream>
+#include <vector>
+#include <array>
+#include <stdexcept>
+#include <cmath>
+#include <algorithm>
+
+// Only loaded in desktop mode. ABI pinned to the Win64 MediaPipe Tasks
+// 0.10.32 C library in SetupDesk.ps1. The graph and all frames stay local.
+namespace desk {
+struct Point { float x=0,y=0,z=0; };
+struct Hand { std::array<Point,21> p{}; float label=0; };
+struct Observation {
+ std::array<Hand,2> hands{};
+ int count=0;
+ int64_t ms=0;
+ float aspect=1;
+};
+class Tracker {
+ struct Base {const char* bytes;unsigned size;const char* path;int delegate;};
+ struct Options {Base base;int runningMode,numHands;float detect,present,track;void* callback;};
+ struct Landmark {float x,y,z;bool hv;float v;bool hp;float p;const char* name;};
+ struct Category {int index;float score;const char* name;const char* display;};
+ template<class T>struct List {T* data;unsigned size;};
+ struct Result {List<List<Category>> labels;List<List<Landmark>> points,world;};
+ static_assert(sizeof(Options)==64 && sizeof(Landmark)==40 && sizeof(Result)==48);
+ HMODULE lib=nullptr;
+ void* task=nullptr;
+ int (*create)(Options*,void**,char**)=nullptr;
+ int (*detect)(void*,void*,void*,int64_t,Result*,char**)=nullptr;
+ void (*release)(Result*)=nullptr;
+ int (*close)(void*,char**)=nullptr;
+ int (*image)(int,int,int,const BYTE*,int,void**,char**)=nullptr;
+ void (*drop)(void*)=nullptr;
+ void (*freeError)(char*)=nullptr;
+ std::vector<char> model;
+ std::vector<BYTE> rgb;
+ template<class T> void bind(T& fn,const char* name){
+  fn=reinterpret_cast<T>(GetProcAddress(lib,name));
+  if(!fn)throw std::runtime_error(name);
+ }
+ void check(int status,char* error){
+  std::string message=error?error:"MediaPipe error";
+  if(error)freeError(error);
+  if(status)throw std::runtime_error(message);
+ }
+public:
+ Tracker()=default;
+ Tracker(const Tracker&)=delete;
+ ~Tracker(){
+  if(task){char* error=nullptr;close(task,&error);if(error)freeError(error);}
+  if(lib)FreeLibrary(lib);
+ }
+ void open(const std::filesystem::path& dir){
+  lib=LoadLibraryExW((dir/L"libmediapipe.dll").c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if(!lib)throw std::runtime_error("libmediapipe.dll "+std::to_string(GetLastError()));
+  bind(create,"MpHandLandmarkerCreate");bind(detect,"MpHandLandmarkerDetectForVideo");
+  bind(close,"MpHandLandmarkerClose");bind(release,"MpHandLandmarkerCloseResult");
+  bind(image,"MpImageCreateFromUint8Data");bind(drop,"MpImageFree");bind(freeError,"MpErrorFree");
+  std::ifstream f(dir/L"hand_landmarker.task",std::ios::binary|std::ios::ate);
+  auto size=f.tellg();
+  if(size<1024||size>50000000)throw std::runtime_error("hand_landmarker.task");
+  model.resize(size_t(size));f.seekg(0);
+  if(!f.read(model.data(),model.size()))throw std::runtime_error("model read");
+  Options options{{model.data(),unsigned(model.size()),nullptr,0},2,2,.48f,.46f,.46f,nullptr};
+  char* err=nullptr;int status=create(&options,&task,&err);check(status,err);
+ }
+ Observation infer(const std::vector<BYTE>& bgra,int width,int height,int64_t ms){
+  // RGB, top row first. Normalized image z uses the same units as x.
+  int w=std::min(704,width)&~3,h=height*w/width;
+  rgb.resize(w*h*3);
+  for(int y=0;y<h;y++){
+   auto row=bgra.data()+4*width*(y*height/h);
+   for(int x=0;x<w;x++){
+    auto p=row+4*(x*width/w);auto dst=&rgb[3*(y*w+x)];
+    dst[0]=p[2];dst[1]=p[1];dst[2]=p[0];
+   }
+  }
+  void* frame=nullptr;char* err=nullptr;
+  int status=image(1,w,h,rgb.data(),int(rgb.size()),&frame,&err);check(status,err);
+  Result r{};err=nullptr;status=detect(task,frame,nullptr,ms,&r,&err);
+  drop(frame);check(status,err);
+  Observation out;out.ms=ms;out.aspect=float(width)/height;
+  for(unsigned i=0;i<std::min(2u,r.points.size);i++){
+   auto& pts=r.points.data[i];if(pts.size!=21)continue;
+   Hand hand;bool valid=true;
+   for(int j=0;j<21;j++){
+    auto& p=pts.data[j];hand.p[j]={p.x,p.y,p.z};
+    valid&=std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z);
+   }
+   if(!valid)continue;
+   if(i<r.labels.size&&r.labels.data[i].size){
+    auto& c=r.labels.data[i].data[0];
+    hand.label=(c.index==0?-1.f:1.f)*c.score;
+   }
+   out.hands[out.count++]=hand;
+  }
+  release(&r);return out;
+ }
+};
+}

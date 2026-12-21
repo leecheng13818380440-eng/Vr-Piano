@@ -834,7 +834,13 @@ void markLoop(){
  jumpGroup(segment.a);
 }
 ofstream midiTrace;
+#include "DeskPiano.h"
 void update(double dt){
+ if(desk::mode.active){
+  desk::mode.poll();
+  desk::mode.renderPage();
+  return;
+ }
  drainMidi();
  auto& c=song->clip;auto& j=song->judge;
  c.fineSpeed=speed*.01f;
@@ -880,6 +886,25 @@ void loadChoice(int ix){
 
 }
 LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
+ auto& table=desk::mode;
+ if(table.active){
+  if(msg==WM_DROPFILES){DragFinish(reinterpret_cast<HDROP>(wp));return 0;}
+  if(msg==WM_KEYDOWN){
+   if(!(lp&(1L<<30))){
+    if(wp==VK_ESCAPE)table.leave();
+    else if(wp==VK_SPACE)table.calibrate();
+   }
+   return 0;
+  }
+  if(msg==WM_COMMAND){
+   if(wp>=desk::Back&&wp<=desk::Pause)table.command(int(wp));
+   return 0;
+  }
+  if(msg==WM_CAPTURECHANGED||msg==WM_LBUTTONUP){
+   if(table.mouse>=0){table.mouse=-1;table.play();}
+  }
+  if(msg==WM_ACTIVATEAPP){table.clear();table.background=!wp;}
+ }
  switch(msg){
  case WM_GETMINMAXINFO:((MINMAXINFO*)lp)->ptMinTrackSize={1180,620};return 0;
  case WM_ERASEBKGND:return 1;
@@ -893,6 +918,9 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
  case WM_LBUTTONDOWN:{
   using namespace studio;
   pressed=hit(lp);
+  if(table.active&&pressed>=desk::KeyId){
+   table.mouse=pressed-desk::KeyId;table.play();SetCapture(win);return 0;
+  }
   if(pressed!=25&&pressed!=9&&pressed!=13&&!isSlider(pressed))settings=false;
   if(pressed)SetCapture(win);
   if(isSlider(pressed))adjustSlider(pressed,lp);
@@ -936,6 +964,7 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
   }
   if(wp>100&&wp<=100+menu.size()){loadChoice(int(wp)-101);return 0;}
   switch(LOWORD(wp)){
+   case desk::Open:desk::mode.enter();break;
    case 2:
     if(follow&&!midi){connect();if(!midi){MessageBoxW(win,L"请连接 Digital Piano 再点 MIDI 重连。",L"跟练",MB_OK);break;}}
     if(follow?song->judge.done():song->clip.cursor>=song->clip.frames.size()-1)seek(0);
@@ -990,11 +1019,12 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
  wchar_t path[MAX_PATH];GetModuleFileNameW(nullptr,path,MAX_PATH);root=fs::path(path).parent_path();
  bool test=wcsstr(cmd,L"--test")!=nullptr;
  // Reopening the studio must not claim the same camera twice.
- if(!test&&!wcsstr(cmd,L"--probe-camera")){
+ if(!test&&!wcsstr(cmd,L"--probe-camera")&&!wcsstr(cmd,L"--desk-check")){
   HWND existing=FindWindowW(L"NativePiano",nullptr);
   if(existing&&IsWindowVisible(existing)){
    if(IsIconic(existing))ShowWindow(existing,SW_RESTORE);
    SetForegroundWindow(existing);
+   if(wcsstr(cmd,L"--desk"))PostMessage(existing,WM_COMMAND,desk::Open,0);
    return 0;
   }
  }
@@ -1010,11 +1040,34 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   ifstream solid(root/"SolidTutorOpacity.txt");
   if(solid)opacity.read(solid);
  }
- ofstream log(root/(test?"NativeTest.log":"Native.log"));
+ ofstream log(root/(test?"NativeTest.log":wcsstr(cmd,L"--desk-check")?"DeskCheck.log":"Native.log"));
  try{
   catalog();song=make_unique<Song>();song->load(0);
   auto pcm=readSmall("grand.pcm");if(!piano.load(pcm.data(),pcm.size()))throw runtime_error("audio");
   initWindow(inst);
+  if(wcsstr(cmd,L"--desk-check")){
+   WAVEFORMATEX format{WAVE_FORMAT_PCM,1,48000,96000,2,16,0};
+   waveOutOpen(&audio,WAVE_MAPPER,&format,0,0,CALLBACK_NULL);
+   auto& page=desk::mode;
+   page.enter();
+   auto start=desk::clockMs();
+   while(desk::clockMs()-start<11000&&camera.state!=4&&page.live.status!=2){
+    page.poll();page.renderPage();
+    if(page.live.fps>0&&page.engine.now>0&&desk::clockMs()-start>4900)break;
+    Sleep(12);
+   }
+   bool feeds=camera.state==2&&page.live.status==1&&page.engine.now>0;
+   log<<"camera="<<camera.state.load()<<" tracker="<<page.live.status.load()
+      <<" processed="<<(page.engine.now>0)<<" fps="<<page.live.fps.load()
+      <<" audio="<<!page.monitor.error.load()<<endl;
+   auto& keys=studio::buttons;
+   bool ui=std::count_if(keys.begin(),keys.end(),[](auto hit){return hit.id>=desk::KeyId;})==24;
+   bool soundOK=!page.monitor.error&&audio;
+   page.leave(false);if(audio)waveOutClose(audio);
+   const int gl=glGetError();
+   log<<"keys="<<ui<<" gl="<<gl<<" stopped="<<!camera.state<<endl;
+   return feeds&&ui&&soundOK&&!gl?0:2;
+  }
   if(wcsstr(cmd,L"--probe-camera")){
    camera.start();
    for(int iteration=0;iteration<150&&camera.state<3;iteration++)Sleep(100);
@@ -1495,21 +1548,24 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    }
   }
   if(wcsstr(cmd,L"--trace-midi"))midiTrace.open(root/"PracticeMidi.log");
-  ShowWindow(host,SW_SHOWMAXIMIZED);connect();
-  if(wcsstr(cmd,L"--front"))camera.start();
+  ShowWindow(host,SW_SHOWMAXIMIZED);
+  if(!wcsstr(cmd,L"--desk"))connect();
+  if(wcsstr(cmd,L"--front")&&!wcsstr(cmd,L"--desk"))camera.start();
   WAVEFORMATEX wave{WAVE_FORMAT_PCM,1,48000,96000,2,16,0};
   waveOutOpen(&audio,WAVE_MAPPER,&wave,0,0,CALLBACK_NULL);
   log<<"MIDI="<<bool(midi)<<" audio="<<bool(audio)<<" GL="<<glGetString(GL_RENDERER)<<endl;
+  if(wcsstr(cmd,L"--desk"))desk::mode.enter();
   auto last=chrono::steady_clock::now();bool run=true;
   while(run){
    MSG msg;while(PeekMessage(&msg,nullptr,0,0,PM_REMOVE)){
     if(msg.message==WM_QUIT){run=false;break;}
-    if(msg.message==WM_KEYDOWN&&msg.wParam==VK_SPACE){SendMessage(host,WM_COMMAND,2,0);continue;}
+    if(!desk::mode.active&&msg.message==WM_KEYDOWN&&msg.wParam==VK_SPACE){SendMessage(host,WM_COMMAND,2,0);continue;}
     TranslateMessage(&msg);DispatchMessage(&msg);
    }
    auto now=chrono::steady_clock::now();double dt=chrono::duration<double>(now-last).count();
    if(dt>=.015){last=now;update(min(.1,dt));}else MsgWaitForMultipleObjects(0,nullptr,FALSE,5,QS_ALLINPUT);
   }
+  desk::mode.leave(false);
   if(midi){midiInStop(midi);midiInReset(midi);midiInClose(midi);}
   if(audio){waveOutReset(audio);for(auto& b:blocks)waveOutUnprepareHeader(audio,&b.header,sizeof b.header);waveOutClose(audio);}
   wglMakeCurrent(nullptr,nullptr);wglDeleteContext(rc);ReleaseDC(view,dc);DestroyWindow(host);

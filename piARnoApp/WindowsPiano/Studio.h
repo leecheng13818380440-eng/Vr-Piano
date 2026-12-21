@@ -133,6 +133,7 @@ void controls(){
   button(18,912,y,105,segment.active()?L"取消循环":segment.a>=0?L"设终点 B":L"区间循环",segment.a>=0);
  }else button(11,820,y,80,L"下一首");
  button(2,650,y,140,c.paused?(follow?L"开始跟练":L"播放示范"):L"暂停",false,true);
+ button(32,1035,y,116,L"十指桌面琴",true);
  text(W-188,y,L"速度",13,muted);button(5,W-158,y,38,L"−");text(W-90,y,to_wstring(speed)+L"%",15);button(6,W-60,y,38,L"+");
  wstring msg;
  if(follow){
