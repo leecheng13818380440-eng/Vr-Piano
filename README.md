@@ -1012,3 +1012,10 @@ Windows 启动 --desk --desk-dual，可加 --desk-trace 在本地记录十分钟
 
 ### 主摄逐指校准
 新增主摄十指逐步引导、反向抬指和个人动作幅度校准，允许只完成右手食指后试弹。--test 模拟错误手指、方向冲突、十指学习及原有回归通过。已重开双摄验证出帧。真实指号归属、串指和漏音率仍需人工计数复测，下一步对照 M、LEARN、RAW、PAIR、SOLO、ON 日志。
+
+### 虚拟钢琴算法实验室（WindowsPiano/DeskLab）
+
+- 复现方式。在 x64 MSVC 开发者终端进入 piARnoApp/WindowsPiano/DeskLab，设置 PIARNO_BUILD（默认 D:/piARnoBuild，需本地已有 assets 下的 moon81.bin、study105.bin、chopin.leap 和 18 份 piece*.bin）。执行 `cl /O2 /utf-8 /std:c++17 /EHsc replay.cpp /FoD:/piARnoBuild/ReplayLab.obj /FeD:/piARnoBuild/ReplayLab.exe`（自定义目录时同步修改输出路径），再执行 `python fetch_vam.py`、`python lab.py --test`、`python lab.py`。只监听本机 18763。默认实验读取 reference.json，运行优化更新 latest.json。数据与构建产物不入库。
+- [FürElise](https://for-elise.github.io/) 转换动作 21 份、164432 帧，20048 个起音中 1070 个无指号，其余按估计指号和 ±85 ms 一对一计分。另将 [PianoVAM](https://huggingface.co/datasets/PianoVAM/PianoVAM_v1) 11 段共 1800 个人工标注与数据集自动指号逐音对齐，单独展示混淆矩阵。仅非商业研究，许可及作者见实验室页脚。
+- 15 份调参，6 份留出。30 FPS、±30°、2 mm 噪声下，首轮固定参考面按汇总 F1 搜索，留出 F1 从 42.66% 降到 38.50%。加入动态参考面并按调参曲目平均 F1 搜索 295 组，候选抬指 5 mm、偏移 3 mm、α=1，留出 F1 为 44.24%。命中 1904→2545，漏检 2581→1940，误报 2537→4476。15 FPS、±45°、4 mm、缺失 10%、错开 1 帧，重新搜索后留出 F1 从 33.99% 降到 33.26%。已验证离线帧长度与事件数、浏览器首页渲染、本机重新计算接口、桌面启动。
+- 此次留出结果已用于调整实验设计，不是独立最终验收。仅模拟双视角投影并复用 Finger.sample，未覆盖视觉跟踪、双摄确认和音高判定。未部署候选到实弹。下一步增加误报约束、独立曲目和本机双摄静止及定数敲击测试。

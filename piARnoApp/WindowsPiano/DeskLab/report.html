@@ -1,0 +1,175 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>piARno · 虚拟钢琴算法实验室</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff3f5;color:#162d38;font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}main{max-width:1580px;width:94%;margin:auto;padding:22px 0 55px}header,nav,.row,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{margin-bottom:20px}b.logo{font-size:24px;letter-spacing:-1px;display:flex;align-items:center;gap:9px}i{font-style:normal}svg{vertical-align:middle}h1,h2,h3,p{margin:0}h1{font-size:19px;font-weight:600;border-left:1px solid #c4d1d7;padding-left:14px}h2{font-size:17px}h3{font-size:15px}small,.muted,p{color:#5d7280;font-size:13px}.push{margin-left:auto}button,select{font:inherit;color:inherit;border:1px solid #d3dfe2;background:white;border-radius:8px;padding:7px 12px;cursor:pointer}button:hover,select:hover{border-color:#129885}button:disabled{opacity:.55;cursor:progress}nav{gap:3px}nav button{background:transparent;border:none;font-weight:600;padding:9px 14px}nav button.on,.primary{background:#103e42;color:white}button.primary{font-weight:600;padding:9px 20px;background:#006f62;border:none}a{color:#006f62}section,.panel{padding:19px 22px;border-radius:16px;background:white;border:1px solid #dfe7eb;margin-bottom:16px}.bar{gap:14px;padding:14px 17px}.bar label{display:flex;align-items:center;gap:7px;font-size:13px;color:#516977}.bar select{font-weight:600;color:#193440;background:#f6f9fa;padding:7px 9px}.pill{background:#ddf5ef;color:#086c60;padding:4px 10px;border-radius:6px;font-size:12px;font-weight:600}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:14px 0}.tile{border-radius:14px;border:1px solid #dde6ea;background:#fff;padding:15px 20px}.value{font-size:30px;font-weight:650;line-height:1.45;letter-spacing:-1px}.delta{font-size:13px;font-weight:600;margin-left:10px;letter-spacing:0}.ok{color:#007d68}.bad{color:#c05036}.grid{display:grid;grid-template-columns:minmax(0,2.1fr) minmax(305px,1fr);gap:16px}.stage{background:#10232e;border:0;color:#e8f3f4;padding:16px 20px;overflow:hidden}.stage select,.stage button{background:#1e3845;border-color:#395561;color:#f6fbfc}.stage button.primary{background:#61e3c4;color:#10232e}.stage small{color:#a4bdc7}.stage canvas{width:100%;height:235px;display:block}.stage #strip{height:44px;cursor:crosshair}input{accent-color:#65ddc0;min-width:60px;flex:1}.legend{font-size:12px;color:#adc6d0}.legend b{font-size:15px}.barline{height:10px;background:#edf1f3;border-radius:4px;display:flex;overflow:hidden;margin:7px 0}.barline i{display:block}.compare{padding:11px 0}.note{border-radius:9px;padding:10px 13px;background:#f5f7f8;margin-top:10px;font-size:13px;line-height:1.75}table{border-collapse:collapse;width:100%;font-size:13px;text-align:right;margin-top:13px}td,th{padding:9px 11px;border-bottom:1px solid #e4ecef;white-space:nowrap}th{color:#516977;background:#f4f7f9;font-weight:500}td:first-child,th:first-child{text-align:left}tr.pick{cursor:pointer}tr.pick:hover,tr.here{background:#ebfaf7}.scroll{overflow:auto;max-height:430px}thead{position:sticky;top:0}details{margin-top:14px;color:#506977}summary{cursor:pointer;font-weight:600}details p{margin:8px 0}footer{color:#506977;font-size:12px} [hidden]{display:none!important}#status{font-size:13px;color:#087665}#warning{padding:12px;color:#9f3923}#matrix td,#matrix th{text-align:center}#matrix td:first-child{text-align:left} @media(max-width:1050px){.grid{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}.stage canvas{height:270px}}@media(max-width:600px){main{width:97%}.tile{padding:10px}.value{font-size:23px}section{padding:12px}.bar{gap:7px}}
+</style>
+<main><header><b class="logo"><svg width="34" height="36" viewBox="0 0 34 36" stroke="#008872" stroke-linecap="round" stroke-width="4"><path d="M3 14v8 M10 7v22 M17 3v30 M24 9v18 M31 15v6"/></svg>piARno</b><h1>虚拟钢琴算法实验室</h1><nav class="push"><button class="on" id="mainTab">动作回放与优化</button><button id="vamTab">指法标注核验</button></nav></header>
+<div id="warning" hidden></div>
+<div id="mainPage">
+<section class="bar"><label>采样<select id="fps"></select></label><label>视角 ±<select id="angle"></select></label><label>噪声<select id="noise"></select></label><label>缺失<select id="drop"></select></label><label>时差<select id="lag"></select></label><span class="push" id="status">读取实验结果…</span><button id="run" class="primary">运行自动优化</button><button id="reset">默认实验</button></section>
+<div class="row"><h2>留出验证</h2><span class="pill" id="split"></span><span class="muted" id="summary"></span><button class="push" id="export">导出结果 CSV</button></div>
+<div class="cards" id="metrics"></div>
+<div class="grid">
+<section class="stage"><div class="row"><select id="song"></select><small id="tag"></small><select class="push" id="version"><option value="1">候选参数</option><option value="0">基准参数</option></select></div>
+<canvas id="hands"></canvas>
+<div class="row legend"><span><b style="color:#ff94ac">●</b> 左手</span><span><b style="color:#75c8ff">●</b> 右手</span><span class="push" style="color:#6ce4c5">● 命中</span><span style="color:#ff9788">● 漏检</span><span style="color:#ffd37d">● 误报</span></div>
+<canvas id="strip"></canvas>
+<div class="row"><button id="play" class="primary">播放</button><small id="time"></small><input aria-label="播放进度" id="seek" type="range" min="0" step="1"><select id="rate"><option value=".25">¼ 倍</option><option value=".5" selected>½ 倍</option><option value="1">原速</option></select><button id="next">下一处错误</button></div></section>
+<section id="comparison"></section></div>
+<section><div class="row"><h2>逐曲结果</h2><span class="muted">点击行切换回放 · 按同一手指 ±85 毫秒匹配</span><select class="push" id="filter"><option>全部曲目</option><option>仅留出</option><option>仅调参</option></select></div><div class="scroll" id="library"></div>
+<details><summary>参数搜索与评分方法</summary><div id="method"></div><div class="scroll" id="ranking"></div></details></section>
+</div>
+<div id="vamPage" hidden><section><div class="row"><h2>PianoVAM · 人工标注与自动指号对照</h2><select class="push" id="session"></select></div><div id="vstats" class="cards"></div><p>行是人工标注，列是数据集发布的自动指号。点击单元格查看对应数量。此处独立核验公开标签，不代表桌面琴摄像头的识别率。</p><div id="matrix" class="scroll"></div><div id="readout" class="note"></div></section></div>
+<footer>非商业研究 · <a href="https://for-elise.github.io/" target="_blank">FürElise</a> · Ruocheng Wang 等，2024 · 动作经项目转换、平滑和投影，指号为估计值　/　<a target="_blank" href="https://huggingface.co/datasets/PianoVAM/PianoVAM_v1">PianoVAM v1.2</a> · Kim 等，指法表汇总　/　<a target="_blank" href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a>　·　全部计算在本机完成，未修改实弹参数。</footer></main>
+<script>
+
+const $=id=>document.getElementById(id), fmt=n=>n.toLocaleString('zh-CN'), pct=n=>(100*n).toFixed(1)+'%', score=([a,b,c])=>2*a/(2*a+b+c||1), finger=i=>(i<5?'左':'右')+(i%5+1), add=(a,b)=>a.map((v,i)=>v+b[i]), tile=(title,val,desc)=>'<div class="tile"><small>'+title+'</small><div class="value">'+val+'</div><small>'+desc+'</small></div>', delta=(n,good)=>'<span class="delta '+(good?'ok':'bad')+'">'+(n>0?'+':'')+n+'</span>',table=(head,rows)=>'<table><thead><tr>'+head.split('|').map(x=>'<th>'+x+'</th>').join('')+'</tr></thead><tbody>'+rows.join('')+'</tbody></table>',row=(list,attr='')=>'<tr '+attr+'>'+list.map(x=>'<td>'+x+'</td>').join('')+'</tr>'
+let data,all,current,frames,t=0,running=false,last=0,loadId=0,events=[],frameCount=0
+const controls=['fps','angle','noise','drop','lag']
+;[[15,30,60],[15,30,45,60],[0,1,2,4,6],[0,5,10,20],[0,1,2]].forEach((values,i)=>{
+ let x=$(controls[i]);x.innerHTML=values.map(v=>'<option value="'+v+'">'+v+[' FPS','°',' mm','%',' 帧'][i]+'</option>').join('')
+ x.onchange=()=>$('status').textContent='参数已改，待重新计算'
+})
+function totals(hold,m){return all.filter(s=>s.hold===hold).map(s=>s.runs[m].count).reduce(add,[0,0,0])}
+function render(){
+ all=Object.values(data.songs);let a=totals(true,0),b=totals(true,1),n=all.filter(s=>s.hold).length
+ controls.forEach((id,i)=>$(id).value=data.params[i])
+ $('split').textContent=(all.length-n)+' 份调参 / '+n+' 份留出'
+ $('status').textContent=data.grid.length+' 组参数 · '+data.elapsed+' 秒'
+ $('summary').textContent='模拟双视角 · '+fmt(b[0]+b[2])+' 个有指号的起音 · '+data.params[0]+' FPS'
+ $('metrics').innerHTML=tile('综合得分 F1',pct(score(b))+delta(+((score(b)-score(a))*100).toFixed(1),score(b)>=score(a)),'基准 '+pct(score(a))+' · 差值为百分点')+[0,2,1].map(i=>tile(['命中','误报','漏检'][i],fmt(b[i])+delta(b[i]-a[i],i?b[i]<=a[i]:b[i]>=a[i]),'基准 '+fmt(a[i])+' 次')).join('')
+ $('song').innerHTML=all.sort((a,b)=>b.hold-a.hold||b.frames-a.frames).map(s=>'<option value="'+s.id+'">'+s.title+' · '+s.id+'</option>').join('')
+ $('song').value=current?.id||81
+ let g=data.grid[data.win],cnt=all.reduce((n,s)=>n+s.frames,0)
+ $('method').innerHTML='<p>共 '+fmt(cnt)+' 帧，约 59.94 FPS。取每指末端三维坐标，模拟两个正交投影视角（绕横轴对称倾斜），通过两路投影反解高度。噪声为投影坐标高斯标准差，缺失为随机丢失指尖样本，时差按原始帧计。未模拟相机实际曝光和视觉模型错误。</p><p>复用桌面琴 Finger.sample 抬起与回落判定。基准用假设掌宽 80 mm × 0.165，拇指再乘 0.88。搜索触发幅度、参考面偏移、指数平滑系数和是否按手估计移动参考面。按调参曲目的平均 F1 选参数，留出曲目不参与搜索。F1 = 2 × 命中 ÷ (2 × 命中 + 误报 + 漏检)。汇总卡按事件合计。</p><p>与琴键起音按估计指号、时间顺序一对一匹配，不判音高。缺失指号的 '+fmt(all.reduce((n,s)=>n+s.unknown,0))+' 个起音不计入参考数，附近预测仍可能算误报。动作与估计指号同源，留出按素材划分，演奏者可能重合。界面只做离线对比。</p>'
+ $('ranking').innerHTML=table('排名|抬指 mm|偏移 mm|平滑 α|参考面|调参平均 F1',data.grid.slice().sort((a,b)=>b[7]-a[7]).slice(0,12).map((v,i)=>row([i+1,v[0],v[1],v[2],v[3]?'动态':'固定',pct(v[7])])))
+ $('session').innerHTML='<option value="-1">全部 '+data.vam.length+' 段</option>'+data.vam.map(([n],i)=>'<option value="'+i+'">'+n+'</option>').join('')
+ vam();library();choose()
+}
+function library(){
+ $('library').innerHTML=table('素材|分组|有效起音|基准 F1|候选 F1|变化 (百分点)|命中|漏检|误报',all.filter(s=>!$('filter').selectedIndex||s.hold===($('filter').selectedIndex===1)).map(s=>{
+ let [a,b]=s.runs.map(x=>x.count),d=score(b)-score(a)
+ return row([s.title+' · '+s.id,s.hold?'留出':'调参',fmt(b[0]+b[2]),pct(score(a)),pct(score(b)),delta(+(100*d).toFixed(1),d>=0),b[0],b[2],b[1]],'class="pick '+(s.id===+$('song').value?'here':'')+'" data-id="'+s.id+'"')
+ }))
+ $('library').querySelectorAll('tr.pick').forEach(x=>x.onclick=()=>{$('song').value=x.dataset.id;choose();document.querySelector('.stage').scrollIntoView({behavior:'smooth',block:'center'})})
+}
+function compare(){
+ let g=data.grid[data.win],a=totals(true,0),b=totals(true,1)
+ $('comparison').innerHTML='<div class="row"><h2>留出集对照</h2><span class="pill push">仅仿真</span></div>'+[a,b].map(([tp,fp,fn],i)=>'<div class="compare"><div class="row"><b>'+(i?'候选参数':'基准参数')+'</b><b class="push">'+pct(score([tp,fp,fn]))+'</b></div>'+[['检出率',tp/(tp+fn),'#0aa589'],['查准率',tp/(tp+fp||1),'#488dcd']].map(([n,v,c])=>'<div style="display:grid;grid-template-columns:54px 1fr 54px;align-items:center;gap:12px"><small>'+n+'</small><div class="barline"><i style="background:'+c+';width:'+pct(v)+'"></i></div><span style="text-align:right">'+pct(v)+'</span></div>').join('')+'</div>').join('')+
+ '<div class="note"><b>候选 · '+(g[3]?'动态':'固定')+'参考面</b><br>抬指 '+g[0]+' mm　偏移 '+g[1]+' mm　平滑 '+g[2]+'<br>'+(b[2]<a[2]?'漏检减少':'漏检未减少')+'，'+(b[1]>a[1]?'误报增加':'误报未增加')+'。仅用于回放，未应用到实弹。</div><div class="note" id="piece"></div>'
+}
+
+
+const stamp=e=>e[0]<0?e[3]:e[0],colors=['#ff9788','#ffd37d','#6ce4c5'],duration=()=>current.frames*1001/60
+function warn(e){$('warning').hidden=false;$('warning').textContent='读取或计算失败，请检查本机服务和素材。'+e}
+function play(v){running=v;last=performance.now();$('play').textContent=v?'暂停':'播放'}
+async function choose(){
+ play(false);compare();let id=++loadId,s=data.songs[$('song').value]
+ if(current?.id!==s.id)t=s.id===81?3337:Math.min(4130,s.frames*8)
+ current=s;library()
+ $('tag').textContent=s.hold?'留出':'调参'
+ let r=s.runs[$('version').value],a=r.count
+ events=r.events.slice().sort((a,b)=>stamp(a)-stamp(b))
+ $('piece').textContent=s.title+' · '+$('version').selectedOptions[0].text+'　F1 '+pct(score(a))+'　命中 '+a[0]+'　漏检 '+a[2]+'　误报 '+a[1]
+ $('seek').max=duration()
+ frames=null
+ try{
+ let res=await fetch('/pose/'+s.id),f=new Int16Array(await res.arrayBuffer())
+ if(id!==loadId)return
+ if(!res.ok||f.length!==s.frames*200)throw Error('动作帧不完整')
+ frames=f;timeline();draw()
+ }catch(e){warn(e)}
+}
+function canvas(name){
+ let el=$(name),w=el.clientWidth,h=el.clientHeight,d=window.devicePixelRatio||1
+ if(el.width!==Math.round(w*d)||el.height!==Math.round(h*d)){el.width=Math.round(w*d);el.height=Math.round(h*d)}
+ let c=el.getContext('2d');c.setTransform(d,0,0,d,0,0);c.clearRect(0,0,w,h);return [c,w,h]
+}
+function timeline(){
+ let [c,w,h]=canvas('strip')
+ for(let e of events){
+ c.fillStyle=colors[e[4]+1];c.fillRect(stamp(e)*w/duration(),(1-e[4])*h/3,1.5,h/3-2)
+ }
+}
+function draw(){
+ if(!frames||$('mainPage').hidden)return
+ let [c,w,h]=canvas('hands'),u=w/52,frame=Math.min(current.frames-1,Math.floor(t*60/1001))*200
+ let nearby=events.filter(e=>Math.abs(stamp(e)-t)<155).sort((a,b)=>Math.abs(stamp(a)-t)-Math.abs(stamp(b)-t))
+ const lane=k=>23.5+(Math.floor(k/12)-5)*7+[0,.5,1,1.5,2,3,3.5,4,4.5,5,5.5,6][k%12]
+ const circle=(x,y,r,color)=>{c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fillStyle=color;c.fill()}
+ const label=(v,x,y,col,size=12)=>{c.fillStyle=col;c.font='bold '+size+'px "Segoe UI",sans-serif';c.textAlign='center';c.fillText(v,x,y)}
+ for(let black of [false,true])for(let k=21;k<=108;k++){
+ let l=lane(k),x=l*u;if(Number.isInteger(l)!==black)continue
+ let e=nearby.find(e=>e[2]===k),width=u*(black?.63:.96),height=h*(black?.30:.51)
+ c.fillStyle=e?colors[e[4]+1]:black?'#223449':'#c5d6e6'
+ c.beginPath();c.roundRect(x-width/2,31,width,height,2);c.fill()
+ if(!(k%12))label('C'+(k/12-1),x,26+height,'#3a5168',10)
+ }
+ for(let hand=0;hand<2;hand++){
+ let base=frame+hand*78,col=hand?'#62baff':'#ff87a9'
+ let pt=i=>[(23.5+frames[base+i*3]/236)*u,31+(frames[base+i*3+2]+770)*(h-38)/2300]
+ if(!frames.slice(base,base+78).some(Boolean))continue
+ c.lineJoin=c.lineCap='round'
+ for(let pass of [0,1]){
+ c.strokeStyle=pass?col:'#091b32aa';c.lineWidth=Math.max(5,Math.min(u*.5,13))+(pass?0:3)
+ for(let i=0;i<5;i++){
+ c.beginPath();c.moveTo(...pt(1));c.lineTo(...pt(0))
+ for(let j=Math.max(2,i*5+1);j<=i*5+5;j++)c.lineTo(...pt(j))
+ c.stroke()
+ }}
+ for(let i=0;i<5;i++){
+ let [x,y]=pt(5*i+5),e=nearby.find(e=>e[1]===hand*5+i)
+ if(e)circle(x,y,14,colors[e[4]+1])
+ circle(x,y,10,'#10233b');label(i+1,x,y+4,col)
+ }}
+ let e=nearby[0],k=e?.[2]
+ label(e?finger(e[1])+'　'+(k<0?'':['C','C♯','D','D♯','E','F','F♯','G','G♯','A','A♯','B'][k%12]+(Math.floor(k/12)-1))+'　'+['漏检','误报','命中'][e[4]+1]:'真人动作 · 俯视回放',w/2,19,e?colors[e[4]+1]:'#adc4da')
+ $('time').textContent=(t/1000).toFixed(2)+' s'
+ $('seek').value=t
+}
+$('play').onclick=()=>{if(t>=duration())t=0;play(!running)}
+function jump(ms){play(false);t=ms;draw()}
+$('next').onclick=()=>{let errors=events.filter(e=>e[4]!==1);if(errors.length)jump(stamp(errors.find(e=>stamp(e)>t+1)||errors[0]))}
+$('seek').oninput=e=>jump(+e.target.value)
+$('strip').onclick=e=>jump(duration()*e.offsetX/e.target.clientWidth)
+$('song').onchange=$('version').onchange=choose
+$('filter').onchange=library
+window.onresize=()=>{if(frames){timeline();draw()}}
+document.onvisibilitychange=()=>play(false)
+function tick(now){
+ if(running&&frames){t=Math.min(duration(),t+Math.max(0,now-last)*+$('rate').value);last=now;draw();if(t>=duration())play(false)}
+ requestAnimationFrame(tick)
+}
+tick(0)
+
+
+function vam(){
+ let m=Array.from({length:10},()=>Array(11).fill(0)),n=+$('session').value
+ data.vam.forEach(([,a],i)=>{if(n===-1||i===n)m=m.map((r,j)=>add(r,a[j]))})
+ let total=m.flat().reduce((a,b)=>a+b),missing=m.reduce((a,r)=>a+r[10],0),hit=m.reduce((a,r,i)=>a+r[i],0)
+ $('vstats').innerHTML=tile('人工指号',fmt(total),'已配对音符')+tile('有自动指号',fmt(total-missing),'未给出 '+missing)+tile('一致',fmt(hit),'同一只手与手指')+tile('一致率',pct(hit/(total-missing||1)),'只计算有自动指号的音符')
+ let names=m.map((_,i)=>finger(i)).concat('未知')
+ $('matrix').innerHTML=table('人工 / 自动|'+names.join('|'),m.map((r,i)=>row([finger(i),...r.map((v,j)=>'<button data-i="'+i+'" data-j="'+j+'" style="background:rgba('+(i===j?'32,190,160':'250,150,90')+','+Math.min(.75,Math.sqrt(v/Math.max(1,...r)))+')">'+v+'</button>')])))
+ $('readout').textContent='1 拇指　2 食指　3 中指　4 无名指　5 小指'
+ $('matrix').onclick=e=>{let {i,j}=e.target.dataset;if(i!=null)$('readout').textContent='人工 '+names[i]+'　→　自动 '+names[j]+'　共 '+m[i][j]+' 次'}
+}
+$('session').onchange=vam
+for(let tab of ['main','vam'])$(tab+'Tab').onclick=()=>{play(false);for(let k of ['main','vam']){$(k+'Page').hidden=k!==tab;$(k+'Tab').classList.toggle('on',k===tab)}window.onresize()}
+$('export').onclick=()=>{
+ let lines=['编号,素材,分组,参数,命中,误报,漏检,F1,FPS,角度,噪声,缺失率,时差,抬指,偏移,平滑,动态面']
+ for(let s of all)s.runs.forEach((r,i)=>lines.push([s.id,s.title,s.hold?'留出':'调参',i?'候选':'基准',...r.count,score(r.count),...data.params,...data.grid[i?data.win:0].slice(0,4)].join(',')))
+ let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv'}));a.download='钢琴实验.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+}
+async function run(path){
+ let busy=[...controls,'run','reset','export'];busy.forEach(k=>$(k).disabled=true)
+ $('warning').hidden=true;$('status').textContent=path==='/run'?'正在回放并搜索参数…':'读取结果…'
+ try{
+ let res=await fetch(path,path==='/run'?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(controls.map(k=>+$(k).value))}:{})
+ if(!res.ok)throw Error('HTTP '+res.status)
+ data=await res.json();render()
+ }catch(e){warn(e);$('status').textContent='实验未完成'}
+ finally{busy.forEach(k=>$(k).disabled=false)}
+}
+$('run').onclick=()=>run('/run')
+$('reset').onclick=()=>run('/reference')
+run('/report')
+</script></html>
