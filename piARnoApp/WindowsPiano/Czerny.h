@@ -53,18 +53,16 @@ void catalog(){
   }
  }
 }
-void load(PianoLeap& clip,int id){
- auto& a=units[(id-5000)/10];
- ifstream in(path(a.op,a.first+id%10));
- auto info=header(in);
+template<class Event> void animateEvents(PianoLeap& clip,int count,Event event){
  vector<moon::Shape> poses[2];
  int last[128]={},prev=-1;
  constexpr int lead=39;
  auto ms=[](int frame){return int(lround(frame*1000./PianoLeap::fps));};
- for(int i=0;i<info.count;i++){
+ for(int i=0;i<count;i++){
   int t,end,k,d;
-  if(!(in>>t>>end>>k>>d)||t<prev||t>=end||end>60000||k<28||k>100||d<1||d>10||last[k]>t||last[d]>t)
-   throw runtime_error("Invalid Czerny event");
+  event(i,t,end,k,d);
+  if(t<prev||t>=end||end>73000||k<28||k>100||d<1||d>10||last[k]>t||last[d]>t)
+   throw runtime_error("Invalid note event");
   prev=t;last[k]=last[d]=end;
   int h=(d-1)/5,f=(d-1)%5;
   auto& seq=poses[h];
@@ -82,8 +80,17 @@ void load(PianoLeap& clip,int id){
   }
  }
  clip.frames.resize(clip.frames.size()+lead);
- for(int i=0;lead+i*900./info.bpm<=clip.frames.size();i++)
-  clip.sixteenths.push_back({(lead+i*900./info.bpm)/clip.fps,info.num,info.den});
  animateScore(clip,poses,ms(int(clip.frames.size())-lead));
 }
+void load(PianoLeap& clip,int id){
+ auto& a=units[(id-5000)/10];
+ ifstream in(path(a.op,a.first+id%10));
+ auto info=header(in);
+ animateEvents(clip,info.count,[&](int,int& t,int& end,int& k,int& d){
+  if(!(in>>t>>end>>k>>d))throw runtime_error("Invalid Czerny event");
+ });
+ constexpr int lead=39;
+ for(int i=0;lead+i*900./info.bpm<=clip.frames.size();i++)
+  clip.sixteenths.push_back({(lead+i*900./info.bpm)/clip.fps,info.num,info.den});
+ }
 }

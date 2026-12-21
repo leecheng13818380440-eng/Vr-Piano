@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>piARno · 十指桌面琴实验室</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b111b;color:#ecf3ff;font:15px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1320px;padding:24px 4%;margin:auto}header,.row,.line,.options,.brand,.tabs,.time,.legend{display:flex;align-items:center;gap:12px}
+header,.row,.line{justify-content:space-between}header{border-bottom:1px solid #273548;padding-bottom:16px}.brand{font-size:22px;font-weight:650}.brand b{font-size:13px;font-weight:400;letter-spacing:2px;color:#9eb2cc}
+.logo{display:flex;gap:3px;align-items:center;height:30px}.logo i{width:4px;height:12px;border-radius:5px;background:#50e5c1}.logo i:nth-child(2),.logo i:nth-child(4){height:22px}.logo i:nth-child(3){height:30px}
+.tag{font-size:13px;color:#8be2d8;padding:4px 12px;border:1px solid #254949;border-radius:99px}
+h1{font-size:clamp(25px,3.3vw,36px);line-height:1.35;margin:24px 0 6px;letter-spacing:-.5px}p{margin:4px 0 12px;color:#aabdd5}h2{font-size:18px;margin:0;font-weight:600}
+.grid{display:grid;grid-template-columns:minmax(0,1.97fr) minmax(304px,1fr);gap:16px;margin-top:22px;align-items:start}
+section{background:#121d2c;border:1px solid #26364a;border-radius:18px;padding:20px;min-width:0}
+.tabs{gap:3px;flex-wrap:wrap}.row{flex-wrap:wrap}button{cursor:pointer;font:inherit;font-size:14px;color:#b7c7dc;background:#1b2a3e;border:none;border-radius:8px;padding:7px 12px}
+button:hover{background:#2a3c52}button[aria-pressed=true]{background:#29495a;color:#b9fff3}button.primary{color:#071f23;background:#62e4cb;font-weight:600;min-width:110px}
+button:focus-visible,input:focus-visible{outline:2px solid #ffd078;outline-offset:3px}
+.legend{font-size:13px;color:#b5c4d8;gap:18px;margin:14px 0 4px;flex-wrap:wrap}.legend span:before{content:"";display:inline-block;border-radius:100%;margin-right:6px;vertical-align:1px;width:8px;height:8px;background:var(--c)}
+svg{display:block;width:100%;height:auto;overflow:visible}svg text{font-family:inherit}
+#keys{background:#0c1522;border-radius:10px;margin:10px 0}
+.notes{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:36px;color:#b3c5dd}.note{color:#64ead4;font-weight:600;background:#1b383e;padding:2px 8px;border-radius:6px}
+.hint{min-height:52px;margin-top:6px;font-size:14px}.time{margin:14px 0 4px;flex-wrap:wrap}.time span{font-size:13px;color:#becde3}.time input{flex:1;min-width:86px}
+input{display:block;accent-color:#58dfc5;width:100%;margin:10px 0;cursor:pointer}.line{font-size:14px}output,.accent{color:#69e9d0;font-weight:600}.sep{border-top:1px solid #29394c;margin:16px 0}
+.small{font-size:13px;color:#a4b7d1;margin:6px 0 0}.sl{margin:15px 0}.sl:last-child{margin-bottom:0}
+.stat{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}.stat div{background:#0e1725;padding:10px 12px;border-radius:9px;font-size:13px;color:#a4b7d1}.stat strong{display:block;font-size:21px;color:#f0f5ff}
+.range{background:#28394c;height:12px;margin:18px 0 8px;border-radius:3px;position:relative}.range div{height:100%;background:#63e6cc;margin:auto;position:relative;border-radius:3px}.bad{color:#ffbf7b!important}
+details{margin:16px 0;color:#afc3dc;border-radius:12px;background:#111b29;border:1px solid #24354b;padding:14px 20px;font-size:14px}summary{cursor:pointer;color:#e1ebf8}details p{margin:12px 0 2px}code{color:#9febd9}
+@media(max-width:920px){.grid{grid-template-columns:1fr}main{max-width:780px}section{padding:16px}}
+@media(max-width:540px){main{padding:15px 3%}.brand b{display:none}section{padding:12px}button{padding:7px 9px;font-size:13px}.time{gap:6px}.hint{min-height:70px}h2{font-size:16px}.legend{gap:10px}.small{font-size:12px}}
+</style>
+</head>
+<body><main>
+<header><div class="brand"><span class="logo" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>piARno <b>桌面琴实验室</b></div><span class="tag">离线仿真 · 无需摄像头</span></header>
+<h1>十根手指，哪几根真的按下了？</h1>
+<p>用合成轨迹模拟触桌。切到「快速连击」，比较 30 帧与 120 帧能捕捉到几次敲击。</p>
+<div class="grid">
+<section>
+<div class="row"><h2>触键回放</h2><div id="scene" class="tabs" aria-label="触键情景"><button data-v="0" aria-pressed="true">双手和弦</button><button data-v="1">快速连击</button><button data-v="2">十指同按</button></div></div>
+<div class="legend"><span style="--c:#ff9db6">左手</span><span style="--c:#77c9ff">右手</span><span style="--c:#55eacc">触发</span><span style="--c:#9babc3">静放</span></div>
+<svg id="keys" viewBox="0 0 700 200" role="img" aria-label="两组八度和十根手指的采样状态"></svg>
+<div class="notes" id="notes"></div>
+<p class="hint" id="tip"></p>
+<div class="sep"></div>
+<div class="row"><h2>右手中指 · E4</h2><span class="small" id="count"></span></div>
+<svg id="chart" viewBox="0 0 700 166" role="img" aria-label="离桌高度与相机采样时间"></svg>
+<div class="time"><button id="run" class="primary">慢放一遍</button><input id="scrub" aria-label="回放时间" type="range" min="0" max="400" value="161"><span id="t"></span></div>
+<p class="small">浅蓝曲线为设定的指腹离桌高度。圆点是采样时刻，绿色表示判为按住，竖线是回放位置。拖动时间轴逐帧查看。</p>
+</section>
+<section>
+<div class="row"><h2>采样与同步</h2><button id="reset">重置</button></div>
+<div id="fps" class="tabs" style="margin-top:14px" aria-label="每秒同步帧对"><button data-v="30">30</button><button data-v="60">60</button><button data-v="120" aria-pressed="true">120</button><button data-v="240">240</button> <span class="small">帧对 / 秒</span></div>
+<div class="stat"><div>每帧间隔<strong id="frame"></strong></div><div>平均等下一帧<strong id="wait"></strong></div></div>
+<p class="small">只含采样等待。传输、识别与声卡延迟另计。</p>
+<label class="sl"><span class="line">两镜头曝光时差<output id="skewOut"></output></span><input type="range" id="skew" min="0" max="8" step=".1" value="1"></label>
+<p class="small">假设指尖以 1 米 / 秒移动，两次曝光间它移动了 <b id="move" class="accent"></b>。这是运动距离，不能直接当作测深误差。</p>
+<div class="sep"></div>
+<h2>双目能看全键盘吗？</h2>
+<label class="sl"><span class="line">镜头离桌高度<output id="heightOut"></output></span><input id="height" type="range" min="10" max="60" value="30"></label>
+<label class="sl"><span class="line">水平视场角<output id="angleOut"></output></span><input id="angle" type="range" min="45" max="110" value="80"></label>
+<label class="sl"><span class="line">镜头中心间距<output id="baseOut"></output></span><input id="base" type="range" min="2" max="16" value="6"></label>
+<div class="range"><div id="bar"></div></div>
+<div class="line"><span>共同视野 <b id="width"></b></span><small>琴宽 33.04 cm</small></div>
+<p class="small" id="cover"></p>
+<p class="small">假设双目平行垂直俯拍，琴区居中。此处只估算桌面横向覆盖，斜拍、手背高度和遮挡需另测。机位与时差参数不改变左侧轨迹。</p>
+</section>
+</div>
+<details><summary>查看算法假设和计算公式</summary>
+<p>1. 模拟两个八度，14 个白键，10 个黑键，白键间距 23.6 mm。每只手从拇指到小指编号 1 至 5。示例固定十指横向位置，只模拟垂直方向。实机要给每根手指校准指腹偏移，再用桌面坐标判断黑白键。</p>
+<p>2. 初次采样在桌面的手指保持静放。抬到 5 mm 后准备，下落到 0.8 mm 内并且高度在下降时触发，重新抬至 5 mm 松开。这两个阈值仅供演示。图中没有传感器噪声、遮挡、算法延迟和振动辅助。连击的两次接触各持续 13 ms，采样相位固定从 0 开始。单次示例的命中次数不能推算实际识别率。</p>
+<p>3. 采样周期 <code>T = 1000 / fps</code> 毫秒，事件相位均匀时平均等 <code>T / 2</code>。两路曝光间的运动距离 <code>Δs = v × Δt</code>。理想共同宽度 <code>W = max(0, 2H × tan(θ / 2) − B)</code>，H 为高度，θ 为水平视场角，B 为镜头间距。覆盖条填满表示桌面琴区横向完整落入共同视野。</p>
+</details>
+</main>
+<script>
+'use strict';
+const $=s=>document.getElementById(s),names=['C','D','E','F','G','A','B'],slots=[0,1,2,3,4,7,8,9,10,11];
+const label=k=>names[k%7]+(k<7?'3':'4'),finger=i=>i<5?5-i:i-4;
+let scene=0,fps=120,frames=[],at=161,anim=0;
+function altitude(i,t){
+  if(i===4&&scene!==2)return 0;
+  const presses=scene===2?[[125,245]]:scene===1?(i===7?[[111,124],[211,224]]:[]):[0,5,7,9].includes(i)?[[121,267]]:[];
+  let h=16;
+  for(const [a,b] of presses) h=Math.min(h,16*Math.max(0,(a-t)/33,(t-b)/43));
+  if(i===6&&scene===0) h=Math.min(h,3+Math.abs(t-145)*.2);
+  return h;
+}
+function generate(){
+  frames=[];let states=slots.map((_,i)=>altitude(i,0)>=5?'ready':'rest'),prev=slots.map((_,i)=>altitude(i,0)),hits=0;
+  for(let j=0;j<=fps*.4;j++){
+    const t=1000*j/fps,heights=slots.map((_,i)=>altitude(i,t));
+    states=states.map((state,i)=>{
+      if(heights[i]>=5)return 'ready';
+      if(state==='ready'&&heights[i]<=.8&&prev[i]>heights[i]){
+        if(i===7) hits++;return 'on';
+      }
+      return state;
+    });
+    frames.push({t,heights,states});prev=heights;
+  }
+  $('count').textContent='整段检测到 '+hits+' / '+(scene===1?2:1)+' 次';
+  $('count').classList.toggle('bad',scene===1&&hits<2);
+  $('frame').textContent=(1000/fps).toFixed(2)+' ms';$('wait').textContent=(500/fps).toFixed(2)+' ms';
+  $('tip').textContent=[
+    '左手拇指一直放在 G3 上，右手食指最低悬在 3 mm。两者都不会触发。观察其余四根落下的手指。',
+    '两次接触各持续 13 ms。低帧率时，两次采样之间可能刚好错过整个触桌过程。切换帧率看绿点变化。',
+    '十指独立判断，同一帧可以触发十个音。这里假设所有指尖都可见，实机还要处理遮挡和同键重叠。'
+  ][scene];
+  drawChart();render();
+}
+function txt(x,y,s,c='#a9bed8',size=14){return '<text x="'+x+'" y="'+y+'" fill="'+c+'" font-size="'+size+'" text-anchor="middle">'+s+'</text>'}
+const xChart=t=>48+t*1.56,yChart=h=>126-h*6;
+function drawChart(){
+  let svg='';
+  for(const h of [0,8,16]) svg+='<path d="M48 '+yChart(h)+' H672" stroke="#304156"/>'+txt(22,yChart(h)+5,h);
+  for(let t=0;t<=400;t+=100)svg+=txt(xChart(t),151,t+(t===400?' ms':''));
+  svg+=txt(22,14,'mm','#8da1ba',12);
+  const path=Array.from({length:401},(_,t)=>xChart(t)+','+yChart(altitude(7,t))).join(' ');
+  svg+='<polyline points="'+path+'" fill="none" stroke="#81bcec" stroke-width="2"/>';
+  for(const f of frames)svg+='<circle cx="'+xChart(f.t)+'" cy="'+yChart(f.heights[7])+'" r="'+(fps===240?2.7:4.5)+'" stroke="#0c1726" stroke-width="1.2" fill="'+(f.states[7]==='on'?'#58f6c8':'#b5d1f4')+'"/>';
+  $('chart').innerHTML=svg+'<path id="cursor" d="M0 14 V134" stroke="#ffcd7b" stroke-width="2"/>';
+}
+function render(){
+  const f=frames[Math.min(frames.length-1,Math.floor(at*fps/1000))];
+  let svg='',notes=[];
+  for(let k=0;k<14;k++){
+    const on=f.states[slots.indexOf(k)]==='on',x=14+k*48;
+    svg+='<rect x="'+x+'" y="68" width="46" height="119" fill="'+(on?'#54e6c4':'#dae5ef')+'" rx="3"/>'+txt(x+23,175,label(k),'#173247',15);
+    if(on)notes.push('<span class="note">'+label(k)+'</span>');
+  }
+  for(let k=1;k<14;k++) if(![3,7,10].includes(k))svg+='<rect x="'+(14+k*48-14)+'" y="68" width="26" height="66" rx="3" fill="#192335"/>';
+  slots.forEach((k,i)=>{
+    const x=37+k*48,y=22+(16-f.heights[i])*2.65,s=f.states[i],c=s==='on'?'#54e6c4':s==='rest'?'#9babc3':i<5?'#ff9db6':'#77c9ff';
+    svg+='<path d="M'+x+' '+y+' V75" stroke="'+c+'" stroke-dasharray="3 3" stroke-width="2"/><circle cx="'+x+'" cy="'+y+'" r="15.5" fill="'+c+'" stroke="#0e1726" stroke-width="3"/>'+txt(x,y+5.5,finger(i),'#0a1524',16);
+  });
+  $('keys').innerHTML=svg;$('notes').innerHTML='触发音符 '+(notes.join('')||' · 无');
+  $('cursor').setAttribute('transform','translate('+xChart(at)+' 0)');$('scrub').value=at;$('t').textContent=at+' / 400 ms';
+}
+function stop(){cancelAnimationFrame(anim);anim=0;$('run').textContent=at>0&&at<400?'继续慢放':'慢放一遍'}
+$('run').onclick=()=>{
+  if(anim){stop();return}
+  if(at===400||$('run').textContent==='慢放一遍')at=0;
+  const start=performance.now()-at*10;
+  $('run').textContent='暂停';
+  function tick(now){at=Math.min(400,Math.max(0,Math.round((now-start)/10)));render();if(at<400)anim=requestAnimationFrame(tick);else stop()}
+  anim=requestAnimationFrame(tick);
+};
+$('scrub').oninput=e=>{at=+e.target.value;stop();render()};
+function updateTabs(){
+  for(const id of ['scene','fps'])for(const btn of $(id).querySelectorAll('button'))btn.setAttribute('aria-pressed',+btn.dataset.v===(id==='scene'?scene:fps));
+}
+for(const id of ['scene','fps'])$(id).onclick=e=>{
+  if(!e.target.matches('button'))return;stop();
+  if(id==='scene'){scene=+e.target.dataset.v;at=scene===1?120:161}else fps=+e.target.dataset.v;
+  $('run').textContent='慢放一遍';updateTabs();generate();
+};
+function optics(){
+  const h=+$('height').value,a=+$('angle').value,b=+$('base').value,s=+$('skew').value;
+  $('heightOut').value=h+' cm';$('angleOut').value=a+'°';$('baseOut').value=b+' cm';$('skewOut').value=s.toFixed(1)+' ms';$('move').textContent=s.toFixed(1)+' mm';
+  const w=Math.max(0,2*h*Math.tan(a*Math.PI/360)-b),gap=w-33.04;
+  $('width').textContent=w.toFixed(2)+' cm';$('bar').style.width=Math.min(100,w/33.04*100)+'%';
+  $('bar').style.background=gap<0?'#ffbc73':'#63e6cc';$('cover').classList.toggle('bad',gap<0);
+  $('cover').textContent=gap>=0?'左右各余 '+(gap/2).toFixed(2)+' cm。':'总宽还差 '+(-gap).toFixed(2)+' cm，可升高镜头或扩大视场角。';
+}
+for(const id of ['skew','height','angle','base'])$(id).oninput=optics;
+$('reset').onclick=()=>{stop();scene=0;fps=120;at=161;$('run').textContent='慢放一遍';for(const id of ['height','angle','base','skew'])$(id).value=$(id).defaultValue;updateTabs();generate();optics()};
+updateTabs();generate();optics();
+</script>
+</body></html>

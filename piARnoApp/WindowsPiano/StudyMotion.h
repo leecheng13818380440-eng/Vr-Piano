@@ -61,7 +61,7 @@ struct StudyMotion {
   }();
   return bank;
  }
- void build(const PianoLeap& clip,const RecitalSkin& rig){
+ void build(const PianoLeap& clip,const RecitalSkin& rig,bool imported=false){
   for(int h=0;h<2;++h){
    auto dst=notes(clip,h);
    auto& out=arcs[h];out.clear();
@@ -72,7 +72,7 @@ struct StudyMotion {
     auto& src=entry->attacks[h];
     for(size_t i=0;i<out.size();++i){
      auto a=dst[i],b=dst[i+1];auto& arc=out[i];
-     if(a.digit<0||b.digit<0||a.digit==b.digit||b.frame-a.frame>36)continue;
+     if(a.digit<0||b.digit<0||a.digit==b.digit||b.frame-a.frame>(imported?90:36))continue;
      for(size_t j=1;j<src.size();++j){
       auto u=src[j-1],v=src[j];
       if(u.digit!=a.digit||v.digit!=b.digit||v.frame-u.frame>48||
@@ -100,7 +100,9 @@ struct StudyMotion {
   const auto& seq=arcs[h];
   auto it=lower_bound(seq.begin(),seq.end(),time,[](const Arc& a,double t){return a.end<t;});
   if(it==seq.end()||time<it->start)return result;
-  const float phase=float((time-it->start)/(it->end-it->start));
+  // Keep the initial pose for long beats rather than stretching a quick crossing.
+  int travel=it->source?min(36,it->end-it->start):it->end-it->start;
+  const float phase=max(0.f,float(1.-(it->end-time)/travel));
   auto adjacent=it;
   if(phase<.5f&&it!=seq.begin())--adjacent;
   if(phase>=.5f&&it+1!=seq.end())++adjacent;

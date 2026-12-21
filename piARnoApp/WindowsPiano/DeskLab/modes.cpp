@@ -1,0 +1,23 @@
+#include <windows.h>
+#include <mfapi.h>
+#include <mfidl.h>
+#include <mfreadwrite.h>
+#include <wrl/client.h>
+#include <iostream>
+using Microsoft::WRL::ComPtr;
+int main(){
+ CoInitializeEx(nullptr,COINIT_MULTITHREADED); MFStartup(MF_VERSION);
+ ComPtr<IMFAttributes> a;MFCreateAttributes(&a,1);a->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
+ IMFActivate** dev=nullptr;UINT32 n=0;MFEnumDeviceSources(a.Get(),&dev,&n);
+ for(UINT i=0;i<n;i++){
+ ComPtr<IMFMediaSource> src;if(FAILED(dev[i]->ActivateObject(IID_PPV_ARGS(&src))))continue;
+ ComPtr<IMFSourceReader> rd; MFCreateSourceReaderFromMediaSource(src.Get(),nullptr,&rd);
+ for(UINT k=0;k<200;k++){
+ ComPtr<IMFMediaType> f;if(FAILED(rd->GetNativeMediaType(MF_SOURCE_READER_FIRST_VIDEO_STREAM,k,&f)))break;
+ UINT w,h,num=0,den=1;GUID sub;
+ MFGetAttributeSize(f.Get(),MF_MT_FRAME_SIZE,&w,&h);MFGetAttributeRatio(f.Get(),MF_MT_FRAME_RATE,&num,&den);f->GetGUID(MF_MT_SUBTYPE,&sub);
+ std::cout<<i<<' '<<k<<" "<<std::string((const char*)&sub.Data1,4)<<" "<<w<<"x"<<h<<" "<<num<<"/"<<den<<std::endl;
+ }
+ src->Shutdown();dev[i]->Release();}
+ CoTaskMemFree(dev);MFShutdown();CoUninitialize();
+}

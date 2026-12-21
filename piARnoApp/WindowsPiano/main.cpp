@@ -7,6 +7,7 @@
 #include "PerformanceScore.h"
 #include "GrandPiano.h"
 #include <windows.h>
+#include <shlobj.h>
 #include <mmsystem.h>
 #include <commctrl.h>
 #include <GL/gl.h>
@@ -48,6 +49,7 @@ vector<Choice> menu;
 vector<fs::path> localScores;
 #include "LocalScore.h"
 #include "Czerny.h"
+#include "MidiImport.h"
 void catalog(){
  error_code ec;
  for(auto& f:fs::directory_iterator(root/"Practice",ec))
@@ -61,7 +63,7 @@ void catalog(){
  for(int i=0;i<int(desktop::E::Count);i++)menu.push_back({2000+i,L"基础   "+wide(desktop::basics[i])});
  for(int i=0;i<recorded::count;i++)menu.push_back({1000+i,L"真人课   "+to_wstring(i+1)+L"   "+wide(recorded::list[i].title)});
  for(int i=0;i<coordination::count;i++)menu.push_back({3000+i,L"双手   "+wide(coordination::pieces[i].title)});
- course::catalog();
+ course::catalog();imports::catalog();
 }
 using Difficulty=MoonPractice::Difficulty;
 Difficulty level=Difficulty::Beginner;
@@ -86,6 +88,8 @@ struct OverlayOpacity {
 #include "StudyMotion.h"
 struct Song {
  StudyMotion motion;
+ imports::Score imported;
+ int matched=0;
  Mapping file,adapted;
  RecitalSkin skin;
  recorded::Session session;
@@ -94,13 +98,16 @@ struct Song {
  Timeline timeline;
  int stride=1,part=0;
  bool mesh=false;
- void load(int id){
+ void load(int id,const imports::Score* edited=nullptr){
   PianoLeap src;
   const auto* lesson=id>=1000&&id<2000?&recorded::list[id-1000]:nullptr;
   int i=lesson?recorded::asset(lesson->source):id;
   size_t offset=0,samples=0;
   bool ok=true;
-  if(id>=5000)course::load(src,id);
+  if(id>=6000){
+   imported=edited?*edited:imports::read(imports::library.at(id-6000));
+   imports::build(src,imported);
+  }else if(id>=5000)course::load(src,id);
   else if(id>=4000)loadLocalScore(src,localScores.at(id-4000));
   else if(id>=3000)coordination::build(src,id-3000);
   else if(id>=2000)src=desktop::basic(id-2000,readSmall);
@@ -134,7 +141,8 @@ struct Song {
    part=lesson->hands%3;
   }else full=move(src);
   if(!mesh&&(id==repertoire::weddingIndex||id==repertoire::silenceIndex||id>=4000))
-   motion.build(full,skin);
+   motion.build(full,skin,id>=6000);
+  for(auto& hand:motion.arcs)for(auto& arc:hand)if(arc.source)++matched;
   if(!selectPart(part))throw runtime_error("empty part");
  }
  bool selectPart(int p){
@@ -885,6 +893,7 @@ void loadChoice(int ix){
  }catch(exception& e){MessageBoxW(host,wide(e.what()).c_str(),L"曲目加载失败",MB_OK);}
 
 }
+#include "MidiEditor.h"
 LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
  auto& table=desk::mode;
  if(table.active){
@@ -906,6 +915,16 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
   if(msg==WM_ACTIVATEAPP){table.clear();table.background=!wp;}
  }
  switch(msg){
+ case WM_DROPFILES:{
+  HDROP drop=reinterpret_cast<HDROP>(wp);
+  UINT count=DragQueryFileW(drop,0xffffffff,nullptr,0);
+  wstring file(DragQueryFileW(drop,0,nullptr,0)+1,0);
+  file.resize(DragQueryFileW(drop,0,file.data(),UINT(file.size())));
+  DragFinish(drop);
+  if(count!=1)MessageBoxW(win,L"请一次拖入一首 MIDI。",L"导入",MB_OK);
+  else imports::openFile(file);
+  return 0;
+ }
  case WM_GETMINMAXINFO:((MINMAXINFO*)lp)->ptMinTrackSize={1180,620};return 0;
  case WM_ERASEBKGND:return 1;
  case WM_MOUSEMOVE:{
@@ -949,6 +968,7 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
   return 0;
  }
  case WM_KEYDOWN:
+  if((GetKeyState(VK_CONTROL)&0x8000)&&wp=='O'){imports::choose();return 0;}
   if(follow&&(wp==VK_LEFT||wp==VK_RIGHT)){
    SendMessage(win,WM_COMMAND,wp==VK_LEFT?16:17,0);return 0;
   }
@@ -995,6 +1015,8 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
    case 10:connect();break;
    case 19:if(camera.state==3)camera.state=2;break;
    case 15:if(camera.state&&camera.state!=4){camera.shutdown();}else{camera.start();}break;
+   case 30:imports::choose();break;
+   case 31:imports::edit();break;
    case 29:if(courseStep>=0&&courseStep+1<int(course::route.size()))
     SendMessage(win,WM_COMMAND,10001+courseStep,0);
     break;
@@ -1011,6 +1033,7 @@ void initWindow(HINSTANCE inst){
  wc.hCursor=LoadCursor(nullptr,IDC_ARROW);wc.hbrBackground=CreateSolidBrush(RGB(12,24,41));RegisterClassW(&wc);
  host=CreateWindowW(L"NativePiano",L"piARno   /   Windows 钢琴练习室",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,1360,850,nullptr,nullptr,inst,nullptr);
  view=host;
+ DragAcceptFiles(host,TRUE);
  dc=GetDC(view);PIXELFORMATDESCRIPTOR fmt{};fmt.nSize=sizeof fmt;fmt.nVersion=1;
  fmt.dwFlags=PFD_DRAW_TO_WINDOW|PFD_SUPPORT_OPENGL|PFD_DOUBLEBUFFER;fmt.iPixelType=PFD_TYPE_RGBA;fmt.cColorBits=32;fmt.cDepthBits=24;
  if(!SetPixelFormat(dc,ChoosePixelFormat(dc,&fmt),&fmt)||!(rc=wglCreateContext(dc))||!wglMakeCurrent(dc,rc))throw runtime_error("OpenGL");
@@ -1438,13 +1461,13 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     log<<"MIDI wedding A5 group 8 -> 9 OK"<<endl;
    }
    int total=0;
-   if(fs::exists(root/"Czerny")&&count_if(menu.begin(),menu.end(),[](auto& r){return r.id>=5000;})!=170)throw runtime_error("incomplete books");
+   if(fs::exists(root/"Czerny")&&count_if(menu.begin(),menu.end(),[](auto& r){return r.id>=5000&&r.id<6000;})!=170)throw runtime_error("incomplete books");
    for(auto& row:menu){
     log<<row.id<<" "<<flush; song=make_unique<Song>();song->load(row.id);
     if(!song->judge.count())throw runtime_error("groups");
     song->clip.cursor=song->judge.stop();follow=true;sheet=false;render();
     if(draw.indices.empty()||glGetError()!=GL_NO_ERROR)throw runtime_error("render");
-    if(row.id>=5000){
+    if(row.id>=5000&&row.id<6000){
      int adapted=0;
      for(auto& hand:song->motion.arcs)for(auto& arc:hand)if(arc.source)++adapted;
      log<<"groups "<<song->judge.count()<<" adapted "<<adapted<<" ";
@@ -1514,6 +1537,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     log<<"course navigation and split OK"<<endl;
     courseStep=-1;selection=0;
    }
+   imports::testImport(log);
    song=make_unique<Song>();song->load(0);auto& j=song->judge;auto& c=song->clip;
    c.paused=false;
    for(int i=0;i<50000&&!j.done();i++){
@@ -1524,7 +1548,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     j.update(c,.05,true,false,changes);
    }
    sheet=true;render();
-   if(menu.size()!=99+localScores.size()+count_if(menu.begin(),menu.end(),[](auto& r){return r.id>=5000;})||total!=70||j.completed()!=MoonParts::total(MoonParts::Both)||j.review.wrong||glGetError())throw runtime_error("practice");
+   if(menu.size()!=99+imports::library.size()+localScores.size()+count_if(menu.begin(),menu.end(),[](auto& r){return r.id>=5000&&r.id<6000;})||total!=70||j.completed()!=MoonParts::total(MoonParts::Both)||j.review.wrong||glGetError())throw runtime_error("practice");
    const auto completed=j.completed();
    for(int part:{1,2}){
     if(!song->selectPart(part)||j.count()!=MoonParts::total(MoonParts::Part(part)))throw runtime_error("split");

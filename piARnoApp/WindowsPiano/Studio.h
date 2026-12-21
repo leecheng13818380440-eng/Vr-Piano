@@ -98,7 +98,11 @@ void controls(){
  tab(20,W/2-84,28,82,L"示范",!follow);tab(21,W/2+2,28,82,L"跟练",follow);
  if(follow)button(14,406,28,72,level==Difficulty::Beginner?L"入门":level==Difficulty::Normal?L"普通":L"严格");
  button(28,489,28,108,L"技巧训练",courseStep>=0);
- if(courseStep>=0){
+ if(!song->imported.notes.empty()){
+  text(837,18,song->matched?L"真人动作适配  "+to_wstring(song->matched)+L" 段":L"模拟动作",12,green,0,147);
+  text(837,37,song->imported.shifted?L"移八度 "+to_wstring(song->imported.shifted)+L" 音":L"自动分手 · 可修改",12,muted,0,147);
+  button(31,987,28,99,L"改指法",true);
+ }else if(courseStep>=0){
   auto& step=course::route[courseStep];
   text(837,18,course::range(step.unit),12,green,0,138);
   text(837,37,course::units[step.unit].goal,12,white,0,138);
@@ -126,6 +130,7 @@ void controls(){
  button(4,16,y,68,song->part==0?L"双手":song->part==1?L"左手":L"右手",song->part!=0);
  button(8,92,y,76,sheet?L"瀑布流":L"五线谱",sheet);
  button(25,174,y,88,L"显示设置",settings);
+ button(30,270,y,follow?177:209,L"拖入或导入 MIDI");
  button(7,follow?461:544,y,70,L"从头");
  if(follow){
   button(16,542,y,94,L"上一组");
@@ -212,6 +217,12 @@ void pick(HWND win,bool training){
   return;
  }
  HMENU main=CreatePopupMenu();
+ if(!imports::library.empty()){
+  HMENU sub=CreatePopupMenu();
+  for(int i=0;i<int(menu.size());i++)if(menu[i].id>=6000)
+   AppendMenuW(sub,MF_STRING|(i==selection?MF_CHECKED:0),i+1,menu[i].title.c_str());
+  AppendMenuW(main,MF_POPUP,UINT_PTR(sub),L"我导入的 MIDI");
+ }
  for(int category:{0,1000,2000,3000}){
   HMENU sub=CreatePopupMenu();
   for(int i=0;i<int(menu.size());i++)if(menu[i].id/1000==category/1000||(category==0&&menu[i].id>=4000&&menu[i].id<5000))
