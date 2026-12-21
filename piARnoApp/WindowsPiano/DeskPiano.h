@@ -1,5 +1,5 @@
 #pragma once
-#include "DeskKeys.h"
+#include "DeskPair.h"
 #include "DeskMic.h"
 #include <deque>
 namespace desk {
@@ -12,10 +12,11 @@ struct Live {
  thread worker;
  mutex gate;
  deque<Observation> queue;
- void start(){
+ void start(Camera& source=camera){
   quit=false;status=0;fps=0;
-  worker=thread([this]{
-   ofstream info(root/"DeskHands"/"tracker.log");
+  worker=thread([this,&source]{
+   auto& camera=source;
+   ofstream info(root/"DeskHands"/(&source==&::camera?"tracker.log":"tracker2.log"));
    try{
     Tracker tracker;tracker.open(root/"DeskHands");
     info<<"model OK"<<endl;status=1;
@@ -84,10 +85,32 @@ struct Monitor {
  void end(){stop=true;if(output.joinable())output.join();}
  ~Monitor(){end();}
 };
-enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide};
 constexpr int KeyId=300;
 struct Mode {
- Live live;
+ Camera second;
+ Live live,side;
+ Engine witness;
+ PairGate pairGate;
+ bool dual=false,reverse=false,started=false;
+ void stopSide(){
+  side.end();second.shutdown();started=false;
+ }
+ void pollSide(){
+  if(!dual)return;
+  if(!started&&camera.state==2&&camera.deviceCount>=2){
+   started=true;second.start(true,(camera.deviceIndex+1)%camera.deviceCount);side.start(second);
+  }
+  deque<Observation> frames;
+  {lock_guard<mutex> guard(side.gate);frames.swap(side.queue);}
+  auto t=clockMs();
+  for(auto& obs:frames)if(obs.ms>accept&&t-obs.ms<180){
+   witness.update(obs,mirror,turn);
+   if(witness.ready&&engine.ready)pairGate.observe(witness,reverse);
+   if(trace.is_open())trace<<"S "<<obs.ms<<' '<<t-obs.ms<<' '<<witness.visible<<' '<<witness.ready<<' '<<reverse<<'\n';
+  }
+  witness.expire(t);
+ }
  Monitor monitor;
  Engine engine;
  Microphone mic;
@@ -135,7 +158,11 @@ struct Mode {
   if(t>=flushAt){trace.flush();flushAt=t+500;}
  }
  void play(){
-  auto next=pausedInput||background?Chord{}:engine.chord;
+  if(dual&&!pausedInput&&!background){
+   if(engine.ready&&witness.ready)pairGate.update(engine,clockMs(),trace.is_open()?&trace:nullptr);
+   else pairGate.output.reset();
+  }
+  auto next=pausedInput||background?Chord{}:(dual?pairGate.output:engine.chord);
   if(mouse>=0)next.set(mouse);
   if(next==sent)return;
   if(mic.device&&(next&~sent).any())mic.signal.blockUntil=clockMs()+85;
@@ -146,13 +173,13 @@ struct Mode {
  }
  void clear(){
   if(trace.is_open())trace<<"RESET "<<clockMs()<<endl;
-  mouse=-1;sent.reset();engine.cancel();piano.silence();
+  mouse=-1;sent.reset();engine.cancel();witness.cancel();pairGate.reset();piano.silence();
   accept=clockMs();
   mic.signal.tap=-10000;
  }
- void calibrate(){clear();engine.reset();pausedInput=false;}
+ void calibrate(){clear();engine.reset();witness.reset();witness.fixed=true;witness.sensitivity=2;pausedInput=false;}
  void startCamera(){
-  calibrate();live.end();camera.start(true,index);live.start();
+  calibrate();stopSide();live.end();camera.start(true,index);live.start();
  }
  void enter(){
   if(active)return;
@@ -164,7 +191,7 @@ struct Mode {
  }
  void leave(bool restore=true){
   if(!active)return;
-  clear();mic.close();live.end();camera.shutdown();monitor.end();active=false;
+  clear();mic.close();stopSide();live.end();camera.shutdown();monitor.end();active=false;
   engine.fixed=engine.requireSound=false;
   studio::buttons.clear();studio::hovered=0;
   if(restore){
@@ -177,6 +204,9 @@ struct Mode {
  void command(int id){
   switch(id){
    case Back:leave();break;
+   case Dual:
+    dual=!dual;calibrate();if(!dual)stopSide();break;
+   case FlipSide:reverse=!reverse;calibrate();break;
    case Switch:
     if(camera.state>=2&&camera.deviceCount>0)index=(camera.deviceIndex+1)%camera.deviceCount;
     startCamera();break;
@@ -209,9 +239,10 @@ struct Mode {
    }
   }
   if(pausedInput||background){
-   engine.cancel();
+   engine.cancel();witness.cancel();pairGate.reset();
    lock_guard<mutex> guard(live.gate);live.queue.clear();return;
   }
+  pollSide();
   {
    lock_guard<mutex> guard(live.gate);
    auto t=clockMs();
@@ -225,7 +256,7 @@ struct Mode {
   if(camera.state==4||live.status==2)engine.cancel();
   auto t=clockMs();engine.expire(t);engine.confirm(mic.signal.tap,t);play();
  }
- void preview(float x,float y,float width,float height){
+ void preview(float x,float y,float width,float height,Camera& camera,Engine& engine){
   using namespace studio;
   box(x,y,width,height,12,0x060f1d);
   if(camera.state!=2)return;
@@ -264,7 +295,7 @@ struct Mode {
    for(int i=0;i<5;i++){
     auto& f=palm.tips[i];
     float xx=x+std::clamp(f.x,0.f,1.f)*width,yy=y+std::clamp(f.y,0.f,1.f)*height;
-    Color tone=f.down>=0?green:(s?0x74cdfc:0xff99bb);
+    Color tone=f.down>=0&&(!dual||sent[f.down])?green:((s^(reverse && &engine==&witness))?0x74cdfc:0xff99bb);
     float r=f.down>=0?15.f:12.f;
     box(xx-r-2,yy-r-2,2*r+4,2*r+4,r+2,ground);
     box(xx-r,yy-r,2*r,2*r,r,tone);
@@ -411,16 +442,35 @@ struct Mode {
   button(Back,1254,31,152,L"返回练习室   Esc",true);
   float kh=std::clamp(H*.255f,158.f,245.f),ky=H-kh-28,ph=ky-147;
   float pw=(debug||tuningOpen)?720.f:898.f;
-  preview(34,79,pw,ph);
+  bool split=dual&&!tuningOpen;
+  if(split)pw=677;
+  preview(34,79,pw,ph,camera,engine);
   float mid=79+ph/2;
   if(!liveVideo)text(34+pw/2,mid,camera.state==4?L"相机未就绪，请检查占用和相机权限":L"正在打开摄像头…",19,studio::muted);
   if(camera.state==4)button(Retry,pw/2-36,mid+50,140,L"重试",false,true);
-  box(52+pw,79,1354-pw,ph,12,0x112135);
+  if(!split)box(52+pw,79,1354-pw,ph,12,0x112135);
   wstring state=live.status==2?L"手部模型加载失败":camera.state==4?L"请检查相机":!liveVideo?L"连接相机中":
     live.status==0?L"正在启动手部识别":pausedInput?L"已暂停感应":engine.ready?L"自由弹奏":engine.visible==2?L"保持双手静止":L"双手平放，准备校准";
   if(background)state=L"已暂停 · 点击窗口恢复";
   if(mic.failed)state=L"麦克风不可用 · 点视觉＋声音重试";
-  if(tuningOpen)imagePanel(ph,state);
+  if(split){
+   preview(729,79,677,ph,second,witness);
+   auto badge=[&](float x,const wstring& name,Engine& e,Live& tracker){
+    box(x,83,660,34,8,ground,.93f);
+    text(x+11,100,name,15,studio::white,0,340);
+    text(x+649,100,to_wstring(tracker.fps.load())+L" FPS    "+to_wstring(e.visible)+L" / 2 手    "+(e.ready?L"已校准":L"待校准"),15,e.ready?green:0xffc36c,1);
+   };
+   badge(42,L"主摄 · 定琴键   "+source,engine,live);
+   badge(737,L"副摄 · 核对手指   "+(second.state==2?second.deviceName:L""),witness,side);
+   bool both=engine.ready&&witness.ready&&engine.visible==2&&witness.visible==2;
+   wstring msg=background||pausedInput||!liveVideo||live.status==2?state:
+    camera.deviceCount<2?L"只有一台相机，请关闭双摄":second.state==4||side.status==2?L"副摄启动失败，请关闭双摄后重试":
+    second.state!=2?L"正在连接副摄…":!engine.ready||!witness.ready?L"两幅画面都要看到双手 · 十指平放桌面约 1 秒":
+    !both?L"手部跟踪不完整 · 只响两边都确认的音":L"双摄已就绪 · 抬指敲桌";
+   box(40,79+ph-51,1360,48,9,ground,.95f);
+   text(52,79+ph-27,msg,16,both?green:0xffc36c,0,454);
+   text(518,79+ph-27,L"主摄 "+to_wstring(pairGate.candidates)+L"    确认 "+to_wstring(pairGate.confirmed)+L"    拦截 "+to_wstring(pairGate.blocked),16,studio::white,0,440);
+  }else if(tuningOpen)imagePanel(ph,state);
   else if(debug)diagnostics(ph,state);
   else{
   box(976,104,8,8,4,engine.ready?green:0xffc36c);
@@ -442,13 +492,16 @@ struct Mode {
   button(Sensitivity,1138,cy,130,engine.sensitivity==0?L"灵敏度 低":engine.sensitivity==1?L"灵敏度 中":L"灵敏度 高",true);
   button(Pause,1279,cy,103,pausedInput?L"恢复感应":L"暂停感应",pausedInput);
   float line=ky-33;
-  button(Debug,34,line,128,debug&&!tuningOpen?L"收起调试":L"调试面板",debug&&!tuningOpen);
+  button(Dual,1052,line,146,dual?L"双摄 · 开":L"双摄 · 关",dual);
+  if(dual)button(FlipSide,1210,line,196,reverse?L"副摄左右已交换":L"交换副摄左右手",reverse);
+  if(!dual)button(Debug,34,line,128,debug&&!tuningOpen?L"收起调试":L"调试面板",debug&&!tuningOpen);
   button(Lower,176,line,39,L"−");button(Higher,327,line,39,L"+");
   text(271,line,wide(pitch(engine.base))+L" – "+wide(pitch(engine.base+23)),15);
   wstring notes;
   for(int i=0;i<128;i++)if(sent[i])notes+=wide(pitch(i))+L"   ";
   text(728,line,notes.empty()?L"等待触键":notes,18,notes.empty()?studio::muted:green,.5f,640);
-  text(1406,line,engine.fixed?L"五指位  ·  左右手各五个白键":L"双八度  ·  14 个白键  /  10 个黑键",14,studio::muted,1);
+  if(dual)text(98,line,L"双视角",16,green);
+  else text(1406,line,engine.fixed?L"五指位  ·  左右手各五个白键":L"双八度  ·  14 个白键  /  10 个黑键",14,studio::muted,1,196);
   keyboard(ky,kh);
   for(auto& b:buttons)b.x+=dx;
   SwapBuffers(dc);

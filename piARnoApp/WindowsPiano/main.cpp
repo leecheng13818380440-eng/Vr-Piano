@@ -907,7 +907,7 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
    return 0;
   }
   if(msg==WM_COMMAND){
-   if(wp>=desk::Back&&wp<=desk::BalanceBar)table.command(int(wp));
+   if(wp>=desk::Back&&wp<=desk::FlipSide)table.command(int(wp));
    return 0;
   }
   if(msg==WM_CAPTURECHANGED||msg==WM_LBUTTONUP){
@@ -1134,6 +1134,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    camera.shutdown();return 0;
   }
   if(test){
+   desk::testPair();log<<"pair gate OK"<<endl;
    harmony::test();log<<"harmony OK"<<endl;
    if(fs::exists(root/"sleeve.raw")){
     vector<unsigned char> gray(640*360);ifstream input(root/"sleeve.raw",ios::binary);
@@ -1613,6 +1614,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   WAVEFORMATEX wave{WAVE_FORMAT_PCM,1,48000,96000,2,16,0};
   waveOutOpen(&audio,WAVE_MAPPER,&wave,0,0,CALLBACK_NULL);
   log<<"MIDI="<<bool(midi)<<" audio="<<bool(audio)<<" GL="<<glGetString(GL_RENDERER)<<endl;
+  desk::mode.dual=wcsstr(cmd,L"--desk-dual")!=nullptr;
   if(wcsstr(cmd,L"--desk-trace"))desk::mode.startTrace();
   if(wcsstr(cmd,L"--desk"))desk::mode.enter();
   if(wcsstr(cmd,L"--tune"))desk::mode.tuningOpen=true;
