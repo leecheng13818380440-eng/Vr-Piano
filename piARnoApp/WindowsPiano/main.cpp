@@ -1613,6 +1613,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   WAVEFORMATEX wave{WAVE_FORMAT_PCM,1,48000,96000,2,16,0};
   waveOutOpen(&audio,WAVE_MAPPER,&wave,0,0,CALLBACK_NULL);
   log<<"MIDI="<<bool(midi)<<" audio="<<bool(audio)<<" GL="<<glGetString(GL_RENDERER)<<endl;
+  if(wcsstr(cmd,L"--desk-trace"))desk::mode.startTrace();
   if(wcsstr(cmd,L"--desk"))desk::mode.enter();
   if(wcsstr(cmd,L"--tune"))desk::mode.tuningOpen=true;
   auto last=chrono::steady_clock::now();bool run=true;

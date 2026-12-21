@@ -108,14 +108,44 @@ struct Mode {
  int mouse=-1,index=-1;
  int64_t accept=0;
  Chord sent;
+ // Opt-in, ten-minute local diagnostic. No images or audio.
+ ofstream trace;
+ int64_t traceEnd=0,flushAt=0;
+ bool suspended=false;
+ void startTrace(){
+  auto t=clockMs();
+  trace.open(root/"DeskHands"/("taps-"+to_string(t)+".log"));
+  traceEnd=t+600000;
+  trace<<"# F frame_ms age_ms visible ready sensitivity fusion exposure wb autoExp autoWB audioError fixed\n"
+       <<"# T frame_ms finger(0..4L,5..9R) height_pct key armed pending down rejected_ms\n"
+       <<"# ON/OFF dispatch_ms key mouse frame_ms"<<endl;
+ }
+ void traceFrame(int64_t t){
+  if(!trace.is_open())return;
+  auto v=camera.tuning.snapshot();
+  trace<<"F "<<engine.now<<' '<<t-engine.now<<' '<<engine.visible<<' '<<engine.ready
+       <<' '<<engine.sensitivity<<' '<<engine.requireSound<<' '<<v[0].value<<' '<<v[1].value
+       <<' '<<v[0].automatic<<' '<<v[1].automatic<<' '<<monitor.error<<' '<<engine.fixed<<'\n';
+  if(engine.ready)for(int i=0;i<10;i++){
+   auto& f=engine.palms[i/5].tips[i%5];
+   if(f.measured==engine.now)
+    trace<<"T "<<engine.now<<' '<<i<<' '<<int(f.height*100)<<' '<<f.key<<' '<<f.armed
+         <<' '<<f.pending<<' '<<f.down<<' '<<f.ignored<<'\n';
+  }
+  if(t>=flushAt){trace.flush();flushAt=t+500;}
+ }
  void play(){
   auto next=pausedInput||background?Chord{}:engine.chord;
   if(mouse>=0)next.set(mouse);
   if(next==sent)return;
   if(mic.device&&(next&~sent).any())mic.signal.blockUntil=clockMs()+85;
+  auto changed=sent^next;
   sent=next;piano.keys(next);
+  if(trace.is_open())for(int k=0;k<128;k++)if(changed[k])
+   trace<<(next[k]?"ON ":"OFF ")<<clockMs()<<' '<<k<<' '<<(mouse==k)<<' '<<engine.now<<'\n';
  }
  void clear(){
+  if(trace.is_open())trace<<"RESET "<<clockMs()<<endl;
   mouse=-1;sent.reset();engine.cancel();piano.silence();
   accept=clockMs();
   mic.signal.tap=-10000;
@@ -171,6 +201,13 @@ struct Mode {
  }
  void poll(){
   syncMic();
+  if(trace.is_open()){
+   if(clockMs()>=traceEnd)trace.close();
+   else if(suspended!=(pausedInput||background)){
+    suspended=!suspended;
+    trace<<(suspended?"PAUSE ":"RESUME ")<<clockMs()<<endl;
+   }
+  }
   if(pausedInput||background){
    engine.cancel();
    lock_guard<mutex> guard(live.gate);live.queue.clear();return;
@@ -181,7 +218,7 @@ struct Mode {
    for(auto& obs:live.queue)if(obs.ms>accept&&t-obs.ms<180){
     engine.update(obs,mirror,turn);
     engine.confirm(mic.signal.tap,t);
-    play();
+    play();traceFrame(t);
    }
    live.queue.clear();
   }
