@@ -1,4 +1,5 @@
 #include "DeskKeys.h"
+#include "DeskMic.h"
 #include "../XrSamples/XrPassthrough/Src/GrandPiano.h"
 #include <cassert>
 #include <iostream>
@@ -72,5 +73,28 @@ int main(int argc,char** argv){
  for(int i=0;i<18;i++)low(neutral());
  assert(slow.ready);low(one);low(neutral());assert(slow.chord[64]);
  slow.expire(t+400);assert(slow.chord.none());
- std::cout<<"PASS calibration, rest, 10 notes, hold, identity, bounce, lost hands, black keys, shared pitch"<<std::endl;
+ Impacts sound;
+ short quiet[160]{},tap[160]{};
+ for(int j=0;j<40;j++)tap[j]=j%2?8000:-8000;
+ for(int j=0;j<25;j++)sound.push(quiet,160,j*10);
+ assert(sound.tap<0);
+ sound.push(tap,160,250);assert(sound.tap==250);
+ sound.push(quiet,160,330);sound.blockUntil=420;sound.push(tap,160,340);assert(sound.tap==250);
+ Engine gate;gate.requireSound=true;
+ auto gated=[&](Observation f){f.ms=(t+=50);gate.update(f,false,false);};
+ for(int j=0;j<25;j++)gated(neutral());
+ gate.confirm(t,t);assert(gate.chord.none());
+ gated(lift);gated(neutral());assert(gate.chord.none());
+ gate.confirm(-10000,t+80);gate.confirm(t+95,t+95);assert(gate.chord.none());
+ gated(lift);gated(neutral());gate.confirm(t-47,t);assert(gate.chord.count()==10);
+ gated(lift);assert(gate.chord.none());gated(neutral());gate.confirm(t+30,t+35);
+ assert(gate.chord.count()==10);gate.cancel();assert(gate.chord.none());
+ std::cout<<"PASS calibration, rest, 10 notes, hold, identity, bounce, lost hands, black keys, shared pitch, transient and audio gating"<<std::endl;
+ if(argc>2&&std::string(argv[2])=="--mic"){
+  Microphone mic;mic.open(GetTickCount64());
+  for(int j=0;j<100&&mic.device;j++){Sleep(10);mic.poll(GetTickCount64());}
+  std::cout<<"mic open="<<bool(mic.device)<<" packets="<<mic.signal.packets<<std::endl;
+  bool ok=mic.device&&mic.signal.packets>10;mic.close();
+  assert(!mic.device&&!mic.signal.packets);if(!ok)return 2;
+ }
 }

@@ -13,18 +13,28 @@ inline int locate(float keyX,bool rear){
 }
 struct Finger{
  float x=0,y=0,rest=0,restY=0,lift=0,peak=0;
- int key=-1,down=-1;
+ int key=-1,down=-1,pending=-1;
+ float height=0,fall=0;
+ int64_t measured=0,ignored=-1000;
  int64_t lastOn=-1000,raised=0;
  bool armed=false;
- void clear(){down=key=-1;peak=lift=0;armed=false;lastOn=-1000;}
+ void clear(){down=key=pending=-1;peak=lift=height=fall=0;armed=false;lastOn=ignored=-1000;measured=0;}
+ void confirm(int64_t sound,int64_t ms,int window){
+  if(pending<0)return;
+  if(sound>=lastOn-window&&sound<=lastOn+65){down=pending;pending=-1;}
+  else if(ms-lastOn>65){pending=-1;ignored=ms;}
+ }
  // A quiet finger is not an onset. Require a lift, a downward stroke and
  // a return near that finger's own table baseline. Lock pitch until release.
- void sample(float z,float threshold,int target,int64_t ms){
+ void sample(float z,float threshold,int target,int64_t ms,bool requireSound=false){
   key=target;
   float old=lift;
+  height=std::max(0.f,z/threshold);
+  fall=(measured&&ms>measured)?std::max(0.f,(old-z)*1000.f/(threshold*(ms-measured))):0;
+  measured=ms;
   lift=z;
   if(lift>=threshold){
-   down=-1;
+   down=pending=-1;
    if(!armed){raised=ms;peak=lift;}
    armed=true;
   }
@@ -32,7 +42,8 @@ struct Finger{
   peak=std::max(peak,lift);
   if(lift<=threshold*.43f){
    if(peak-lift>=threshold*.56f && old>lift && ms-lastOn>=90 && ms>raised && key>=0){
-    down=key;lastOn=ms;
+    if(requireSound)pending=key;else down=key;
+    lastOn=ms;
    }
    armed=false;peak=0;
   }
@@ -50,7 +61,13 @@ struct Engine {
  int gapMs=34;
  int lossMs()const{return std::clamp(gapMs*2+65,140,360);}
  int samples=0,visible=0,sensitivity=1,base=48;
- bool ready=false,fixed=false;
+ bool ready=false,fixed=false,requireSound=false;
+ void confirm(int64_t sound,int64_t ms){
+  if(!requireSound)return;
+  for(auto& palm:palms)for(auto& finger:palm.tips)
+   finger.confirm(sound,ms,std::clamp(gapMs+30,65,145));
+  combine();
+ }
  float left=.05f,span=.9f,progress=0;
  Chord chord;
  static float distance(Point a,Point b,float aspect){
@@ -152,7 +169,7 @@ struct Engine {
     bool rear=(f.y-f.restY)*direction>p.scale*aspect*.25f;
     int key=fixed?white[side?7+i:4-i]:locate(14*(f.x-left)/span,rear);
     float threshold=(sensitivity==0?.245f:sensitivity==1?.165f:.105f)*(i==0?.88f:1.f);
-    f.sample(measure-f.rest,threshold,key<0?-1:base+key,now);
+    f.sample(measure-f.rest,threshold,key<0?-1:base+key,now,requireSound);
    }
   }
   if(!ready&&progress>=1){
