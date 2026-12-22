@@ -32,7 +32,20 @@ struct Live {
      if(!stamp){Sleep(3);continue;}
      if(!last)info<<"camera "<<w<<" x "<<h<<" device "<<camera.deviceIndex<<endl;
      last=stamp;
-     auto data=tracker.infer(frame,w,h,stamp);
+     if(count==0){
+     int samples=0,white=0;long long sum=0;
+     for(int y=0;y<h;y+=6)for(int x=0;x<w;x+=6){
+      auto px=frame.data()+4*(y*w+x);
+      int lum=(px[0]+2*px[1]+px[2])/4;
+      sum+=lum;samples++;white+=lum>=248;
+     }
+     auto v=camera.tuning.snapshot()[0];
+     wofstream meter(root/"DeskHands"/(&source==&::camera?"primary.txt":"secondary.txt"));
+     meter<<camera.deviceName<<" mean "<<sum/max(1,samples)
+          <<" white_pct "<<100.*white/max(1,samples)<<" exposure "<<v.value<<" auto "<<v.automatic
+          <<" range "<<v.lo<<" "<<v.hi<<" failed "<<v.failed<<" fps "<<fps.load()<<endl;
+    }
+    auto data=tracker.infer(frame,w,h,stamp);
      int64_t t=clockMs();
      if(!epoch)epoch=t;
      else ++count;
@@ -85,7 +98,7 @@ struct Monitor {
  void end(){stop=true;if(output.joinable())output.join();}
  ~Monitor(){end();}
 };
-enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,Skip};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,Skip};
 constexpr int KeyId=300;
 #include "DeskLab/DesktopTake.h"
 struct Mode {
@@ -95,14 +108,22 @@ struct Mode {
  Engine witness;
  PairGate pairGate;
  bool dual=false,reverse=false,started=false;
+ int64_t retrySide=0;
  void stopSide(){
-  side.end();second.shutdown();started=false;
+  side.end();second.shutdown();started=false;retrySide=0;
  }
  void pollSide(){
   if(!dual)return;
-  if(!started&&camera.state==2&&camera.deviceCount>=2){
-   started=true;second.start(true,(camera.deviceIndex+1)%camera.deviceCount);side.start(second);
+  if(started&&second.state==4){
+   stopSide();retrySide=clockMs()+4000;
+   ofstream(root/"DeskHands"/"secondary.txt")<<"waiting for external camera"<<endl;
+   witness.reset();pairGate.reset();
+   if(take.busy())take.cancel(L"副摄断开，请重录");
   }
+  if(!started&&camera.state==2&&clockMs()>=retrySide){
+   started=true;second.start(true,-1,camera.deviceName);
+  }
+  if(second.state==2&&!side.worker.joinable())side.start(second);
   deque<Observation> frames;
   {lock_guard<mutex> guard(side.gate);frames.swap(side.queue);}
   auto t=clockMs();
@@ -121,11 +142,13 @@ struct Mode {
  Monitor monitor;
  Engine engine;
  Microphone mic;
+ bool tuneAux=false;
+ Camera& adjusted(){return tuneAux&&dual?second:camera;}
  bool debug=true,tuningOpen=false;
  bool tuningSlider(int id)const{return id==ExposureBar||id==BalanceBar;}
  void dragTuning(int id,LPARAM lp){
   for(auto& b:studio::buttons)if(b.id==id)
-   camera.tuning.change(id==BalanceBar,CameraTuning::Slide,std::clamp((GET_X_LPARAM(lp)/studio::unit-b.x)/b.w,0.f,1.f));
+   adjusted().tuning.change(id==BalanceBar,CameraTuning::Slide,std::clamp((GET_X_LPARAM(lp)/studio::unit-b.x)/b.w,0.f,1.f));
  }
  void syncMic(){
   bool want=active&&engine.requireSound&&!background&&!pausedInput&&camera.state==2&&live.status==1;
@@ -243,7 +266,7 @@ struct Mode {
     break;
    case Back:leave();break;
    case Dual:
-    dual=!dual;calibrate();if(!dual)stopSide();break;
+    dual=!dual;tuneAux=false;tuningOpen=false;calibrate();if(!dual)stopSide();break;
    case FlipSide:reverse=!reverse;calibrate();break;
    case Switch:
     if(camera.state>=2&&camera.deviceCount>0)index=(camera.deviceIndex+1)%camera.deviceCount;
@@ -257,11 +280,14 @@ struct Mode {
     clear();mic.close();engine.fixed=id==Fixed;engine.requireSound=id==Fusion;
     if(engine.requireSound)debug=true;
     break;
-   case Tune:tuningOpen=!tuningOpen;break;
-   case ResetImage:for(int i:{0,1})camera.tuning.change(i,CameraTuning::Restore);break;
-   case ExposureAuto:case BalanceAuto:camera.tuning.change(id==BalanceAuto,CameraTuning::Toggle);break;
-   case ExposureLess:case BalanceLess:camera.tuning.change(id==BalanceLess,CameraTuning::Less);break;
-   case ExposureMore:case BalanceMore:camera.tuning.change(id==BalanceMore,CameraTuning::More);break;
+   case TuneAux:case Tune:{
+    bool aux=id==TuneAux;
+    tuningOpen=!tuningOpen||tuneAux!=aux;tuneAux=aux;break;
+   }
+   case ResetImage:for(int i:{0,1})adjusted().tuning.change(i,CameraTuning::Restore);break;
+   case ExposureAuto:case BalanceAuto:adjusted().tuning.change(id==BalanceAuto,CameraTuning::Toggle);break;
+   case ExposureLess:case BalanceLess:adjusted().tuning.change(id==BalanceLess,CameraTuning::Less);break;
+   case ExposureMore:case BalanceMore:adjusted().tuning.change(id==BalanceMore,CameraTuning::More);break;
    case Debug:debug=tuningOpen||!debug;tuningOpen=false;break;
    case Higher:case Lower:clear();engine.base=std::clamp(engine.base+(id==Lower?-12:12),36,72);break;
    case Pause:clear();pausedInput=!pausedInput;break;
@@ -435,11 +461,12 @@ struct Mode {
  }
  void imagePanel(float ph,const wstring& state){
   using namespace studio;
+  auto& camera=adjusted();
   auto pair=camera.tuning.snapshot();
-  text(797,108,L"相机调节",20,studio::white,0);
-  text(906,109,state,14,muted,0,247);
+  text(797,108,tuneAux?L"调副摄":L"调主摄",20,studio::white,0);
+  text(906,109,camera.state==2?camera.deviceName:state,14,muted,0,247);
   if(camera.state==2&&(pair[0].manual()||pair[1].manual()))button(ResetImage,1173,108,114,L"恢复初始");
-  button(Tune,1297,108,85,L"收起",true);
+  button(tuneAux?TuneAux:Tune,1297,108,85,L"收起",true);
   float space=min(119.f,(ph-110)/2);
   for(int i=0;i<2;++i){
    auto v=pair[i];
@@ -476,10 +503,12 @@ struct Mode {
   for(int i=0;i<5;i++){float len=25-abs(2-i)*8.f;box(34+i*5,31-len*.5f,3,len,1.5f,green);}
   text(68,30,L"piARno",21,studio::white,0);
   text(180,30,take.enabled?L"桌面采集":L"十指桌面琴",19,studio::white,0);
-  button(Tune,284,31,82,L"调相机",tuningOpen);
+  button(Tune,284,31,82,L"调主摄",tuningOpen&&!tuneAux);
+
   bool liveVideo=camera.state==2;
   wstring source=liveVideo?camera.deviceName:L"相机";
   box(374,11,353,40,10,0x101f32);
+  if(dual&&take.enabled)button(TuneAux,495,31,109,L"调副摄",tuningOpen&&tuneAux);
   tab(Visual,378,31,104,L"纯视觉",!engine.fixed&&!engine.requireSound);
   if(!take.enabled)tab(Fusion,483,31,131,L"视觉＋声音",engine.requireSound);
   if(!take.enabled)tab(Fixed,615,31,108,L"固定十指",engine.fixed);
@@ -496,7 +525,8 @@ struct Mode {
   const float videoTop=split?120.f:79.f;
   const float videoBottom=79+ph-(split?59.f:0.f);
   const float videoHeight=videoBottom-videoTop;
-  preview(34,videoTop,pw,videoHeight,camera,engine);
+  if(tuningOpen&&tuneAux&&dual)preview(34,videoTop,pw,videoHeight,second,witness);
+  else preview(34,videoTop,pw,videoHeight,camera,engine);
   float mid=videoTop+videoHeight/2;
   if(!liveVideo)text(34+pw/2,mid,camera.state==4?L"相机未就绪，请检查占用和相机权限":L"正在打开摄像头…",19,studio::muted);
   if(camera.state==4)button(Retry,pw/2-36,mid+50,140,L"重试",false,true);
@@ -513,14 +543,14 @@ struct Mode {
     text(x+666,95,to_wstring(tracker.fps.load())+L" FPS    "+to_wstring(e.visible)+L" / 2 手    "+(e.ready?L"已校准":L"待校准"),15,e.ready?green:0xffc36c,1);
    };
    badge(34,L"主摄 · 定琴键   "+source,engine,live);
-   badge(729,L"副摄 · 核对手指   "+(second.state==2?second.deviceName:L""),witness,side);
+   badge(729,L"副摄 · 核对手指   "+(second.state==2?second.deviceName:L"等待外接相机"),witness,side);
    bool both=engine.ready&&witness.ready&&engine.visible==2&&witness.visible==2;
    using Reason=Engine::Reason;
    wstring help=witness.reason==Reason::Hands?L"双手入镜":witness.reason==Reason::Edge?L"指尖移离边缘":
     witness.reason==Reason::Move?L"双手放稳":L"保持静止 "+to_wstring(int(witness.progress*100))+L"%";
    wstring msg=background||pausedInput||!liveVideo||live.status==2?state:
     !engine.ready?L"主摄校准 · 十指平放，双手分开约 1 秒":
-    camera.deviceCount<2||second.state==4||side.status==2?L"主摄单指可用 · 副摄不可用":
+    second.state!=2||side.status==2?L"等待第二台外接相机 · 正在重连":
     !witness.ready?L"主摄单指可用 · 副摄请"+help:
     !both?L"跟踪不完整 · 请让两边都看到双手":L"主摄识别 · 副摄辅助";
    box(34,79+ph-51,1372,48,9,ground);

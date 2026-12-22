@@ -60,7 +60,7 @@ struct Camera {
  // Desktop mode takes the latest unwarped frame, with no piano detector.
  bool raw=false;
  int selected=-1,deviceIndex=-1,deviceCount=0;
- wstring deviceName;
+ wstring deviceName,excludeName;
  int64_t frameTime=0;
  // Derive a neutral point from the white fronts, never from the entire room.
  // The detector continues to see the original, unmodified sensor data.
@@ -169,13 +169,20 @@ struct Camera {
   attrs->SetGUID(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE,MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID);
   IMFActivate** devs=nullptr;UINT32 n=0;check(MFEnumDeviceSources(attrs.Get(),&devs,&n));
   ComPtr<IMFActivate> device;
-  deviceCount=int(n);
+  deviceCount=0;
   for(UINT i=0;i<n;i++){
    WCHAR name[256]{};
    devs[i]->GetString(MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME,name,256,nullptr);
    wstring lower=name;bool dedicated=wcsstr(_wcslwr(lower.data()),L"icspring")!=nullptr;
-   if(raw?(selected>=0?int(i)==selected%int(n):(!device||dedicated)):dedicated){
-    device=devs[i];deviceIndex=int(i);deviceName=name;
+   // Desktop pairing and switching must use the same filtered indices.
+   if(raw&&(lower.find(L"integrated")!=wstring::npos||lower.find(L"built-in")!=wstring::npos||
+      lower.find(L"internal camera")!=wstring::npos||lower.find(L"内置")!=wstring::npos)){
+    devs[i]->Release();continue;
+   }
+   int slot=deviceCount++;
+   if(raw&&!excludeName.empty()&&name==excludeName){devs[i]->Release();continue;}
+   if(raw?(selected>=0?slot==selected:(!device||dedicated)):dedicated){
+    device=devs[i];deviceIndex=slot;deviceName=name;
    }
    devs[i]->Release();
   }
@@ -299,8 +306,8 @@ struct Camera {
  }
  void shutdown(){stop=true;if(worker.joinable())worker.join();state=0;}
  ~Camera(){shutdown();}
- void start(bool desktop=false,int index=-1){
-  shutdown();tuning.reset();stop=false;raw=desktop;selected=index;deviceIndex=-1;
+ void start(bool desktop=false,int index=-1,wstring exclude=L""){
+  shutdown();excludeName=exclude;tuning.reset();stop=false;raw=desktop;selected=index;deviceIndex=-1;
   deviceName.clear();deviceCount=0;frameTime=0;dirty=false;pixels.clear();w=h=0;state=1;
   worker=thread([this]{
    CoInitializeEx(nullptr,COINIT_MULTITHREADED);MFStartup(MF_VERSION);
