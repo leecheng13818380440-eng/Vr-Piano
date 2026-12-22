@@ -1624,6 +1624,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   if(wcsstr(cmd,L"--desk-glove")){desk::mode.port.enabled=true;desk::mode.port.next();desk::mode.dual=false;desk::mode.take.enabled=false;}
   if(wcsstr(cmd,L"--desk-sim")){
    auto& m=desk::mode;m.port.enabled=true;m.dual=true;m.take.enabled=false;
+   if(wcsstr(cmd,L"--desk-secondary-first"))m.index=1;
    m.sim.select(m.port.gate,glove::Simulator::Normal);
   }
   if(wcsstr(cmd,L"--desk-trace"))desk::mode.startTrace();

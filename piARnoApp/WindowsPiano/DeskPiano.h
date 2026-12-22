@@ -172,7 +172,7 @@ struct Mode {
   auto t=clockMs();
   for(auto& obs:frames)if(obs.ms>accept&&t-obs.ms<180){
    take.observe(1,obs);
-   witness.update(obs,mirror,turn);
+   witness.update(obs,mirror,turn);traceIndex(witness,true);
    if(witness.ready&&engine.ready)pairGate.observe(witness,reverse);
    if(trace.is_open()){
     int valid=0;
@@ -215,6 +215,13 @@ struct Mode {
   trace<<"# F frame_ms age_ms visible ready sensitivity fusion exposure wb autoExp autoWB audioError fixed\n"
        <<"# T frame_ms finger(0..4L,5..9R) height_pct key armed pending down rejected_ms\n"
        <<"# ON/OFF dispatch_ms key mouse frame_ms"<<endl;
+ }
+ void traceIndex(Engine& e,bool aux){
+  if(!sim.enabled||!trace.is_open())return;
+  auto& palm=e.palms[aux&&reverse?0:1];
+  auto& f=palm.tips[1];
+  bool seen=e.visible&&palm.seen==e.now&&f.measured==e.now;
+  trace<<(aux?"R2S ":"R2P ")<<e.now<<' '<<e.ready<<' '<<seen<<' '<<(seen?f.x:-1)<<' '<<(seen?f.y:-1)<<' '<<(seen&&!aux?f.key:-1)<<' '<<reverse<<'\n';
  }
  void traceFrame(int64_t t){
   if(!trace.is_open())return;
@@ -387,13 +394,17 @@ struct Mode {
      engine.cancel();witness.cancel();pairGate.reset();
     }
     engine.confirm(mic.signal.tap,t);
-    play();traceFrame(t);
+    traceIndex(engine,false);play();traceFrame(t);
    }
    live.queue.clear();
   }
   if(sim.enabled){
    auto now=clockMs();
-   if(!pausedInput&&!background)sim.tick(port.gate,now,visionKey(now));
+   if(!pausedInput&&!background){
+    int key=visionKey(now);
+    sim.tick(port.gate,now,key);
+    if(trace.is_open())trace<<"SIM "<<now<<' '<<sim.pattern<<' '<<port.gate.level<<' '<<port.gate.threshold<<' '<<key<<' '<<port.gate.down<<' '<<port.gate.hits<<'\n';
+   }
   }else if(port.enabled)port.poll(clockMs(),visionKey(clockMs()));
   if(take.busy())take.tick(clockMs());
   if(camera.state==4||live.status==2)engine.cancel();
