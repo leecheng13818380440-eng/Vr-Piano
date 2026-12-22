@@ -49,4 +49,38 @@ struct Plane {
   return locate(float(t.x),(playerAbove?1-t.y:t.y)<depth);
  }
 };
+
+// Unit coordinates: one white-key width horizontally, full key depth vertically.
+struct IndexSelection {
+ int stable=-1,pending=-1;
+ int64_t stamp=-1;
+ double x=0,y=0;
+ void reset(){*this=IndexSelection{};}
+ void update(const Plane& plane,int64_t ms,double sx,double sy,int held){
+  if(stamp>=ms)return;
+  if(plane.hit(sx,sy)<0){reset();return;}
+  auto pos=Plane::Projection(plane).inverse({sx,sy});
+  double u=pos.x,v=plane.playerAbove?1-pos.y:pos.y;
+  if(stamp<0||ms-stamp>180){
+   reset();x=u;y=v;
+  }else{
+   double dt=(ms-stamp)*.001;
+   double speed=std::hypot(u-x,4*(v-y))/dt;
+   double fast=std::clamp((speed-1.)/9.,0.,1.);
+   double alpha=1-std::exp(-dt/(.055-.048*fast));
+   x+=alpha*(u-x);y+=alpha*(v-y);
+  }
+  stamp=ms;
+  if(held>=0){stable=held;pending=-1;return;}
+  auto key=[&](double a,double b){return locate(float(a),b<Plane::depth);};
+  int candidate=key(x,y);
+  if(stable<0){stable=plane.hit(sx,sy);return;}
+  // Require the raw and smoothed samples to agree beyond the boundary margin.
+  if(candidate==stable||candidate!=key(u,v)){pending=-1;return;}
+  for(double dx:{-.045,0.,.045})for(double dy:{-.018,0.,.018})
+   if(key(x+dx,y+dy)==stable){pending=-1;return;}
+  if(candidate==pending){stable=candidate;pending=-1;}
+  else pending=candidate;
+ }
+};
 }

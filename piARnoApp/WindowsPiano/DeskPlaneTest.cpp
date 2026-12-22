@@ -3,7 +3,31 @@
 #include <cassert>
 #include <iostream>
 using namespace desk;
-int main(){
+int main(int argc,char** argv){
+ Plane plane;
+ IndexSelection sel;
+ auto move=[&](int t,double x,double y,int held=-1){
+  auto pt=plane.keyPoint(Plane::Projection(plane),x,y);
+  sel.update(plane,t,pt.x,pt.y,held);
+  return sel.stable;
+ };
+ assert(move(0,1.1,.75)==2);
+ for(int i=1;i<=10;i++)assert(move(i*40,1.1,.585)==2);
+ assert(move(450,1.1,.2)==2&&move(450,1.1,.2)==2);
+ assert(move(500,1.1,.2)==1);
+ assert(move(550,6.5,.8,1)==1&&move(600,6.5,.8,1)==1);
+ assert(move(650,6.5,.8)==1&&move(700,6.5,.8)==white[6]);
+ assert(move(750,-1,.4)==-1);
+ assert(move(800,.5,.8)==0&&move(1050,1.1,.2)==1);
+ if(argc>1){
+  sel.reset();
+  int64_t t;double x,y;
+  while(std::cin>>t>>x>>y){
+   sel.update(plane,t,x,y,-1);
+   std::cout<<t<<" "<<plane.hit(x,y)<<" "<<sel.stable<<"\n";
+  }
+  return 0;
+ }
  Plane q;
  for(int round=0;round<3;round++){
   assert(q.valid());

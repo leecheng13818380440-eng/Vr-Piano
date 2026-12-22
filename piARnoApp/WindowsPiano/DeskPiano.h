@@ -119,11 +119,17 @@ struct Mode {
   }
   sim.held=true;
  }
- int visionKey(int64_t t)const{
+ IndexSelection selection;
+ int rawIndexKey(int64_t t)const{
   const auto& p=engine.palms[1];const auto& f=p.tips[1];
   if(editing||!engine.visible||background||pausedInput||camera.state!=2||live.status!=1||
      p.seen!=engine.now||t-engine.now>180||f.x<=0||f.x>=1||f.y<=0||f.y>=1)return -1;
   int note=plane.hit(f.x,f.y);return note<0?-1:engine.base+note;
+ }
+ int visionKey(int64_t t)const{
+  if(rawIndexKey(t)<0)return -1;
+  if(port.gate.down>=0)return port.gate.down;
+  return selection.stamp==engine.now&&selection.stable>=0?engine.base+selection.stable:-1;
  }
  void glovePanel(float y){
   using namespace studio;
@@ -214,6 +220,7 @@ struct Mode {
   auto t=clockMs();
   trace.open(root/"DeskHands"/("taps-"+to_string(t)+".log"));
   traceEnd=t+600000;
+  trace<<"# KEY frame_ms raw selected candidate held\n";
   trace<<"# F frame_ms age_ms visible ready sensitivity fusion exposure wb autoExp autoWB audioError fixed\n"
        <<"# T frame_ms finger(0..4L,5..9R) height_pct key armed pending down rejected_ms\n"
        <<"# ON/OFF dispatch_ms key mouse frame_ms"<<endl;
@@ -264,7 +271,7 @@ struct Mode {
    trace<<(next[k]?"ON ":"OFF ")<<clockMs()<<' '<<k<<' '<<(mouse==k)<<' '<<engine.now<<'\n';
  }
  void clear(){
-  handFrame={};
+  handFrame={};selection.reset();
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
   if(trace.is_open()){
@@ -415,6 +422,14 @@ struct Mode {
      engine.cancel();witness.cancel();pairGate.reset();
     }
     engine.confirm(mic.signal.tap,t);
+    if(port.enabled){
+     int raw=rawIndexKey(t);
+     auto& tip=engine.palms[1].tips[1];
+     if(raw<0)selection.reset();
+     else selection.update(plane,engine.now,tip.x,tip.y,port.gate.down<0?-1:port.gate.down-engine.base);
+     if(trace.is_open())trace<<"KEY "<<engine.now<<' '<<raw<<' '<<visionKey(t)<<' '
+       <<(selection.pending<0?-1:engine.base+selection.pending)<<' '<<port.gate.down<<'\n';
+    }
     traceIndex(engine,false);play();traceFrame(t);
    }
    live.queue.clear();
