@@ -46,6 +46,7 @@ def analyze(path: Path):
     rows = read_log(path)
     key_rows = []
     sound = []
+    space = []
     frame_age = []
     raw = []
     for row in rows:
@@ -58,6 +59,10 @@ def analyze(path: Path):
             values = ints(row, 1)
             if values:
                 sound.append((row[0], values[0], int(row[2]) if len(row) > 2 else -1))
+        elif row[0] == "SPACE" and len(row) >= 3:
+            values = ints(row, 2)
+            if values:
+                space.append((values[0], values[1]))
         elif row[0] == "F" and len(row) >= 3:
             values = ints(row, 2)
             if values:
@@ -84,6 +89,13 @@ def analyze(path: Path):
     on = sum(kind == "ON" for kind, *_ in sound)
     off = sum(kind == "OFF" for kind, *_ in sound)
     ages = [age for age in frame_age if age >= 0]
+    on_times = [time for kind, time, _ in sound if kind == "ON"]
+    space_down = [(time, key) for time, key in space if key >= 0]
+    matched = []
+    for time, key in space_down:
+        candidates = [t - time for t in on_times if 0 <= t - time <= 250]
+        if candidates:
+            matched.append(min(candidates))
     report = {
         "file": str(path),
         "key_frames": len(key_rows),
@@ -96,6 +108,11 @@ def analyze(path: Path):
         "sound_on": on,
         "sound_off": off,
         "sound_balance": on - off,
+        "space_down": len(space_down),
+        "space_without_on": max(0, len(space_down) - len(matched)),
+        "on_without_space": max(0, len(on_times) - len(matched)),
+        "space_to_on_ms_median": statistics.median(matched) if matched else None,
+        "space_to_on_ms_p95": statistics.quantiles(matched, n=20)[18] if len(matched) >= 20 else None,
         "frame_age_ms_median": statistics.median(ages) if ages else None,
         "frame_age_ms_p95": statistics.quantiles(ages, n=20)[18] if len(ages) >= 20 else None,
         "raw_key_counts": dict(Counter(original for _, original, *_ in key_rows if original >= 0)),
@@ -117,6 +134,8 @@ def main():
     print(f"选键帧: {report['key_frames']}，有效原始帧: {report['raw_key_frames']}，丢失: {report['lost_key_frames']}")
     print(f"滤波改变: {report['filtered_key_frames']}，黑白键短跳: {report['black_white_bounces']}")
     print(f"锁音变化: {report['held_note_changes']}，ON/OFF: {report['sound_on']}/{report['sound_off']}")
+    print(f"空格按下: {report['space_down']}，空格无起音: {report['space_without_on']}，无空格起音: {report['on_without_space']}")
+    print(f"空格到 ON 延迟中位数/P95: {report['space_to_on_ms_median']}/{report['space_to_on_ms_p95']} ms")
     print(f"帧龄中位数/P95: {report['frame_age_ms_median']}/{report['frame_age_ms_p95']} ms")
 
 

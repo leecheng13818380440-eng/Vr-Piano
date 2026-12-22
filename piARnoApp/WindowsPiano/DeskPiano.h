@@ -141,6 +141,7 @@ struct Mode {
   MessageBoxW(nullptr,text.c_str(),L"当前日志分析",MB_OK|MB_ICONINFORMATION);
  }
  IndexSelection selection;
+ int spaceKey=-1;
  int rawIndexKey(int64_t t)const{
   const auto& p=engine.palms[1];const auto& f=p.tips[1];
   if(editing||!engine.visible||background||pausedInput||camera.state!=2||live.status!=1||
@@ -281,8 +282,18 @@ struct Mode {
   auto next=pausedInput||background?Chord{}:(dual?pairGate.output:engine.chord);
   if(port.enabled){
    next.reset();
-   port.gate.check(clockMs(),visionKey(clockMs()));
-   if(port.gate.down>=0)next.set(port.gate.down);
+   int key=visionKey(clockMs());
+   if(sim.enabled&&sim.pattern==glove::Simulator::Manual){
+    if(sim.held&&key>=0)next.set(key);
+    int desired=sim.held?key:-1;
+    if(desired!=spaceKey){
+     if(trace.is_open())trace<<"SPACE "<<clockMs()<<' '<<desired<<' '<<engine.now<<'\n';
+     spaceKey=desired;
+    }
+   }else{
+    port.gate.check(clockMs(),key);
+    if(port.gate.down>=0)next.set(port.gate.down);
+   }
   }else if(mouse>=0)next.set(mouse);
   if(next==sent)return;
   if(mic.device&&(next&~sent).any())mic.signal.blockUntil=clockMs()+85;
@@ -301,6 +312,7 @@ struct Mode {
   }
   engine.lesson.restartStroke();
   mouse=-1;sent.reset();engine.cancel();witness.cancel();pairGate.reset();piano.silence();
+  spaceKey=-1;
   accept=clockMs();
   mic.signal.tap=-10000;
  }
