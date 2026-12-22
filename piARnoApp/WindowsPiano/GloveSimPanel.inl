@@ -17,9 +17,14 @@
     prev=cur;
    }
   }
+  if(manualMode()){
+   text(798,bottom-60,L"空格 "+to_wstring(pressId)+L" 次    "+(spaceStatus.empty()?L"选中琴键后按空格":spaceStatus),16,studio::white,0,575);
+  }else{
   text(798,bottom-60,L"行程 "+to_wstring(g.level)+L"%     触发 "+to_wstring(g.threshold)+L"%     松开 "+to_wstring(g.threshold-20)+L"%",15,studio::white,0);
   button(ThresholdDown,1250,bottom-56,58,L"−");button(ThresholdUp,1320,bottom-56,58,L"+");
+  }
   button(SimReset,798,bottom,146,L"重新模拟");
-  button(Report,1210,147,168,L"分析当前日志");
-  text(1153,bottom,sim.pattern==glove::Simulator::Air?L"可能误响":sim.pattern==glove::Simulator::Manual?L"空格按住":L"空格手动",15,0xffc364,0,116);
+  if(trace.is_open()&&trace)text(1199,bottom,L"记录中",14,green);
+  else button(RecordTrace,1140,bottom,124,trace.is_open()?L"写入失败":L"开始记录");
+
  }

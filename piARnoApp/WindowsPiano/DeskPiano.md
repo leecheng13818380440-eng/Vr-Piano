@@ -67,6 +67,16 @@ DeskPlaneTest 已覆盖三种投影、两种键向、两种显示方向和黑白
 
 用 --desk-sim --desk-trace 启动，KEY 字段依次为帧时间、原始音、选中音、候选音和锁定音，-1 表示无值。用 ON/OFF 核对软件发音。DeskPlaneTest.exe replay 从标准输入读毫秒、归一化 x 和 y，输出毫秒及滤波前后半音偏移。
 
-可用 \`python DeskLab/analyze_glove_log.py DeskHands/taps-*.log\` 自动生成统一统计。报告区分原始选键、滤波选键和 ON/OFF，黑白键短跳只表示轨迹候选异常，不能单独证明真人误触。加 \`--json report.json\` 可保存机器可读结果。
+在 WindowsPiano 下使用 `python DeskLab/analyze_glove_log.py 日志文件路径 --json report.json`。报告分别统计原始和稳定选键。无效选键、暂停和重置会断开轨迹。跨键色短跳只表示轨迹候选异常。
 
 验证通过边界、重复帧、锁音、抬起换键与超时测试。旧日志前 1965 帧回放中，跳到另一键色后两帧内且不足 110 ms 返回的次数从 72 降至 4。原始同键持续至少三帧的 171 段中，168 段末帧一致。该指标无法确定真实意图。下一步以手动空格测试快速切换、按住滑动和松开重按，检查延迟及误响。
+
+
+### 手动空格验证
+
+以 `PianoTable.exe --desk-sim --desk-secondary-first --desk-trace` 启动。保持前台，右食指选中黄键后短按三次，换黑键按两次，最后一次横移并松开。查看键盘上方的「分析当前日志」。每轮日志默认十分钟，结束后点「开始记录」另开一轮。仅记录程序窗口收到的空格，不监听其他应用。
+
+- `SPACE ms key frame_ms edge id reason us` 在窗口处理输入时记录。DOWN 锁存键位，UP 松开，CANCEL 表示重置、失焦或中止。长按自动重复忽略。无手、无有效键、帧过期和暂停等原因单列。无效按压即使移入琴区也不会补响。
+- 手动 `ON/OFF ms key mouse frame_ms id us reason` 在调用合成器后记录。按编号和音高配对，按住移出琴区或超时会提前 OFF。自动模式不计入空格统计。未结束按压和旧日志单列。
+- 延迟为同一单调时钟的输入处理至软件起音时间。应用显示微秒，Python 报告毫秒。该数值不含键盘硬件、窗口排队和音频缓冲。真实触桌时刻与扬声器延迟需要独立测量。
+- 回归用 `python DeskLab/test_space_log.py`。在 WindowsPiano 下以 build.cmd 的 MSVC 环境和 MIDI 对象编译 DeskLab/test_space.cpp，加入 /I.、相应上级相对路径，使用 /subsystem:console。执行 `test_space.exe D:\piARnoBuild`，再分析构建目录内的 space-test.log。该文件与真人日志分开。

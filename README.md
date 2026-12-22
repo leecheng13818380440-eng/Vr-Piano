@@ -2,6 +2,8 @@
 
 日常开发在 piARnoApp/ 中进行。这个目录包含上游提交 296ae80ffdf5f20e1a00daac063ec3fa0ed68d3c 和交接包最终修改。克隆后即可编辑。根目录的 source/、补丁和 history/ 是最初交接快照。旧 Unity 原型已停止开发。
 
+桌面琴模拟器的[空格与起音验证](piARnoApp/WindowsPiano/DeskPiano.md#手动空格验证)支持逐次对照输入、锁音、起音和释放。
+
 ## 开发路线
 
 | 阶段 | 开发内容与验收 |
