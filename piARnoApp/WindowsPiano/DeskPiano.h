@@ -101,7 +101,7 @@ struct Monitor {
  void end(){stop=true;if(output.joinable())output.join();}
  ~Monitor(){end();}
 };
-enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,PlaneFlip,ViewToggle,Skip};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,PlaneFlip,ViewToggle,Report,Skip};
 constexpr int KeyId=300;
 #include "DeskLab/DesktopTake.h"
 struct Mode {
@@ -118,6 +118,27 @@ struct Mode {
    sim.tick(port.gate,clockMs(),visionKey(clockMs()));
   }
   sim.held=true;
+ }
+ void report(){
+  namespace fs=std::filesystem;
+  fs::path best;fs::file_time_type stamp{};
+  fs::path dir=root/"DeskHands";
+  if(!fs::exists(dir)){MessageBoxW(nullptr,L"还没有日志。先用 --desk-trace 运行一次测试。",L"日志分析",MB_OK);return;}
+  for(auto& entry:fs::directory_iterator(dir)){
+   if(entry.path().extension()!=L".log"||entry.path().filename().wstring().rfind(L"taps-",0)!=0)continue;
+   auto t=fs::last_write_time(entry.path());if(best.empty()||t>stamp){best=entry.path();stamp=t;}
+  }
+  if(best.empty()){MessageBoxW(nullptr,L"还没有找到 taps-*.log。先用 --desk-trace 运行一次测试。",L"日志分析",MB_OK);return;}
+  ifstream in(best);string line;long long frames=0,raw=0,filtered=0,on=0,off=0;int ageSum=0,ageCount=0;
+  while(getline(in,line)){
+   istringstream s(line);string tag;s>>tag;
+   if(tag=="KEY"){long long t,r,selected,candidate,held;if(s>>t>>r>>selected>>candidate>>held){frames++;if(r>=0)raw++;if(r>=0&&selected>=0&&r!=selected)filtered++;}}
+   else if(tag=="ON")on++;else if(tag=="OFF")off++;
+   else if(tag=="F"){long long t,age;if(s>>t>>age&&age>=0){ageSum+=int(age);ageCount++;}}
+  }
+  wstring text=L"日志："+best.filename().wstring()+L"\n选键帧 "+to_wstring(frames)+L"  · 有效原始 "+to_wstring(raw)+L"\n滤波改变 "+to_wstring(filtered)+L"\n实际发音 ON/OFF "+to_wstring(on)+L"/"+to_wstring(off);
+  if(ageCount)text+=L"\n帧龄平均 "+to_wstring(ageSum/ageCount)+L" ms";
+  MessageBoxW(nullptr,text.c_str(),L"当前日志分析",MB_OK|MB_ICONINFORMATION);
  }
  IndexSelection selection;
  int rawIndexKey(int64_t t)const{
@@ -310,6 +331,7 @@ struct Mode {
   }
  }
  void command(int id){
+  if(id==Report){report();return;}
   if(port.enabled){
    auto& g=port.gate;
    if(id==ViewToggle){playerView=!playerView;return;}
