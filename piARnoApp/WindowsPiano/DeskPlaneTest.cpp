@@ -14,6 +14,10 @@ int main(){
    auto z=q.keyPoint(pr,x,y),t=pr.inverse(z);
    assert(std::abs(t.x-x)<1e-7&&std::abs(t.y-(flip?1-y:y))<1e-7);
    assert(q.hit(z.x,z.y)==expected);
+   for(bool player:{true,false}){
+    double sy=viewY(z.y,player);
+    assert(q.hit(z.x,viewY(sy,player))==expected);
+   }
   };
   for(int i=0;i<14;i++){
    check(i+.5,.2,white[i]);check(i+.5,.95,white[i]);

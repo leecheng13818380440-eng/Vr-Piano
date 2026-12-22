@@ -101,7 +101,7 @@ struct Monitor {
  void end(){stop=true;if(output.joinable())output.join();}
  ~Monitor(){end();}
 };
-enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,PlaneFlip,Skip};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,PlaneFlip,ViewToggle,Skip};
 constexpr int KeyId=300;
 #include "DeskLab/DesktopTake.h"
 struct Mode {
@@ -305,6 +305,7 @@ struct Mode {
  void command(int id){
   if(port.enabled){
    auto& g=port.gate;
+   if(id==ViewToggle){playerView=!playerView;return;}
    if(id==PlaneEdit&&camera.state==2){
     clear();loadPlane();savedPlane=plane;editing=true;tuningOpen=false;corner=-1;pwImage=0;return;
    }
@@ -447,7 +448,7 @@ struct Mode {
     glTexImage2D(GL_TEXTURE_2D,0,GL_RGB,camera.w,camera.h,0,0x80E1,GL_UNSIGNED_BYTE,camera.pixels.data());camera.dirty=false;
    }
   }
-  float u=mirror!=turn?1.f:0.f,v=turn?1.f:0.f;
+  float u=mirror!=turn?1.f:0.f,v=(turn!=(port.enabled&&playerView))?1.f:0.f;
   glEnable(GL_TEXTURE_2D);color(studio::white);
   glBegin(GL_QUADS);
   glTexCoord2f(u,v);glVertex2f(x,y);glTexCoord2f(1-u,v);glVertex2f(x+width,y);
@@ -471,7 +472,7 @@ struct Mode {
     auto& f=palm.tips[i];
     if(port.enabled){
      if(i!=1||s!=((reverse && &engine==&witness)?0:1)||f.x<=0||f.x>=1||f.y<=0||f.y>=1)continue;
-     float cx=x+f.x*width,cy=y+f.y*height;
+     float cx=x+f.x*width,cy=y+viewY(f.y,playerView)*height;
      Color ink=port.gate.down>=0?green:0xffbd46;
      box(cx-5,cy-5,10,10,5,ground);box(cx-3,cy-3,6,6,3,ink);
      float ly=cy<y+30?cy+18:cy-18;
@@ -639,7 +640,8 @@ struct Mode {
   if(!port.enabled)tab(Visual,378,31,104,L"纯视觉",!engine.fixed&&!engine.requireSound);
   if(!port.enabled&&!take.enabled)tab(Fusion,483,31,131,L"视觉＋声音",engine.requireSound);
   if(!port.enabled&&!take.enabled)tab(Fixed,615,31,108,L"固定十指",engine.fixed);
-  text(887,31,source,14,studio::muted,1,145);
+  if(port.enabled)button(ViewToggle,743,31,144,playerView?L"演奏者视角":L"相机视角",playerView);
+  else text(887,31,source,14,studio::muted,1,145);
   button(Switch,902,31,92,liveVideo&&camera.deviceCount>1?L"换摄像头":L"重连相机");
   button(Mirror,1003,31,86,L"左右镜像",mirror);
   button(Turn,1098,31,90,L"转 180°",turn);
@@ -655,7 +657,7 @@ struct Mode {
   if(tuningOpen&&tuneAux&&dual)preview(34,videoTop,pw,videoHeight,second,witness);
   else if(sim.enabled&&!tuningOpen){
    bool linked=second.state==2;
-   float w=linked?354.f:720.f;
+   float w=720.f;
    auto feed=[&](float x,Camera& cam,Engine& e,Live& tracker,bool aux){
     int hand=aux&&reverse?0:1;
     auto& palm=e.palms[hand];
@@ -666,7 +668,14 @@ struct Mode {
     text(x,79+ph-18,tracker.status==2?L"手部模型异常":seen?L"右食指已跟踪":L"等待右食指",14,seen?green:0xffc364,0);
    };
    feed(34,camera,engine,live,false);
-   if(linked)feed(400,second,witness,side,true);
+   if(linked){
+    // Keep the auxiliary feed below the projected keys in player view.
+    float h=min(92.f,(ph-76)*.29f),aw=h*1.60f;
+    float ax=750-aw,ay=playerView?79+ph-42-h:121;
+    box(ax-2,ay-2,aw+4,h+4,6,ground);
+    preview(ax,ay,aw,h,second,witness);
+    text(754,79+ph-18,L"副摄  ·  "+second.deviceName+L"   "+to_wstring(side.fps.load())+L" FPS",14,studio::muted,1,390);
+   }
    else text(754,79+ph-18,L"等待第二台外接相机 · 每 4 秒重试",15,0xffc364,1);
   }
   else preview(34,videoTop,pw,videoHeight,camera,engine);

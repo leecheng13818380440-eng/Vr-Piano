@@ -2,6 +2,8 @@
 #include <cmath>
 #include <array>
 namespace desk {
+// Vertical reflection is its own inverse. Calibration stays in tracker coordinates.
+inline double viewY(double y,bool player){return player?1-y:y;}
 struct Plane {
  struct XY { double x,y; };
  std::array<XY,4> p{{{.14,.595},{.82,.815},{.765,.988},{.025,.791}}};

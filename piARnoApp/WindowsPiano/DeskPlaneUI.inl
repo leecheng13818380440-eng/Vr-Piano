@@ -1,3 +1,4 @@
+ bool playerView=true;
  Observation handFrame{};
  // Paint the camera texture back through a landmark-based hand silhouette.
  void restoreHands(float x,float y,float w,float h){
@@ -6,7 +7,7 @@
   auto vertex=[&](float sx,float sy){
    float u=std::clamp(sx/w,0.f,1.f),v=std::clamp(sy/h,0.f,1.f);
    glTexCoord2f(u,v);
-   glVertex2f(x+w*(mirror!=turn?1-u:u),y+h*(turn?1-v:v));
+   glVertex2f(x+w*(mirror!=turn?1-u:u),y+h*viewY(turn?1-v:v,playerView));
   };
   for(int i=0;i<handFrame.count;i++){
    auto& hand=handFrame.hands[i];
@@ -58,6 +59,7 @@
   using namespace studio;
   if(!editing||pwImage<=0||phImage<=0)return false;
   float x=GET_X_LPARAM(lp)/unit-(W-1440)*.5f-px,y=GET_Y_LPARAM(lp)/unit-py;
+  if(playerView)y=phImage-y;
   if(start){
    corner=-1;
    double best=23;
@@ -78,7 +80,7 @@
   Plane::Projection pr(plane);
   int hover=visionKey(clockMs());
   auto vertex=[&](double u,double v){
-   auto a=plane.keyPoint(pr,u,v);glVertex2f(x+w*a.x,y+h*a.y);
+   auto a=plane.keyPoint(pr,u,v);glVertex2f(x+w*a.x,y+h*viewY(a.y,playerView));
   };
   auto tile=[&](int note,double l,double r,double bottom,bool black){
    int k=engine.base+note;
@@ -91,13 +93,13 @@
    color(black?0x233348:0xffefda,editing?.85f:.52f);quad(GL_LINE_LOOP);
    if(editing&&w>525){
     auto a=plane.keyPoint(pr,(l+r)*.5,black?.31:.79);
-    text(x+w*a.x,y+h*a.y,wide(pitch(k)),13,black?studio::white:ground);
+    text(x+w*a.x,y+h*viewY(a.y,playerView),wide(pitch(k)),13,black?studio::white:ground);
    }
   };
   for(int i=0;i<14;i++)tile(desk::white[i],i,i+1,1,false);
   for(int i=1;i<14;i++)if(hasBlack(i))tile(desk::white[i]-1,i-Plane::half,i+Plane::half,Plane::depth,true);
   if(editing)for(auto a:plane.p){
-   float cx=x+w*a.x,cy=y+h*a.y;
+   float cx=x+w*a.x,cy=y+h*viewY(a.y,playerView);
    box(cx-11,cy-11,22,22,11,ground);box(cx-8,cy-8,16,16,8,green);
   }
  }
