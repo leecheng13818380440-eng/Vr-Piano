@@ -132,7 +132,12 @@ def vision_report(rows):
     if not any(row[0] in {"VISION", "LIFT"} for row in rows):
         return None
     r = space_report(rows, source="VISION")
+    contacts = [fields for row in rows if row[0] == "CONTACT" and (fields := ints(row, 4))]
+    pairs = [abs(t - side) for t, _, side, paired in contacts if paired and side >= 0]
     return {
+        "contacts": len(contacts), "side_confirmed": len(pairs),
+        "side_gap_ms_median": statistics.median(pairs) if pairs else None,
+        "primary_only": sum(not paired for _, _, _, paired in contacts),
         "down": r["space_down"], "matched": r["space_matched"],
         "missing_on": r["space_without_on"], "extra_on": r["on_without_space"],
         "pending": r["space_pending"], "missing_off": r["manual_off_missing"],
@@ -274,6 +279,10 @@ def main():
     if report["vision"]:
         v = report["vision"]
         print(f"视觉敲击 {v['down']}，匹配起音 {v['matched']}，缺起音 {v['missing_on']}，缺停音 {v['missing_off']}")
+        if v["contacts"]:
+            print(f"副摄佐证 {v['side_confirmed']}，主摄独立 {v['primary_only']}")
+            if v["side_confirmed"]:
+                print(f"两路证据帧时间差中位数 {v['side_gap_ms_median']} ms")
         if v["matched"]:
             print(f"触发帧到软件 ON 中位数/P95 {v['frame_to_on_ms_median']:.2f}/{v['frame_to_on_ms_p95']:.2f} ms")
         print("视觉事件不能单独确认物理触桌时刻或未识别的敲击。")

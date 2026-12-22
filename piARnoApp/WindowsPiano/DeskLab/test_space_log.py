@@ -65,6 +65,14 @@ OFF 109 61 0 91 2 109007 RELEASE
         self.assertEqual((b["matched"], b["extra_on"], b["frame_to_on_ms_median"]), (1, 0, 33.1))
         self.assertEqual(guided_report(rows)["source"], "VISION")
 
+    def test_contact_evidence(self):
+        rows = [line.split() for line in ("LIFT 100", "CONTACT 100 60 75 1 4.1",
+                                          "CONTACT 200 61 -1 0 3", "CONTACT 201")]
+        r = vision_report(rows)
+        self.assertEqual((r["contacts"], r["side_confirmed"], r["primary_only"]), (2, 1, 1))
+        self.assertEqual(r["side_gap_ms_median"], 25)
+        self.assertEqual(vision_report([["LIFT", "0"]])["contacts"], 0)
+
     def test_guided_progress(self):
         self.assertIsNone(guided_report([["SPACE"]]))
         rows = [s.split() for s in ("TEST_BEGIN 1 1 1 1 0", "TEST_TRIAL 1 4 2 61 60 60 50 1 0 0 0 0",

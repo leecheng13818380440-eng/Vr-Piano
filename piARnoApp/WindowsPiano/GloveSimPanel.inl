@@ -17,7 +17,9 @@
     float lift=std::clamp(tap.level,0.f,1.f);
     if(lift>0)box(798,266,580*lift,8,4,green);
    }
-   text(798,bottom-57,L"直接敲桌发声，抬起停音    ·    开始引导测试会自动记录",15,muted,0,580);
+   bool paired=clockMs()-pairedAt<1200;
+   text(798,bottom-57,paired?L"本次敲击有副摄动作佐证":sideReturn.count>=3?
+        L"副摄辅助中    ·    主摄选键，敲桌发声":L"主摄独立识别    ·    敲桌发声，抬起停音",15,paired?green:muted,0,580);
    button(SimReset,798,bottom,146,L"重新学触桌");
   }else{
   for(int i=0;i<7;i++)button(SimFirst+i,798+148*(i%4),189+40*(i/4),138,names[i],sim.pattern==i);

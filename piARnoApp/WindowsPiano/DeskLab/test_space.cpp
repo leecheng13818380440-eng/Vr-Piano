@@ -181,15 +181,31 @@ int wmain(int argc,wchar_t** argv){
  cameraFrame(-.04f);cameraFrame(0);assert(!m.pressId);
  cameraFrame(-.04f);cameraFrame(-.04f);
  assert(m.tap.stroke.armed&&m.tap.state==desk::IndexTap::Ready);
- cameraFrame(0);assert(m.sent[60]&&m.sim.held&&m.pressId==1);
+ // A slow, separately timestamped side view corroborates a marginal
+ // landing. It may not generate a note or choose the primary pitch.
+ m.dual=true;m.second.state=2;m.side.status=1;
+ auto aux=obs;
+ auto sideFrame=[&](int64_t time,float z){
+  aux.ms=time;aux.hands[0].p[8].z=z;
+  aux.hands[0].p[8].x=.20f;
+  m.witness.update(aux,false,false);m.observeSideTap(time);
+ };
+ auto now=desk::clockMs();
+ sideFrame(now-240,0);sideFrame(now-120,-.035f);sideFrame(now,0);
+ assert(m.sideReturn.fresh(now)&&m.sent.none());
+ cameraFrame(-.015f);assert(m.sent[60]&&m.sim.held&&m.pressId==1);
+ assert(m.lastPaired&&m.sideReturn.evidence<0);
+ m.dual=false;m.second.state=0;m.side.status=0;
  cameraFrame(0);cameraFrame(0);assert(m.pressId==1);
  cameraFrame(-.04f);assert(!m.sim.held&&m.sent.none()&&g.correct[0]==1);
- cameraFrame(-.04f);cameraFrame(0);assert(m.sent[60]);
+ cameraFrame(-.04f);cameraFrame(0);assert(m.sent[60]&&!m.lastPaired);
  obs.count=0;cameraFrame(0);assert(m.sent.none()&&!m.sim.held&&g.cancelled==1&&g.step==1);
  obs.count=1;cameraFrame(0);cameraFrame(0);assert(m.pressId==2);
  click(desk::TestStop);
  ifstream visionFile(m.tracePath);string vision((istreambuf_iterator<char>(visionFile)),{});
  assert(vision.find("\nSPACE ")==string::npos&&vision.find("\nVISION ")!=string::npos);
+ assert(vision.find("\nSIDEPOSE ")!=string::npos&&vision.find("\nCONTACT ")!=string::npos);
+ puts("PASS synchronized side support, single consumption, primary pitch and camera fallback");
  // Translate all landmarks together to each projected target. Only the
  // index moves in depth. The camera alone must advance all 23 trials.
  click(desk::TestStart);assert(m.cameraTap());

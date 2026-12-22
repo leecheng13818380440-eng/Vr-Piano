@@ -110,6 +110,9 @@ constexpr int KeyId=300;
 struct Mode {
  DeskGuide guide;
  IndexTap tap;
+ SideReturn sideReturn;
+ bool lastPaired=false;
+ int64_t pairedAt=-10000;
  #include "DeskGuideUI.inl"
  DesktopTake take;
  glove::Port port;
@@ -129,10 +132,10 @@ struct Mode {
  bool directMode()const{return cameraTap()||(sim.enabled&&sim.pattern==glove::Simulator::Manual);}
  wstring tapHint()const{
   if(background||pausedInput)return L"已暂停";
-  if(sim.held)return L"已触发 · 抬起食指停音";
+  if(sim.held)return lastPaired?L"副摄佐证 · 抬指停音":L"已触发 · 抬起食指停音";
   if(tap.state==IndexTap::Rest)return L"食指放在琴键上，贴桌静止半秒";
   if(tap.stroke.armed)return L"已抬起 · 敲桌发声";
-  if(tap.state==IndexTap::Learn)return L"只抬起食指，稍停再敲桌";
+  if(tap.state==IndexTap::Learn)return L"在同一键上抬指，再落回桌面";
   return L"抬起食指再敲桌";
  }
  void triggerEvent(const char* edge,const char* why,int64_t us){
@@ -204,7 +207,7 @@ struct Mode {
   if(best.empty()){MessageBoxW(host,L"请点「开始记录」后再试弹。",L"日志分析",MB_OK);return;}
   ifstream in(best);
   if(!in){MessageBoxW(host,L"无法读取本轮日志。",L"日志分析",MB_OK);return;}
-  int visual=0,downs=0,invalid=0,misses=0,extra=0,manualOff=0;
+  int paired=0,contacts=0,visual=0,downs=0,invalid=0,misses=0,extra=0,manualOff=0;
   unsigned current=0;
   int target=-1;
   int64_t startedUs=0;
@@ -213,6 +216,10 @@ struct Mode {
   while(getline(in,line)){
    istringstream s(line);string tag;s>>tag;
    if(tag=="KEY"){long long t,r,selected,candidate,held;if(s>>t>>r>>selected>>candidate>>held){frames++;if(r>=0)raw++;if(r>=0&&selected>=0&&r!=selected)filtered++;}}
+   else if(tag=="CONTACT"){
+    int64_t t,secondary;int key,match;
+    if(s>>t>>key>>secondary>>match){++contacts;paired+=match;}
+   }
    else if(tag=="SPACE"||tag=="VISION"){
     int64_t t,frame,us;int key;unsigned id;string edge,why;
     if(s>>t>>key>>frame>>edge>>id>>why>>us){
@@ -236,6 +243,7 @@ struct Mode {
   }
   wstring text=L"日志："+best.filename().wstring()+L"\n选键帧 "+to_wstring(frames)+L"  · 有效原始 "+to_wstring(raw)+L"\n滤波改变 "+to_wstring(filtered)+L"\n软件指令 ON/OFF "+to_wstring(on)+L"/"+to_wstring(off);
   if(guide.visible())text+=L"\n包含跟踪和中断时的按键，评分以测试结果页为准。";
+  if(contacts)text+=L"\n副摄佐证 "+to_wstring(paired)+L"  ·  主摄独立 "+to_wstring(contacts-paired);
   if(ageCount)text+=L"\n帧龄平均 "+to_wstring(ageSum/ageCount)+L" ms";
   if(downs){
    text+=L"\n视觉 "+to_wstring(visual)+L"  ·  空格 "+to_wstring(downs-visual)+L"  ·  无有效键 "+to_wstring(invalid)+L"  ·  匹配起音 "+to_wstring(delays.size())+L"  ·  停音 "+to_wstring(manualOff);
@@ -253,7 +261,11 @@ struct Mode {
  bool followSingle=true;
  int lastSlot=-1;
  int indexSlot(const Engine& source)const{
-  if(&source==&witness)return reverse?0:1;
+  if(&source==&witness){
+   if(cameraTap()&&followSingle&&source.visible==1)
+    return source.palms[0].seen==source.now?0:1;
+   return reverse?0:1;
+  }
   if(sim.enabled&&followSingle&&source.visible==1&&source.palms[0].seen==source.now
      &&source.palms[1].seen!=source.now)return 0;
   return 1;
@@ -325,7 +337,22 @@ struct Mode {
  bool dual=false,reverse=false,started=false;
  int64_t retrySide=0;
  void stopSide(){
-  side.end();second.shutdown();started=false;retrySide=0;
+  sideReturn.reset();side.end();second.shutdown();started=false;retrySide=0;
+ }
+ void observeSideTap(int64_t ms){
+  int id=indexSlot(witness);
+  const auto& p=witness.palms[id];
+  auto tip=p.tips[1];
+  // One unambiguous index in both views. Never infer identity from a
+  // mirrored left/right label across different camera positions.
+  if(witness.visible!=1||p.seen!=ms||tip.x<=0||tip.x>=1||tip.y<=0||tip.y>=1)
+   sideReturn.reset();
+  else{
+   if(p.reacquired)sideReturn.reset();
+   sideReturn.observe(p.indexPose,id,ms);
+   if(trace.is_open())trace<<"SIDEPOSE "<<ms<<' '<<id<<' '<<p.indexPose.y<<' '
+     <<p.indexPose.z<<' '<<sideReturn.evidence<<'\n';
+  }
  }
  void pollSide(){
   if(!dual)return;
@@ -345,6 +372,7 @@ struct Mode {
   for(auto& obs:frames)if(obs.ms>accept&&t-obs.ms<180){
    take.observe(1,obs);
    witness.update(obs,mirror,turn);traceIndex(witness,true);
+   if(cameraTap())observeSideTap(obs.ms);
    if(witness.ready&&engine.ready)pairGate.observe(witness,reverse);
    if(trace.is_open()){
     int valid=0;
@@ -394,6 +422,7 @@ struct Mode {
   pressId=0;spaceStatus.clear();
   trace<<"# SPACE ms key frame_ms edge id reason us\n# Manual ON/OFF append id us reason\n";
   trace<<"# VISION frame_ms key frame_ms edge id reason frame_us\n# LIFT frame_ms y z phase level armed held threshold\n";
+  trace<<"# SIDEPOSE frame_ms slot y z return_ms\n# CONTACT frame_ms key secondary_ms paired return_speed\n";
   traceEnd=clockMs()+600000;
   trace<<"# INDEX frame_ms hands slot single_follow state\n";
   trace<<"# KEY frame_ms raw selected candidate held\n";
@@ -431,7 +460,7 @@ struct Mode {
   if(take.enabled||engine.lesson.active())return;
   if(directMode()){
    if(port.gate.down>=0&&rawIndexKey(clockMs())<0){
-    if(cameraTap()){finishTrigger("CANCEL",clockUs());tap.interrupt();}
+    if(cameraTap()){finishTrigger("CANCEL",clockUs());tap.interrupt();sideReturn.reset();}
     else triggerOutput(-1,"TRACK_LOST");
    }
    return;
@@ -456,7 +485,7 @@ struct Mode {
  void clear(){
   if(guide.running())guide.suspend();
   finishTrigger("CANCEL",clockUs());
-  handFrame={};selection.reset();lastSlot=-1;tap.reset();
+  handFrame={};selection.reset();lastSlot=-1;tap.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
   if(trace.is_open()){
@@ -605,14 +634,22 @@ struct Mode {
   // the lift but never fire without a current in-plane contact.
   if((reason!="OK"&&reason!="OUTSIDE")||palm.reacquired||
      (tap.last>=0&&ms-tap.last>180)||clockMs()-ms>180){
-   finishTrigger("CANCEL",clockUs());tap.interrupt();return;
+   finishTrigger("CANCEL",clockUs());tap.interrupt();sideReturn.reset();return;
   }
   if(ms<=tap.last)return;
   // At landing the smoothed key can still refer to the raised finger.
   int contact=selection.pending>=0&&raw==engine.base+selection.pending?raw:selected;
-  tap.sample(palm.indexPose,contact,ms);
+  bool matched=dual&&second.state==2&&side.status==1&&engine.visible==1&&
+   witness.visible==1&&sideReturn.fresh(ms);
+  tap.sample(palm.indexPose,contact,ms,matched);
   if(trace.is_open())trace<<"LIFT "<<ms<<' '<<palm.indexPose.y<<' '<<palm.indexPose.z<<' '
     <<int(tap.state)<<' '<<tap.level<<' '<<tap.stroke.armed<<' '<<tap.down()<<' '<<tap.threshold<<'\n';
+  if(tap.down()&&!sim.held){
+   lastPaired=tap.paired;pairedAt=tap.paired?clockMs():-10000;
+   if(trace.is_open())trace<<"CONTACT "<<ms<<' '<<tap.stroke.down<<' '
+     <<(tap.paired?sideReturn.evidence:-1)<<' '<<tap.paired<<' '<<tap.speed<<'\n';
+   sideReturn.evidence=-1;
+  }
   if(tap.down()!=sim.held)trigger(tap.down(),ms*1000);
  }
  void updateIndex(int64_t t){
@@ -621,7 +658,7 @@ struct Mode {
   if(changed){
    // Never transfer an active press or the previous filter to another slot.
    selection.reset();
-   if(cameraTap()){finishTrigger("CANCEL",clockUs());tap.reset();}
+   if(cameraTap()){finishTrigger("CANCEL",clockUs());tap.reset();sideReturn.reset();}
    else if(directMode())triggerOutput(-1,"HAND_CHANGED");
    else port.gate.silence();
   }
