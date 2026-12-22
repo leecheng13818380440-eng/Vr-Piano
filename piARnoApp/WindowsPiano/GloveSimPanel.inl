@@ -20,5 +20,5 @@
   text(798,bottom-60,L"行程 "+to_wstring(g.level)+L"%     触发 "+to_wstring(g.threshold)+L"%     松开 "+to_wstring(g.threshold-20)+L"%",15,studio::white,0);
   button(ThresholdDown,1250,bottom-56,58,L"−");button(ThresholdUp,1320,bottom-56,58,L"+");
   button(SimReset,798,bottom,146,L"重新模拟");
-  text(1270,bottom+62,sim.pattern==glove::Simulator::Air?L"悬空弯指也可能误响":sim.pattern==glove::Simulator::Manual?L"按住空格发声，松开停音":L"自动循环 · 空格切换手动",15,0xffc364,.5f,270);
+  text(1153,bottom,sim.pattern==glove::Simulator::Air?L"可能误响":sim.pattern==glove::Simulator::Manual?L"空格按住":L"空格手动",15,0xffc364,0,116);
  }

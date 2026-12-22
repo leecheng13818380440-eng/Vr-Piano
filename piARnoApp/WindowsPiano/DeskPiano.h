@@ -440,7 +440,7 @@ struct Mode {
     float xx=x+std::clamp(f.x,0.f,1.f)*width,yy=y+std::clamp(f.y,0.f,1.f)*height;
     Color tone=f.down>=0&&(!dual||sent[f.down])?green:((s^(reverse && &engine==&witness))?0x74cdfc:0xff99bb);
     if(engine.lesson.active())tone=engine.lesson.target()==s*5+i?0xffc364:0x8195ab;
-    if(port.enabled)tone=(s==1&&i==1)?(port.gate.down>=0?green:0xffc364):0x7890aa;
+    if(port.enabled)tone=(s==((reverse && &engine==&witness)?0:1)&&i==1)?(port.gate.down>=0?green:0xffc364):0x7890aa;
     float r=f.down>=0?15.f:12.f;
     yy=std::clamp(yy,y+r+9,y+height-r-2);
     box(xx-r-2,yy-r-2,2*r+4,2*r+4,r+2,ground);
@@ -580,9 +580,10 @@ struct Mode {
   bool liveVideo=camera.state==2;
   wstring source=liveVideo?camera.deviceName:L"相机";
   box(374,11,353,40,10,0x101f32);
-  if(dual&&take.enabled)button(TuneAux,495,31,109,L"调副摄",tuningOpen&&tuneAux);
-  if(port.enabled)text(550,31,sim.enabled?L"模拟行程  +  相机选键":L"手套触发  +  视觉定位",17,green);
-  else tab(Visual,378,31,104,L"纯视觉",!engine.fixed&&!engine.requireSound);
+  if(sim.enabled)button(TuneAux,490,31,125,L"调副摄",tuningOpen&&tuneAux);
+  else if(dual&&take.enabled)button(TuneAux,495,31,109,L"调副摄",tuningOpen&&tuneAux);
+  if(port.enabled&&!sim.enabled)text(550,31,sim.enabled?L"模拟行程  +  相机选键":L"手套触发  +  视觉定位",17,green);
+  else if(!sim.enabled)tab(Visual,378,31,104,L"纯视觉",!engine.fixed&&!engine.requireSound);
   if(!port.enabled&&!take.enabled)tab(Fusion,483,31,131,L"视觉＋声音",engine.requireSound);
   if(!port.enabled&&!take.enabled)tab(Fixed,615,31,108,L"固定十指",engine.fixed);
   text(887,31,source,14,studio::muted,1,145);
@@ -592,13 +593,29 @@ struct Mode {
   button(Back,1254,31,152,L"返回练习室   Esc",true);
   float kh=std::clamp(H*.255f,158.f,245.f),ky=H-kh-28,ph=ky-147;
   float pw=(debug||tuningOpen)?720.f:898.f;
-  bool split=dual&&!tuningOpen;
+  bool split=dual&&!tuningOpen&&!sim.enabled;
   if(split)pw=677;
   // Fit both full frames between the camera headers and the controls.
   const float videoTop=split?120.f:79.f;
   const float videoBottom=79+ph-(split?59.f:0.f);
   const float videoHeight=videoBottom-videoTop;
   if(tuningOpen&&tuneAux&&dual)preview(34,videoTop,pw,videoHeight,second,witness);
+  else if(sim.enabled&&!tuningOpen){
+   bool linked=second.state==2;
+   float w=linked?354.f:720.f;
+   auto feed=[&](float x,Camera& cam,Engine& e,Live& tracker,bool aux){
+    int hand=aux&&reverse?0:1;
+    auto& palm=e.palms[hand];
+    bool seen=tracker.status==1&&e.visible&&palm.seen==e.now&&palm.tips[1].measured==e.now&&clockMs()-e.now<180;
+    text(x,95,(aux?L"副摄  ·  ":L"主摄  ·  ")+cam.deviceName,15,studio::white,0,w-86);
+    text(x+w,95,to_wstring(tracker.fps.load())+L" FPS",14,green,1);
+    preview(x,117,w,ph-76,cam,e);
+    text(x,79+ph-18,tracker.status==2?L"手部模型异常":seen?L"右食指已跟踪":L"等待右食指",14,seen?green:0xffc364,0);
+   };
+   feed(34,camera,engine,live,false);
+   if(linked)feed(400,second,witness,side,true);
+   else text(754,79+ph-18,L"等待第二台外接相机 · 每 4 秒重试",15,0xffc364,1);
+  }
   else preview(34,videoTop,pw,videoHeight,camera,engine);
   float mid=videoTop+videoHeight/2;
   if(!liveVideo)text(34+pw/2,mid,camera.state==4?L"相机未就绪，请检查占用和相机权限":L"正在打开摄像头…",19,studio::muted);
@@ -654,7 +671,7 @@ struct Mode {
   button(Pause,1279,cy,103,pausedInput?L"恢复感应":L"暂停感应",pausedInput);
   float line=ky-33;
   if(!port.enabled)button(Dual,1052,line,146,dual?L"双摄 · 开":L"双摄 · 关",dual);
-  if(dual)button(FlipSide,1210,line,196,reverse?L"副摄左右已交换":L"交换副摄左右手",reverse);
+  if(dual&&(!sim.enabled||second.state==2))button(FlipSide,1210,line,196,reverse?L"副摄左右已交换":L"交换副摄左右手",reverse);
   if(!port.enabled&&!dual)button(Debug,34,line,128,debug&&!tuningOpen?L"收起调试":L"调试面板",debug&&!tuningOpen);
   button(Lower,176,line,39,L"−");button(Higher,327,line,39,L"+");
   text(271,line,wide(pitch(engine.base))+L" – "+wide(pitch(engine.base+23)),15);
@@ -682,7 +699,8 @@ struct Mode {
    if(notes.empty())notes=count?L"已校准 "+to_wstring(count)+L" 指 · 请试弹":L"等待触键";
    text(772,line,notes,17,green,.5f,523);
   }
-  if(dual)text(98,line,L"双视角",16,green);
+  if(sim.enabled)text(98,line,second.state==2?L"双摄在线":L"单摄在线",15,green);
+  else if(dual)text(98,line,L"双视角",16,green);
   else text(1406,line,engine.fixed?L"五指位  ·  左右手各五个白键":L"双八度  ·  14 个白键  /  10 个黑键",14,studio::muted,1,196);
   if(take.enabled)take.draw(ky,kh);else keyboard(ky,kh);
   for(auto& b:buttons)b.x+=dx;
