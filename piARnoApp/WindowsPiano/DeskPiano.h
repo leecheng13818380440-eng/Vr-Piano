@@ -1,4 +1,5 @@
 #pragma once
+#include "GlovePort.h"
 #include "DeskPair.h"
 #include "DeskMic.h"
 #include <deque>
@@ -98,11 +99,41 @@ struct Monitor {
  void end(){stop=true;if(output.joinable())output.join();}
  ~Monitor(){end();}
 };
-enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,Skip};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,Skip};
 constexpr int KeyId=300;
 #include "DeskLab/DesktopTake.h"
 struct Mode {
  DesktopTake take;
+ glove::Port port;
+ int visionKey(int64_t t)const{
+  const auto& p=engine.palms[1];const auto& f=p.tips[1];
+  if(!engine.ready||background||pausedInput||camera.state!=2||live.status!=1||
+     p.seen!=engine.now||f.measured!=engine.now||t-engine.now>180)return -1;
+  return f.key;
+ }
+ void glovePanel(float y){
+  using namespace studio;
+  auto& g=port.gate;auto now=clockMs();int key=visionKey(now);
+  text(798,106,L"右手食指  /  R2",19,studio::white,0);
+  text(1380,106,g.valid?L"数据正常":port.status,15,g.valid?green:0xffc364,1,360);
+  button(PortNext,798,149,166,port.number?L"切换 · COM"+to_wstring(port.number):L"扫描串口");
+  button(PortToggle,975,149,120,port.open()?L"断开":L"连接",false,!port.open());
+  button(UpMark,1110,149,125,L"① 抬起",g.up>=0);
+  button(TouchMark,1246,149,132,L"② 触桌",g.ready());
+  wstring msg=!port.open()?L"选择 ESP32 的 COM 口后连接":!g.valid?L"等待有效数据 · 115200 / 8N1":
+    g.calibration?wstring(g.calibration==1?L"保持食指抬起":L"保持食指轻触桌面")+L"  "+to_wstring(max<int64_t>(0,g.deadline-now)/100+1)+L" × 0.1 秒":
+    !g.message.empty()?g.message:L"点击抬起，2 秒后自动取样";
+  text(798,193,msg,16,green,0,400);
+  text(1380,193,g.valid?L"原值 "+to_wstring(g.prev.raw):L"—",15,muted,1);
+  float bar=231;
+  box(798,bar,580,10,4,0x30445b);
+  if(g.valid&&g.ready()&&g.level)box(798,bar,g.level*5.8f,10,4,green);
+  for(int a:{g.threshold-20,g.threshold})box(798+5.8f*a,bar-5,2,20,1,0xffc364);
+  text(798,267,L"行程 "+(g.valid&&g.ready()?to_wstring(g.level)+L"%":wstring(L"—"))+L"    触发 "+to_wstring(g.threshold)+L"%   松开 "+to_wstring(g.threshold-20)+L"%",15,studio::white,0);
+  button(ThresholdDown,1250,270,58,L"−");button(ThresholdUp,1320,270,58,L"+");
+  if(y>351)text(798,309,L"有效按下 "+to_wstring(g.hits)+L" 次      数据异常 "+to_wstring(g.errors)+L" 次",15,muted,0);
+ }
+
  Camera second;
  Live live,side;
  Engine witness;
@@ -199,7 +230,11 @@ struct Mode {
    else pairGate.output.reset();
   }
   auto next=pausedInput||background?Chord{}:(dual?pairGate.output:engine.chord);
-  if(mouse>=0)next.set(mouse);
+  if(port.enabled){
+   next.reset();
+   port.gate.check(clockMs(),visionKey(clockMs()));
+   if(port.gate.down>=0)next.set(port.gate.down);
+  }else if(mouse>=0)next.set(mouse);
   if(next==sent)return;
   if(mic.device&&(next&~sent).any())mic.signal.blockUntil=clockMs()+85;
   auto changed=sent^next;
@@ -208,6 +243,7 @@ struct Mode {
    trace<<(next[k]?"ON ":"OFF ")<<clockMs()<<' '<<k<<' '<<(mouse==k)<<' '<<engine.now<<'\n';
  }
  void clear(){
+  if(port.enabled)port.flush();
   if(trace.is_open()){
    for(int k=0;k<128;k++)if(sent[k])trace<<"OFF "<<clockMs()<<' '<<k<<" 0 "<<engine.now<<'\n';
    trace<<"RESET "<<clockMs()<<endl;
@@ -231,6 +267,7 @@ struct Mode {
  }
  void leave(bool restore=true){
   if(!active)return;
+  port.close();port.enabled=false;
   take.cancel(L"");take.enabled=false;
   clear();mic.close();stopSide();live.end();camera.shutdown();monitor.end();active=false;
   engine.fixed=engine.requireSound=false;
@@ -243,6 +280,20 @@ struct Mode {
   }
  }
  void command(int id){
+  if(port.enabled){
+   auto& g=port.gate;
+   switch(id){
+    case PortNext:clear();port.next();return;
+    case PortToggle:clear();port.connect();return;
+    case UpMark:case TouchMark:
+     if(g.valid&&(id==UpMark||g.up>=0))g.mark(id==UpMark?1:2,clockMs());
+     else if(g.valid)g.message=L"请先标定抬起";
+     play();return;
+    case ThresholdDown:case ThresholdUp:
+     clear();g.threshold=std::clamp(g.threshold+(id==ThresholdDown?-5:5),35,100);return;
+    case Dual:case Debug:case Fixed:case Fusion:case Learn:case Visual:return;
+   }
+  }
   if(take.enabled){
    if(id==DiscardTake){take.cancel(L"已取消");return;}
    if(id==SaveTake){take.save();return;}
@@ -324,6 +375,7 @@ struct Mode {
    }
    live.queue.clear();
   }
+  if(port.enabled)port.poll(clockMs(),visionKey(clockMs()));
   if(take.busy())take.tick(clockMs());
   if(camera.state==4||live.status==2)engine.cancel();
   auto t=clockMs();engine.expire(t);engine.confirm(mic.signal.tap,t);play();
@@ -369,12 +421,13 @@ struct Mode {
     float xx=x+std::clamp(f.x,0.f,1.f)*width,yy=y+std::clamp(f.y,0.f,1.f)*height;
     Color tone=f.down>=0&&(!dual||sent[f.down])?green:((s^(reverse && &engine==&witness))?0x74cdfc:0xff99bb);
     if(engine.lesson.active())tone=engine.lesson.target()==s*5+i?0xffc364:0x8195ab;
+    if(port.enabled)tone=(s==1&&i==1)?(port.gate.down>=0?green:0xffc364):0x7890aa;
     float r=f.down>=0?15.f:12.f;
     yy=std::clamp(yy,y+r+9,y+height-r-2);
     box(xx-r-2,yy-r-2,2*r+4,2*r+4,r+2,ground);
     box(xx-r,yy-r,2*r,2*r,r,tone);
     text(xx,yy,to_wstring(i+1),15,ground);
-    if(f.armed)box(xx-4,yy-r-9,8,5,2,0xffc364);
+    if(!port.enabled&&f.armed)box(xx-4,yy-r-9,8,5,2,0xffc364);
    }
   }
  }
@@ -509,9 +562,10 @@ struct Mode {
   wstring source=liveVideo?camera.deviceName:L"相机";
   box(374,11,353,40,10,0x101f32);
   if(dual&&take.enabled)button(TuneAux,495,31,109,L"调副摄",tuningOpen&&tuneAux);
-  tab(Visual,378,31,104,L"纯视觉",!engine.fixed&&!engine.requireSound);
-  if(!take.enabled)tab(Fusion,483,31,131,L"视觉＋声音",engine.requireSound);
-  if(!take.enabled)tab(Fixed,615,31,108,L"固定十指",engine.fixed);
+  if(port.enabled)text(550,31,L"手套触发  +  视觉定位",17,green);
+  else tab(Visual,378,31,104,L"纯视觉",!engine.fixed&&!engine.requireSound);
+  if(!port.enabled&&!take.enabled)tab(Fusion,483,31,131,L"视觉＋声音",engine.requireSound);
+  if(!port.enabled&&!take.enabled)tab(Fixed,615,31,108,L"固定十指",engine.fixed);
   text(887,31,source,14,studio::muted,1,145);
   button(Switch,902,31,92,liveVideo&&camera.deviceCount>1?L"换摄像头":L"重连相机");
   button(Mirror,1003,31,86,L"左右镜像",mirror);
@@ -557,6 +611,7 @@ struct Mode {
    text(52,79+ph-27,msg,16,both?green:0xffc36c,0,454);
    text(518,79+ph-27,L"主摄 "+to_wstring(pairGate.candidates)+L"   双摄 "+to_wstring(pairGate.confirmed-pairGate.solo)+L"   单指 "+to_wstring(pairGate.solo)+L"   拦截 "+to_wstring(pairGate.blocked),16,studio::white,0,440);
   }else if(tuningOpen)imagePanel(ph,state);
+  else if(port.enabled)glovePanel(79+ph-27);
   else if(debug)diagnostics(ph,state);
   else{
   box(976,104,8,8,4,engine.ready?green:0xffc36c);
@@ -575,19 +630,24 @@ struct Mode {
   }
   float cy=79+ph-27;
   button(Calibrate,973,cy,156,L"重新校准",false,true);
-  button(Sensitivity,1138,cy,130,engine.sensitivity==0?L"灵敏度 低":engine.sensitivity==1?L"灵敏度 中":L"灵敏度 高",true);
+  if(!port.enabled)button(Sensitivity,1138,cy,130,engine.sensitivity==0?L"灵敏度 低":engine.sensitivity==1?L"灵敏度 中":L"灵敏度 高",true);
   button(Pause,1279,cy,103,pausedInput?L"恢复感应":L"暂停感应",pausedInput);
   float line=ky-33;
-  button(Dual,1052,line,146,dual?L"双摄 · 开":L"双摄 · 关",dual);
+  if(!port.enabled)button(Dual,1052,line,146,dual?L"双摄 · 开":L"双摄 · 关",dual);
   if(dual)button(FlipSide,1210,line,196,reverse?L"副摄左右已交换":L"交换副摄左右手",reverse);
-  if(!dual)button(Debug,34,line,128,debug&&!tuningOpen?L"收起调试":L"调试面板",debug&&!tuningOpen);
+  if(!port.enabled&&!dual)button(Debug,34,line,128,debug&&!tuningOpen?L"收起调试":L"调试面板",debug&&!tuningOpen);
   button(Lower,176,line,39,L"−");button(Higher,327,line,39,L"+");
   text(271,line,wide(pitch(engine.base))+L" – "+wide(pitch(engine.base+23)),15);
   wstring notes;
   for(int i=0;i<128;i++)if(sent[i])notes+=wide(pitch(i))+L"   ";
   auto& lesson=engine.lesson;
-  if(!take.enabled)button(Learn,378,line,120,lesson.active()?L"结束并试弹":L"逐指校准",lesson.active());
-  if(take.enabled){text(720,line,L"采集期间静音 · 双手完整入镜即可",16,green);}
+  if(!port.enabled&&!take.enabled)button(Learn,378,line,120,lesson.active()?L"结束并试弹":L"逐指校准",lesson.active());
+  if(port.enabled){
+   int key=visionKey(clockMs());
+   wstring msg=background?L"窗口暂停":!engine.ready?L"双手分开放平 · 静止 1 秒完成视觉校准":key<0?L"等待右手食指进入琴区":
+    L"定位 "+wide(pitch(key))+(port.gate.down>=0?L"    发声 "+wide(pitch(port.gate.down)):port.gate.armed?L"    已抬起":L"    等待抬指");
+   text(755,line,msg,17,green,.5f,690);
+  }else if(take.enabled){text(720,line,L"采集期间静音 · 双手完整入镜即可",16,green);}
   else if(lesson.active()){
    button(Skip,958,line,82,L"跳过");
    int id=lesson.target();

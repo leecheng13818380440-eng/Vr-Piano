@@ -1617,8 +1617,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   log<<"MIDI="<<bool(midi)<<" audio="<<bool(audio)<<" GL="<<glGetString(GL_RENDERER)<<endl;
   desk::mode.take.enabled=wcsstr(cmd,L"--desk-collect")!=nullptr;
   desk::mode.dual=wcsstr(cmd,L"--desk-dual")!=nullptr;
+  if(wcsstr(cmd,L"--desk-glove")){desk::mode.port.enabled=true;desk::mode.port.next();desk::mode.dual=false;desk::mode.take.enabled=false;}
   if(wcsstr(cmd,L"--desk-trace"))desk::mode.startTrace();
   if(wcsstr(cmd,L"--desk"))desk::mode.enter();
+  if(desk::mode.port.enabled)SetWindowTextW(host,L"piARno · 右手食指手套联调");
   if(wcsstr(cmd,L"--desk-learn"))desk::mode.engine.lesson.step=0;
   if(wcsstr(cmd,L"--tune"))desk::mode.tuningOpen=true;
   auto last=chrono::steady_clock::now();bool run=true;
