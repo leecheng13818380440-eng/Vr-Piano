@@ -902,7 +902,7 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
   if(msg==WM_KEYDOWN){
    if(!(lp&(1L<<30))){
     if(wp==VK_ESCAPE)table.leave();
-    else if(wp==VK_SPACE)table.calibrate();
+    else if(wp==VK_SPACE&&!table.take.busy())table.calibrate();
    }
    return 0;
   }
@@ -1615,6 +1615,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   WAVEFORMATEX wave{WAVE_FORMAT_PCM,1,48000,96000,2,16,0};
   waveOutOpen(&audio,WAVE_MAPPER,&wave,0,0,CALLBACK_NULL);
   log<<"MIDI="<<bool(midi)<<" audio="<<bool(audio)<<" GL="<<glGetString(GL_RENDERER)<<endl;
+  desk::mode.take.enabled=wcsstr(cmd,L"--desk-collect")!=nullptr;
   desk::mode.dual=wcsstr(cmd,L"--desk-dual")!=nullptr;
   if(wcsstr(cmd,L"--desk-trace"))desk::mode.startTrace();
   if(wcsstr(cmd,L"--desk"))desk::mode.enter();

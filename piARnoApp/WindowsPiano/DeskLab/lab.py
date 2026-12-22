@@ -1,5 +1,7 @@
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+import surface
+from urllib.parse import parse_qs
 import csv,io,json,os,re,struct,subprocess,sys,threading,time,webbrowser
 from urllib.parse import urlsplit
 HERE=Path(__file__).resolve().parent
@@ -108,6 +110,19 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Host')!=HOST:return self.send_error(403)
         path=urlsplit(self.path).path
         if path=='/':return self.send((HERE/'report.html').read_bytes(),'text/html; charset=utf-8')
+        if path=='/takes':return self.send(pack(surface.takes(DATA/'takes')))
+        if path=='/surface':
+            q=parse_qs(urlsplit(self.path).query)
+            try:
+                height=int(q['height'][0])
+                noise=int(q['noise'][0])
+                if height not in (5,10,15,20,25) or noise not in (0,1,2,4):raise ValueError()
+            except (KeyError,ValueError):return self.send_error(400)
+            if not busy.acquire(False):return self.send_error(409)
+            try:
+                report=json.loads((DATA/'reference.json').read_bytes())
+                return self.send(pack(surface.simulate(height,noise,report,pose(81))))
+            finally:busy.release()
         if path=='/report':return self.send((DATA/'latest-ai.json').read_bytes())
         if path=='/reference':return self.send((DATA/'reference.json').read_bytes())
         if path=='/favicon.ico':return self.send(b'', 'image/x-icon')
@@ -135,9 +150,10 @@ if __name__=='__main__':
     import urllib.request
     url="http://"+HOST+"/"
     def show():
+        page=url+("#desk" if "--desk" in sys.argv else "")
         exe=Path(os.environ["ProgramFiles(x86)"])/"Microsoft/Edge/Application/msedge.exe"
-        if exe.exists():subprocess.Popen([str(exe),"--app="+url,"--start-maximized"])
-        else:webbrowser.open(url)
+        if exe.exists():subprocess.Popen([str(exe),"--app="+page,"--start-maximized"])
+        else:webbrowser.open(page)
     ThreadingHTTPServer.allow_reuse_address=False
     try:server=ThreadingHTTPServer(("127.0.0.1",PORT),Handler)
     except OSError:

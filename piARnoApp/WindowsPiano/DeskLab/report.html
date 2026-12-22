@@ -2,7 +2,7 @@
 <style>
 *{box-sizing:border-box}body{margin:0;background:#eff3f5;color:#162d38;font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}main{max-width:1580px;width:94%;margin:auto;padding:22px 0 55px}header,nav,.row,.bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{margin-bottom:20px}b.logo{font-size:24px;letter-spacing:-1px;display:flex;align-items:center;gap:9px}i{font-style:normal}svg{vertical-align:middle}h1,h2,h3,p{margin:0}h1{font-size:19px;font-weight:600;border-left:1px solid #c4d1d7;padding-left:14px}h2{font-size:17px}h3{font-size:15px}small,.muted,p{color:#5d7280;font-size:13px}.push{margin-left:auto}button,select{font:inherit;color:inherit;border:1px solid #d3dfe2;background:white;border-radius:8px;padding:7px 12px;cursor:pointer}button:hover,select:hover{border-color:#129885}button:disabled{opacity:.55;cursor:progress}nav{gap:3px}nav button{background:transparent;border:none;font-weight:600;padding:9px 14px}nav button.on,.primary{background:#103e42;color:white}button.primary{font-weight:600;padding:9px 20px;background:#006f62;border:none}a{color:#006f62}section,.panel{padding:19px 22px;border-radius:16px;background:white;border:1px solid #dfe7eb;margin-bottom:16px}.bar{gap:14px;padding:14px 17px}.bar label{display:flex;align-items:center;gap:7px;font-size:13px;color:#516977}.bar select{font-weight:600;color:#193440;background:#f6f9fa;padding:7px 9px}.pill{background:#ddf5ef;color:#086c60;padding:4px 10px;border-radius:6px;font-size:12px;font-weight:600}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin:14px 0}.tile{border-radius:14px;border:1px solid #dde6ea;background:#fff;padding:15px 20px}.value{font-size:30px;font-weight:650;line-height:1.45;letter-spacing:-1px}.delta{font-size:13px;font-weight:600;margin-left:10px;letter-spacing:0}.ok{color:#007d68}.bad{color:#c05036}.grid{display:grid;grid-template-columns:minmax(0,2.1fr) minmax(305px,1fr);gap:16px}.stage{background:#10232e;border:0;color:#e8f3f4;padding:16px 20px;overflow:hidden}.stage select,.stage button{background:#1e3845;border-color:#395561;color:#f6fbfc}.stage button.primary{background:#61e3c4;color:#10232e}.stage small{color:#a4bdc7}.stage canvas{width:100%;height:235px;display:block}.stage #strip{height:44px;cursor:crosshair}input{accent-color:#65ddc0;min-width:60px;flex:1}.legend{font-size:12px;color:#adc6d0}.legend b{font-size:15px}.barline{height:10px;background:#edf1f3;border-radius:4px;display:flex;overflow:hidden;margin:7px 0}.barline i{display:block}.compare{padding:11px 0}.note{border-radius:9px;padding:10px 13px;background:#f5f7f8;margin-top:10px;font-size:13px;line-height:1.75}table{border-collapse:collapse;width:100%;font-size:13px;text-align:right;margin-top:13px}td,th{padding:9px 11px;border-bottom:1px solid #e4ecef;white-space:nowrap}th{color:#516977;background:#f4f7f9;font-weight:500}td:first-child,th:first-child{text-align:left}tr.pick{cursor:pointer}tr.pick:hover,tr.here{background:#ebfaf7}.scroll{overflow:auto;max-height:430px}thead{position:sticky;top:0}details{margin-top:14px;color:#506977}summary{cursor:pointer;font-weight:600}details p{margin:8px 0}footer{color:#506977;font-size:12px} [hidden]{display:none!important}#status{font-size:13px;color:#087665}#warning{padding:12px;color:#9f3923}#matrix td,#matrix th{text-align:center}#matrix td:first-child{text-align:left} @media(max-width:1050px){.grid{grid-template-columns:1fr}.cards{grid-template-columns:repeat(2,1fr)}.stage canvas{height:270px}}@media(max-width:600px){main{width:97%}.tile{padding:10px}.value{font-size:23px}section{padding:12px}.bar{gap:7px}}
 </style>
-<main><header><b class="logo"><svg width="34" height="36" viewBox="0 0 34 36" stroke="#008872" stroke-linecap="round" stroke-width="4"><path d="M3 14v8 M10 7v22 M17 3v30 M24 9v18 M31 15v6"/></svg>piARno</b><h1>虚拟钢琴算法实验室</h1><nav class="push"><button class="on" id="mainTab">动作回放与优化</button><button id="vamTab">指法标注核验</button></nav></header>
+<main><header><b class="logo"><svg width="34" height="36" viewBox="0 0 34 36" stroke="#008872" stroke-linecap="round" stroke-width="4"><path d="M3 14v8 M10 7v22 M17 3v30 M24 9v18 M31 15v6"/></svg>piARno</b><h1>虚拟钢琴算法实验室</h1><nav class="push"><button class="on" id="mainTab">动作回放与优化</button><button id="deskTab">桌面模拟与采集</button><button id="vamTab">指法标注核验</button></nav></header>
 <div id="warning" hidden></div>
 <div id="mainPage">
 <section class="bar"><label>采样<select id="fps"></select></label><label>视角 ±<select id="angle"></select></label><label>噪声<select id="noise"></select></label><label>缺失<select id="drop"></select></label><label>时差<select id="lag"></select></label><span class="push" id="status">读取实验结果…</span><button id="run" class="primary">训练 AI 并对比</button><button id="reset">默认实验</button></section>
@@ -18,7 +18,18 @@
 <section><div class="row"><h2>逐曲结果</h2><span class="muted">点击行切换回放 · 按同一手指 ±85 毫秒匹配</span><select class="push" id="filter"><option>全部曲目</option><option>仅留出</option><option>仅调参</option></select></div><div class="scroll" id="library"></div>
 <details><summary>参数搜索与评分方法</summary><div id="method"></div><div class="scroll" id="ranking"></div></details></section>
 </div>
-<div id="vamPage" hidden><section><div class="row"><h2>PianoVAM · 人工标注与自动指号对照</h2><select class="push" id="session"></select></div><div id="vstats" class="cards"></div><p>行是人工标注，列是数据集发布的自动指号。点击单元格查看对应数量。此处独立核验公开标签，不代表桌面琴摄像头的识别率。</p><div id="matrix" class="scroll"></div><div id="readout" class="note"></div></section></div>
+<div id="deskPage" hidden>
+<section class="bar"><h2>平面敲击模拟</h2><label>抬指高度<select id="lift"><option>5</option><option>10</option><option selected>15</option><option>20</option><option>25</option></select> mm</label><label>测量噪声<select id="jitter"><option>0</option><option>1</option><option selected>2</option><option>4</option></select> mm</label><span class="push" id="simStatus"></span><button class="primary" id="simulate">运行桌面测试</button></section>
+<div class="grid"><section class="stage">
+<div class="row"><h2 id="scenario">右手食指</h2><small class="push">侧视 · 30 FPS · 14 秒</small></div>
+<canvas id="surface"></canvas>
+<div class="row"><button class="primary" id="motion">播放</button><input type="range" style="flex:1" id="position" min="0" max="419" value="87"><small id="timer"></small></div>
+<p>粉色左手　蓝色右手　白环为参考敲击　绿色命中　橙色误报　红色漏检</p>
+</section><section><h2>钢琴模型在桌面上的表现</h2><div id="cases" class="scroll"></div><p class="muted">点击场景切换回放。静止、滑动和整手移位应保持安静。双指齐敲按每指分别计数。</p></section></div>
+<section><div class="row"><h2>真实桌面采集</h2><span class="pill">仅本机</span><button class="push" id="refresh">刷新记录</button></div>
+<p>打开桌面「真实桌面敲击采集」，双手放在空桌面上。点击开始后，按亮格提示完成任务，核对次数后保存。时间标记来自提示，未逐帧确认实际接触，暂不用于训练。</p>
+<div id="recordings" class="scroll"></div></section>
+<section><details><summary>模拟方法与限制</summary><p>前七项用程序生成十指轨迹，最低高度为零。静止与滑动仅横向位置不同，当前模型只读取高度，因此两者预测相同。《月光》取真人轨迹开头 14 秒，低于零的部分截到桌面，抬指高度选项不改变真人动作。按同指前后两帧匹配。使用默认钢琴网络固定权重，给高度加入高斯噪声。此处没有真实相机、键程、压力传感器或接触标注，结果仅用来寻找问题。</p></details></section></div><div id="vamPage" hidden><section><div class="row"><h2>PianoVAM · 人工标注与自动指号对照</h2><select class="push" id="session"></select></div><div id="vstats" class="cards"></div><p>行是人工标注，列是数据集发布的自动指号。点击单元格查看对应数量。此处独立核验公开标签，不代表桌面琴摄像头的识别率。</p><div id="matrix" class="scroll"></div><div id="readout" class="note"></div></section></div>
 <footer>非商业研究 · <a href="https://for-elise.github.io/" target="_blank">FürElise</a> · Ruocheng Wang 等，2024 · 动作经项目转换、平滑和投影，指号为估计值　/　<a target="_blank" href="https://huggingface.co/datasets/PianoVAM/PianoVAM_v1">PianoVAM v1.2</a> · Kim 等，指法表汇总　/　<a target="_blank" href="https://creativecommons.org/licenses/by-nc/4.0/">CC BY-NC 4.0</a>　·　全部计算在本机完成，未修改实弹参数。</footer></main>
 <script>
 
@@ -156,7 +167,7 @@ function vam(){
  $('matrix').onclick=e=>{let {i,j}=e.target.dataset;if(i!=null)$('readout').textContent='人工 '+names[i]+'　→　自动 '+names[j]+'　共 '+m[i][j]+' 次'}
 }
 $('session').onchange=vam
-for(let tab of ['main','vam'])$(tab+'Tab').onclick=()=>{play(false);for(let k of ['main','vam']){$(k+'Page').hidden=k!==tab;$(k+'Tab').classList.toggle('on',k===tab)}window.onresize()}
+for(let tab of ['main','vam','desk'])$(tab+'Tab').onclick=()=>{play(false);for(let k of ['main','vam','desk']){$(k+'Page').hidden=k!==tab;$(k+'Tab').classList.toggle('on',k===tab)}window.onresize();if(tab==='desk'){records();if(!cases.length&&!$('simulate').disabled)simulate();else drawDesk()}}
 $('export').onclick=()=>{
  let lines=['编号,素材,分组,参数,命中,误报,漏检,F1,FPS,角度,噪声,缺失率,时差,抬指,偏移,平滑,动态面,AI阈值']
  for(let s of all)s.runs.forEach((r,i)=>lines.push([s.id,s.title,s.hold?'留出':'调参',['原始规则','调参规则','AI'][i],...r.count,score(r.count),...data.params,...(i===2?['','','','',data.ai.cut]:[...data.grid[i?data.win:0].slice(0,4),''])].join(',')))
@@ -174,5 +185,54 @@ async function run(path){
 }
 $('run').onclick=()=>run('/run')
 $('reset').onclick=()=>run('/reference')
-run('/report')
+let cases=[],selected=0,moving=false,origin=0
+async function records(){
+ let r=await (await fetch('/takes')).json()
+ let name=i=>i<0?'格式异常':i<10?finger(i):['静止','平移','齐敲','快敲'][i-10]
+ $('recordings').innerHTML=r.length?table('保存时间|任务|提示数|主摄双手帧 / 总帧|副摄双手帧 / 总帧',r.map(([id,i,n,v])=>row([new Date(+id).toLocaleString(),name(i),n,v[0]?.join(' / ')||'—',v[1]?.join(' / ')||'—']))):'<p class="muted">还没有已确认的采集记录</p>'
+}
+function selectScene(i){
+ selected=i;moving=false;$('motion').textContent='播放'
+ $('scenario').textContent=cases[i].name
+ $('position').value=i===7?100:87
+ $('cases').innerHTML=table('场景|命中|漏检|误报',cases.map((r,j)=>row([r.name,...[1,-1,0].map(v=>r.marks.filter(e=>e[2]===v).length)],'class="pick '+(j===i?'here':'')+'" data-scene="'+j+'"')))
+ $('cases').querySelectorAll('tr.pick').forEach(x=>x.onclick=()=>selectScene(+x.dataset.scene))
+ drawDesk()
+}
+async function simulate(){
+ $('simulate').disabled=true;$('simStatus').textContent='计算 8 个场景中…'
+ const h=$('lift').value,j=$('jitter').value
+ try{
+ const r=await fetch('/surface?height='+h+'&noise='+j)
+ if(!r.ok)throw Error(r.status)
+ cases=await r.json();selectScene(0);$('simStatus').textContent='已测 '+h+' mm · 噪声 '+j+' mm'
+ }catch(e){$('simStatus').textContent='未完成，请稍后重试 '+e}
+ finally{$('simulate').disabled=false}
+}
+function drawDesk(){
+ if(!cases.length||$('deskPage').hidden)return
+ let [c,w,h]=canvas('surface'),n=+$('position').value,s=cases[selected],[ys,dx]=s.frames[n],floor=h-44
+ $('timer').textContent=(n/30).toFixed(2)+' s'
+ c.fillStyle='#254553';c.fillRect(0,floor,w,9)
+ c.fillStyle='#8eacb9';c.font='13px sans-serif';c.textAlign='center';c.fillText('桌面 · 0 mm',w/2,22)
+ for(let i=0;i<10;i++){
+  let x=(i<5?4-i:i+.5)*w/12+w*.1+(i>=5?dx*w/570:0),y=floor-11-Math.min(1,ys[i]/32)*(floor-65)
+  c.strokeStyle=i<5?'#fc89aa':'#66c6ff';c.lineCap='round';c.lineWidth=15
+  c.beginPath();c.moveTo(x+(i<5?-10:10),y-33);c.lineTo(x,y);c.stroke()
+  c.fillStyle='#10232e';c.beginPath();c.arc(x,y,10,0,7);c.fill()
+  c.fillStyle='white';c.fillText(i===6?'食':i%5+1,x,y+4)
+  if(s.refs.some(([a,b])=>b===i&&Math.abs(a-n)<3)){c.strokeStyle='white';c.lineWidth=2;c.beginPath();c.arc(x,y,14,0,7);c.stroke()}
+  let e=s.marks.find(([a,b])=>b===i&&Math.abs(a-n)<3)
+  if(e){c.fillStyle=['#ff9788','#ffd37d','#6ce4c5'][e[2]+1];c.fillText(['漏检','误报','命中'][e[2]+1],x,floor+29)}
+ }
+}
+function animateDesk(){
+ if(!moving||$('deskPage').hidden){moving=false;$('motion').textContent='播放';return}
+ $('position').value=Math.floor((performance.now()-origin)*.03)%420;drawDesk();requestAnimationFrame(animateDesk)
+}
+$('motion').onclick=()=>{moving=!moving;$('motion').textContent=moving?'暂停':'播放';if(moving){origin=performance.now()-$('position').value/.03;requestAnimationFrame(animateDesk)}}
+$('position').oninput=()=>{moving=false;$('motion').textContent='播放';drawDesk()}
+$('refresh').onclick=records;$('simulate').onclick=simulate
+window.addEventListener('resize',drawDesk)
+run('/report');if(location.hash==='#desk')$('deskTab').click()
 </script></html>

@@ -85,9 +85,11 @@ struct Monitor {
  void end(){stop=true;if(output.joinable())output.join();}
  ~Monitor(){end();}
 };
-enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,Skip};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,Skip};
 constexpr int KeyId=300;
+#include "DeskLab/DesktopTake.h"
 struct Mode {
+ DesktopTake take;
  Camera second;
  Live live,side;
  Engine witness;
@@ -105,6 +107,7 @@ struct Mode {
   {lock_guard<mutex> guard(side.gate);frames.swap(side.queue);}
   auto t=clockMs();
   for(auto& obs:frames)if(obs.ms>accept&&t-obs.ms<180){
+   take.observe(1,obs);
    witness.update(obs,mirror,turn);
    if(witness.ready&&engine.ready)pairGate.observe(witness,reverse);
    if(trace.is_open()){
@@ -167,7 +170,7 @@ struct Mode {
   if(t>=flushAt){trace.flush();flushAt=t+500;}
  }
  void play(){
-  if(engine.lesson.active())return;
+  if(take.enabled||engine.lesson.active())return;
   if(dual&&!pausedInput&&!background){
    if(engine.ready)pairGate.update(engine,clockMs(),trace.is_open()?&trace:nullptr);
    else pairGate.output.reset();
@@ -205,6 +208,7 @@ struct Mode {
  }
  void leave(bool restore=true){
   if(!active)return;
+  take.cancel(L"");take.enabled=false;
   clear();mic.close();stopSide();live.end();camera.shutdown();monitor.end();active=false;
   engine.fixed=engine.requireSound=false;
   studio::buttons.clear();studio::hovered=0;
@@ -216,6 +220,19 @@ struct Mode {
   }
  }
  void command(int id){
+  if(take.enabled){
+   if(id==DiscardTake){take.cancel(L"已取消");return;}
+   if(id==SaveTake){take.save();return;}
+   if(take.state!=DesktopTake::Idle&&id!=Back)return;
+   if(id==PrevTask||id==NextTask){
+    take.task=(take.task+(id==NextTask?1:13))%14;take.msg.clear();return;
+   }
+   if(id==ArmTake){
+    if(camera.state!=2||(dual&&second.state!=2)){take.msg=L"等待相机就绪，也可关闭双摄后单摄采集";return;}
+    pausedInput=false;tuningOpen=false;take.arm(dual,camera.deviceIndex,second.deviceIndex,mirror,turn,reverse);return;
+   }
+   if(id==Learn||id==Fusion||id==Fixed)return;
+  }
   switch(id){
    case Learn:
     if(engine.lesson.active()){engine.lesson.step=-1;clear();}
@@ -251,6 +268,7 @@ struct Mode {
   }
  }
  void poll(){
+  if(take.busy()&&(background||pausedInput))take.cancel(L"已暂停，本次未保存");
   syncMic();
   if(trace.is_open()){
    if(clockMs()>=traceEnd)trace.close();
@@ -269,6 +287,7 @@ struct Mode {
    auto t=clockMs();
    for(auto& obs:live.queue)if(obs.ms>accept&&t-obs.ms<180){
     int before=engine.lesson.target();
+    take.observe(0,obs);
     engine.update(obs,mirror,turn);
     if(before>=0&&before!=engine.lesson.target()){
      if(trace.is_open())trace<<"LEARN "<<obs.ms<<' '<<before<<' '<<engine.lesson.amplitude[before]<<'\n';
@@ -279,6 +298,7 @@ struct Mode {
    }
    live.queue.clear();
   }
+  if(take.busy())take.tick(clockMs());
   if(camera.state==4||live.status==2)engine.cancel();
   auto t=clockMs();engine.expire(t);engine.confirm(mic.signal.tap,t);play();
  }
@@ -455,14 +475,14 @@ struct Mode {
   box(0,0,1440,62,0,ground);box(0,61,1440,1,0,0x263950);
   for(int i=0;i<5;i++){float len=25-abs(2-i)*8.f;box(34+i*5,31-len*.5f,3,len,1.5f,green);}
   text(68,30,L"piARno",21,studio::white,0);
-  text(180,30,L"十指桌面琴",19,studio::white,0);
+  text(180,30,take.enabled?L"桌面采集":L"十指桌面琴",19,studio::white,0);
   button(Tune,284,31,82,L"调相机",tuningOpen);
   bool liveVideo=camera.state==2;
   wstring source=liveVideo?camera.deviceName:L"相机";
   box(374,11,353,40,10,0x101f32);
   tab(Visual,378,31,104,L"纯视觉",!engine.fixed&&!engine.requireSound);
-  tab(Fusion,483,31,131,L"视觉＋声音",engine.requireSound);
-  tab(Fixed,615,31,108,L"固定十指",engine.fixed);
+  if(!take.enabled)tab(Fusion,483,31,131,L"视觉＋声音",engine.requireSound);
+  if(!take.enabled)tab(Fixed,615,31,108,L"固定十指",engine.fixed);
   text(887,31,source,14,studio::muted,1,145);
   button(Switch,902,31,92,liveVideo&&camera.deviceCount>1?L"换摄像头":L"重连相机");
   button(Mirror,1003,31,86,L"左右镜像",mirror);
@@ -536,8 +556,9 @@ struct Mode {
   wstring notes;
   for(int i=0;i<128;i++)if(sent[i])notes+=wide(pitch(i))+L"   ";
   auto& lesson=engine.lesson;
-  button(Learn,378,line,120,lesson.active()?L"结束并试弹":L"逐指校准",lesson.active());
-  if(lesson.active()){
+  if(!take.enabled)button(Learn,378,line,120,lesson.active()?L"结束并试弹":L"逐指校准",lesson.active());
+  if(take.enabled){text(720,line,L"采集期间静音 · 双手完整入镜即可",16,green);}
+  else if(lesson.active()){
    button(Skip,958,line,82,L"跳过");
    int id=lesson.target();
    const wchar_t* fingers[]={L"拇指",L"食指",L"中指",L"无名指",L"小指"};
@@ -553,7 +574,7 @@ struct Mode {
   }
   if(dual)text(98,line,L"双视角",16,green);
   else text(1406,line,engine.fixed?L"五指位  ·  左右手各五个白键":L"双八度  ·  14 个白键  /  10 个黑键",14,studio::muted,1,196);
-  keyboard(ky,kh);
+  if(take.enabled)take.draw(ky,kh);else keyboard(ky,kh);
   for(auto& b:buttons)b.x+=dx;
   SwapBuffers(dc);
  }
