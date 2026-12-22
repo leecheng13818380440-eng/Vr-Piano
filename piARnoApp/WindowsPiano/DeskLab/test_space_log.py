@@ -2,7 +2,7 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from analyze_glove_log import analyze, guided_report, space_report
+from analyze_glove_log import analyze, guided_report, space_report, vision_report
 
 
 def summarize(text):
@@ -47,6 +47,23 @@ ON 7 64 0 0
             r = analyze(path)
             self.assertEqual(r["index_states"], {"OK": 2, "OUTSIDE": 1, "NO_RIGHT": 1})
             self.assertEqual(r["single_slot0_key_frames"], 1)
+
+    def test_camera_and_space_are_separate(self):
+        rows = [line.split() for line in """
+TEST_BEGIN 1 1 1 1 0 VISION
+VISION 2 60 2 DOWN 1 OK 2000
+ON 35 60 0 2 1 35100 CAMERA
+VISION 55 60 55 UP 1 END 55000
+OFF 89 60 0 55 1 89100 RELEASE
+SPACE 105 61 91 DOWN 2 OK 105000
+ON 105 61 0 91 2 105123 PRESS
+SPACE 109 61 91 UP 2 END 109000
+OFF 109 61 0 91 2 109007 RELEASE
+""".strip().splitlines()]
+        a, b = space_report(rows), vision_report(rows)
+        self.assertEqual((a["space_matched"], a["on_without_space"], a["space_to_on_ms_median"]), (1, 0, .123))
+        self.assertEqual((b["matched"], b["extra_on"], b["frame_to_on_ms_median"]), (1, 0, 33.1))
+        self.assertEqual(guided_report(rows)["source"], "VISION")
 
     def test_guided_progress(self):
         self.assertIsNone(guided_report([["SPACE"]]))

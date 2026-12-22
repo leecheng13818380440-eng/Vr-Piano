@@ -9,13 +9,13 @@
   }
   guide={};guide.savedBase=original;engine.base=48;
   pausedInput=false;tuningOpen=false;suspended=false;
-  sim.select(port.gate,glove::Simulator::Manual);
+  sim.select(port.gate,cameraTap()?glove::Simulator::CameraTap:glove::Simulator::Manual);
   trace<<"# TEST_TRIAL id stage attempt target selected sound delay_us off early changed motion_frames cancelled\n";
-  trace<<"TEST_BEGIN "<<clockMs()<<" 1 "<<followSingle<<' '<<mirror<<' '<<turn<<endl;
+  trace<<"TEST_BEGIN "<<clockMs()<<" 1 "<<followSingle<<' '<<mirror<<' '<<turn<<(cameraTap()?" VISION":" SPACE")<<endl;
   guide.next(DeskGuide::Seek,trace,clockMs());
  }
  void endGuide(){
-  finishSpace("CANCEL",clockUs());
+  finishTrigger("CANCEL",clockUs());
   guide.summary(trace);trace.close();
   guide.writeError=!trace;guide.stage=DeskGuide::Result;
   engine.base=guide.savedBase;pausedInput=false;clear();
@@ -37,8 +37,11 @@
    row(207,L"疑似跳键 "+n(g.bounces)+L"     提前停音 "+n(g.early)+L"     换音 "+n(g.changed)+L"     缺停音 "+n(g.noOff));
    row(237,L"滑过琴区有效帧 "+n(g.valid)+L" / "+n(g.frames)+L"      起音 / 停音 "+n(g.on)+L" / "+n(g.off),muted,15);
    auto d=g.latency();
-   row(268,d.first<0?L"暂无可配对的起音":L"空格到软件起音    中位 "+to_wstring(d.first)+L" μs    P95 "+to_wstring(d.second)+L" μs",green,16);
-   if(bottom>385)row(299,L"跟踪阶段按空格 "+n(g.unplanned)+L" 次      中断重做 "+n(g.cancelled)+L" 次",muted,14);
+   wstring delay=d.first<0?L"暂无可配对的起音":cameraTap()?
+    L"触发帧到软件起音    中位 "+to_wstring(d.first/1000)+L" ms    P95 "+to_wstring(d.second/1000)+L" ms":
+    L"空格到软件起音    中位 "+to_wstring(d.first)+L" μs    P95 "+to_wstring(d.second)+L" μs";
+   row(268,delay,green,16);
+   if(bottom>385)row(299,cameraTap()?L"仅统计已识别的敲击    中断重做 "+n(g.cancelled)+L" 次":L"跟踪阶段按空格 "+n(g.unplanned)+L" 次      中断重做 "+n(g.cancelled)+L" 次",muted,14);
    row(bottom-42,tracePath.filename().wstring(),muted,14);
    button(TestClose,798,bottom,136,L"返回模拟器");
    button(Report,976,bottom,168,L"全部输入统计",true);
@@ -65,12 +68,22 @@
    phase==2?L"保持指尖在 C4，每次按下空格后松开":
    phase==3?L"跟随紫色标记    C4   C#4   D4   C#4   C4    共两轮":
    L"从 C4 按住空格，向右滑过多个键再松开";
+  if(cameraTap()&&!wait){
+   if(sweep)hint=L"左右滑动，本阶段只跟踪。计时结束后再敲 C4";
+   else if(tap.state==IndexTap::Rest)hint=L"食指贴在目标键上静止半秒，其他手指自然放松";
+   else if(tap.state==IndexTap::Learn)hint=L"只抬起食指，稍停，再落回桌面";
+   else if(phase==4)hint=L"敲下 C4，贴桌向右滑过几个键，再抬起";
+   else hint=phase==2?L"轻敲 C4，抬指完成一次。无需空格":L"抬指移动到紫色目标键，敲桌后再抬起";
+  }
   row(207,paused?(background?L"点击窗口继续":L"点击下方继续测试"):hint,studio::white,16);
   int key=visionKey(clockMs());
-  row(242,key<0?indexStatus(clockMs()):L"当前选键   "+wide(pitch(key))+
-      (sim.held?L"    空格按住":L"    空格松开"),amber);
+  wstring status=key<0?indexStatus(clockMs()):L"当前选键   "+wide(pitch(key));
+  if(cameraTap()&&!sweep&&!paused)status+=L"    "+tapHint();
+  else if(!cameraTap()&&key>=0)status+=sim.held?L"    空格按住":L"    空格松开";
+  row(242,status,amber);
   row(271,sweep?L"琴区有效帧 "+n(g.valid)+L" / "+n(g.frames)+L"    疑似跳键 "+n(g.bounces):
-      g.feedback.empty()?L"每次松开后进入下一次，未选中也记入结果":L"上一次    "+g.feedback,muted,15);
+      g.feedback.empty()?(cameraTap()?L"绿色表示发声，抬指停音并计数":L"每次松开后进入下一次，未选中也记入结果"):L"上一次    "+g.feedback,muted,15);
+  if(cameraTap()&&!sweep)button(TestRest,984,bottom,149,L"重新学触桌");
   row(bottom-40,L"已完成 "+n(g.attempts)+L" / 23 次      失焦自动暂停，进度保留",muted,14);
   button(TestStop,798,bottom,160,L"结束并保存");
   button(Pause,1218,bottom,162,pausedInput?L"继续测试":L"暂停测试",true);

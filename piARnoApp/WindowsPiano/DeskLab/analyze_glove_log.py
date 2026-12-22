@@ -48,9 +48,10 @@ def p95(samples):
     return sorted(samples)[(95 * len(samples) - 1) // 100] if samples else None
 
 
-def space_report(rows):
+def space_report(rows, *, source="SPACE"):
     # Pair in file order. Do not borrow another tap's ON, even on the same key.
     # Older traces have no edge IDs, so their SPACE rows cannot establish intent.
+    vision_ids = {row[5] for row in rows if row[0] == "VISION" and len(row) >= 8}
     presses = {}
     current = None
     extra = duplicates = wrong = unpaired_off = legacy = 0
@@ -60,7 +61,7 @@ def space_report(rows):
         tag = row[0]
         if tag in {"RESET", "PAUSE"}:
             current = None
-        elif tag == "SPACE":
+        elif tag == source:
             if len(row) < 8:
                 legacy += 1
                 continue
@@ -76,6 +77,8 @@ def space_report(rows):
                 presses[seq]["end"] = row[4]
                 current = None
         elif tag in {"ON", "OFF"}:
+            if (len(row) >= 8 and row[5] in vision_ids) != (source == "VISION"):
+                continue
             if len(row) < 8:
                 # Automatic/serial modes and old traces lack a manual press ID.
                 untagged_on += tag == "ON"
@@ -125,6 +128,20 @@ def space_report(rows):
     }
 
 
+def vision_report(rows):
+    if not any(row[0] in {"VISION", "LIFT"} for row in rows):
+        return None
+    r = space_report(rows, source="VISION")
+    return {
+        "down": r["space_down"], "matched": r["space_matched"],
+        "missing_on": r["space_without_on"], "extra_on": r["on_without_space"],
+        "pending": r["space_pending"], "missing_off": r["manual_off_missing"],
+        "frame_to_on_ms_median": r["space_to_on_ms_median"],
+        "frame_to_on_ms_p95": r["space_to_on_ms_p95"],
+        "presses": r["space_presses"],
+    }
+
+
 def guided_report(rows):
     """Keep prompted attempts separate from free input and interruptions."""
     if not any(row[0] == "TEST_BEGIN" for row in rows):
@@ -133,7 +150,9 @@ def guided_report(rows):
     fields = ("id", "stage", "attempt", "target", "selected", "sound", "delay_us",
               "off", "early", "changed", "motion_frames", "cancelled")
     for row in rows:
-        if row[0] == "TEST_TRIAL":
+        if row[0] == "TEST_BEGIN":
+            result["source"] = "VISION" if row[-1] == "VISION" else "SPACE"
+        elif row[0] == "TEST_TRIAL":
             values = ints(row, len(fields))
             if values:
                 result["trials"].append(dict(zip(fields, values)))
@@ -202,6 +221,7 @@ def analyze(path: Path):
     report = {
         "file": str(path),
         "guided": guided_report(rows),
+        "vision": vision_report(rows),
         "key_frames": len(key_rows),
         "index_states": dict(index_states),
         "single_slot0_key_frames": single_left_slot,
@@ -243,19 +263,26 @@ def main():
                   f"换键正确 {stats.get('alternate_ok')}，滑动通过 {stats.get('slide_ok')}，"
                   f"与目标不符 {stats.get('wrong')}，疑似跳键 {stats.get('bounces')}")
             if stats.get("n_delay"):
-                print(f"计分按键到软件 ON 中位数/P95 {stats.get('median_us')}/{stats.get('p95_us')} μs")
+                origin = "触发帧" if guide["source"] == "VISION" else "空格"
+                print(f"计分{origin}到软件 ON 中位数/P95 {stats.get('median_us')}/{stats.get('p95_us')} μs")
         print("以下为全部输入，包含跟踪和中断时的按键。")
     print(f"选键帧: {report['key_frames']}，有效原始帧: {report['raw_key_frames']}，无有效键: {report['lost_key_frames']}")
     if report["index_states"]:
         print(f"主摄状态 {report['index_states']}，单手跟随从左侧槽选键 {report['single_slot0_key_frames']} 帧")
     print(f"滤波改变: {report['filtered_key_frames']}，黑白键短跳（原始/选中） {report['black_white_bounces']}/{report['selected_black_white_bounces']}")
     print(f"锁音变化: {report['held_note_changes']}，ON/OFF: {report['sound_on']}/{report['sound_off']}")
+    if report["vision"]:
+        v = report["vision"]
+        print(f"视觉敲击 {v['down']}，匹配起音 {v['matched']}，缺起音 {v['missing_on']}，缺停音 {v['missing_off']}")
+        if v["matched"]:
+            print(f"触发帧到软件 ON 中位数/P95 {v['frame_to_on_ms_median']:.2f}/{v['frame_to_on_ms_p95']:.2f} ms")
+        print("视觉事件不能单独确认物理触桌时刻或未识别的敲击。")
     if report["space_down"]:
         print(f"空格 {report['space_down']}，未选中 {report['space_rejected']}，匹配 {report['space_matched']}，未结束 {report['space_pending']}")
         print(f"有效键漏响 {report['space_without_on']}，额外起音 {report['on_without_space']}，其中重复 {report['duplicate_on']}，错音 {report['wrong_pitch_on']}")
         if report["space_matched"]:
             print(f"空格到软件 ON 中位数/P95 {report['space_to_on_ms_median']:.4f}/{report['space_to_on_ms_p95']:.3f} ms")
-    else:
+    elif not report["vision"]:
         print("缺少带编号的空格输入，无法评估漏响和延迟。")
     print(f"帧龄中位数/P95: {report['frame_age_ms_median']}/{report['frame_age_ms_p95']} ms")
 

@@ -3,7 +3,7 @@
 #include <array>
 namespace glove {
 struct Simulator {
- enum Pattern {Normal,Fast,Light,Heavy,Air,Wrist,Jitter,Manual};
+ enum Pattern {Normal,Fast,Light,Heavy,Air,Wrist,Jitter,Manual,CameraTap};
  bool enabled=false,held=false;
  int pattern=Normal,position=0,cursor=0;
  int64_t next=-1;

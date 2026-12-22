@@ -50,7 +50,28 @@ struct Finger{
   }
  }
 };
+// Index extension relative to the knuckles and neighboring fingers.
+// Available before the separate two-hand keyboard has been calibrated.
+struct IndexPose {
+ float y=0,z=0;
+ static IndexPose from(const Hand& hand,float aspect,float scale){
+  const auto& a=hand.p;
+  auto component=[&](float Point::*axis){
+   auto reach=[&](int i){return a[i].*axis-a[i-3].*axis;};
+   float u=reach(12),v=reach(16),w=reach(20);
+   float common=u+v+w-std::min({u,v,w})-std::max({u,v,w});
+   return (reach(8)-.7f*common)/scale;
+  };
+  return {component(&Point::y)/aspect,component(&Point::z)};
+ }
+ IndexPose operator-(IndexPose b)const{return {y-b.y,z-b.z};}
+ float dot(IndexPose b)const{return y*b.y+z*b.z;}
+ float norm()const{return std::hypot(y,z);}
+ void approach(IndexPose b,float rate){y+=(b.y-y)*rate;z+=(b.z-z)*rate;}
+};
 struct Palm {
+ IndexPose indexPose;
+ bool reacquired=false;
  float x=0,y=0,label=0,scale=0;
  int64_t seen=-10000;
  std::array<Finger,5> tips{};
@@ -136,7 +157,8 @@ struct Engine {
    float scale=scaleOf(h,aspect);
    float move=std::hypot(p.x-a[9].x,(p.y-a[9].y)/aspect)/scale;
    bool acquired=now-p.seen>lossMs() || move>.78f;
-   reacquired[side]=acquired;
+   p.indexPose=IndexPose::from(h,aspect,scale);
+   p.reacquired=reacquired[side]=acquired;
    if(acquired)p.clear();
    if(move>(auxiliary?.18f:.12f)||acquired)stable=false;
    p.seen=now;p.scale=scale;p.x=a[9].x;p.y=a[9].y;

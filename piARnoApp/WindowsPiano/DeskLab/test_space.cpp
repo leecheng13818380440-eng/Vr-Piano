@@ -102,7 +102,7 @@ int wmain(int argc,wchar_t** argv){
  };
  auto begin=[&](){
   click(desk::TestStart);
-  assert(g.stage==desk::DeskGuide::Seek&&m.trace.is_open()&&m.manualMode());
+  assert(g.stage==desk::DeskGuide::Seek&&m.trace.is_open()&&!m.cameraTap()&&m.directMode());
   point(7.5,.8);m.updateIndex(e.now);
   assert(g.stage==desk::DeskGuide::Sweep&&g.valid==1);
   g.tick(1000,m.trace);g.tick(2000,m.trace);
@@ -158,6 +158,75 @@ int wmain(int argc,wchar_t** argv){
  faulty.down(2,60,400);faulty.output(2,true,60,500);faulty.release(false,600,out);
  assert(faulty.noOff==1&&faulty.latency().first==100);
  puts("PASS guided test UI, full 23 presses, slide, focus, timing, rejected/wrong, missing, extra and partial save");
+
+ // Camera mode starts with a static single hand. Only landmarks change;
+ // neither an artificial glove frame nor a key message can count as a tap.
+ click(desk::TapMode);assert(m.cameraTap());
+ click(desk::TestStart);assert(m.cameraTap());
+ space(true);space(false);assert(!m.pressId);
+ e=desk::Engine{};
+ obs.count=1;obs.aspect=1;obs.ms=desk::clockMs()-50;
+ hand(0,.3f,7.5);
+ auto cameraFrame=[&](float lift){
+  Sleep(35);
+  obs.ms=desk::clockMs()-10;
+  obs.hands[0].p[8].z=lift;
+  e.update(obs,false,false);m.dispatchFrame(desk::clockMs());
+ };
+ for(int i=0;i<3;i++)cameraFrame(i==1?-.04f:0);
+ assert(g.stage==desk::DeskGuide::Sweep&&m.tap.state==desk::IndexTap::Rest&&!m.pressId);
+ g.tick(100,m.trace);g.tick(20100,m.trace);
+ for(int i=0;i<17;i++)cameraFrame(0);
+ assert(m.tap.state==desk::IndexTap::Learn&&!m.sim.held);
+ cameraFrame(-.04f);cameraFrame(0);assert(!m.pressId);
+ cameraFrame(-.04f);cameraFrame(-.04f);
+ assert(m.tap.stroke.armed&&m.tap.state==desk::IndexTap::Ready);
+ cameraFrame(0);assert(m.sent[60]&&m.sim.held&&m.pressId==1);
+ cameraFrame(0);cameraFrame(0);assert(m.pressId==1);
+ cameraFrame(-.04f);assert(!m.sim.held&&m.sent.none()&&g.correct[0]==1);
+ cameraFrame(-.04f);cameraFrame(0);assert(m.sent[60]);
+ obs.count=0;cameraFrame(0);assert(m.sent.none()&&!m.sim.held&&g.cancelled==1&&g.step==1);
+ obs.count=1;cameraFrame(0);cameraFrame(0);assert(m.pressId==2);
+ click(desk::TestStop);
+ ifstream visionFile(m.tracePath);string vision((istreambuf_iterator<char>(visionFile)),{});
+ assert(vision.find("\nSPACE ")==string::npos&&vision.find("\nVISION ")!=string::npos);
+ // Translate all landmarks together to each projected target. Only the
+ // index moves in depth. The camera alone must advance all 23 trials.
+ click(desk::TestStart);assert(m.cameraTap());
+ auto moveHand=[&](double u,double v){
+  auto pt=m.plane.keyPoint(desk::Plane::Projection(m.plane),u,v);
+  auto& pts=obs.hands[0].p;
+  float dx=float(pt.x)-pts[8].x,dy=float(pt.y)-pts[8].y;
+  for(auto& p:pts){p.x+=dx;p.y+=dy;}
+ };
+ cameraFrame(0);g.tick(100,m.trace);g.tick(20100,m.trace);
+ for(int j=0;j<17;j++)cameraFrame(0);
+ for(int i=0;i<23;i++){
+  const int keys[]={60,61,62,61,60};
+  int key=i>=10&&i<20?keys[i%5]:60;
+  moveHand(key==61?8:key==62?8.5:7.5,key==61?.2:.8);
+  cameraFrame(-.04f);cameraFrame(-.04f);cameraFrame(-.04f);
+  cameraFrame(0);assert(m.sim.held&&m.sent[key]);
+  if(i>=20){
+   moveHand(8.5,.8);cameraFrame(0);moveHand(9.5,.8);cameraFrame(0);
+   assert(m.sent[60]&&m.sent.count()==1);
+  }
+  cameraFrame(-.04f);assert(!m.sim.held&&m.sent.none());
+ }
+ assert(g.complete&&g.on==23&&g.off==23&&g.attempts==23&&g.slides==3);
+ assert(g.correct[0]==10&&g.correct[1]==10&&!g.cancelled);
+ click(desk::TestClose);click(desk::SimFirst+glove::Simulator::Manual);
+ assert(m.directMode()&&!m.cameraTap());
+ for(float sign:{-1.f,1.f}){
+  desk::IndexTap tap;int64_t ms=0;
+  auto feed=[&](float value,int key=60){tap.sample({sign*value,0},key,ms+=40);};
+  for(int i=0;i<18;i++)feed(.005f*(i%2));
+  feed(.2f);feed(.25f);feed(0,-1);assert(!tap.down());
+  feed(.2f);feed(.2f);feed(0);assert(tap.down());
+  feed(0,64);assert(tap.stroke.down==60);
+  feed(.2f);assert(!tap.down());feed(.2f);ms+=200;feed(0);assert(!tap.down());
+ }
+ puts("PASS camera-only onset, hold, lift, loss, both directions, no SPACE, guide accounting and source switch");
  m.active=false;camera.state=0;
  puts("PASS Win32 short tap, PCM, repeat, lock, no hand, loss, focus, stale, same-key retrigger");
 }
