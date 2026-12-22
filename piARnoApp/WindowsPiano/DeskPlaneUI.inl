@@ -90,6 +90,7 @@
     glBegin(mode);vertex(l,0);vertex(r,0);vertex(r,bottom);vertex(l,bottom);glEnd();
    };
    color(ink,down||lit?.85f:black?.69f:.19f);quad(GL_QUADS);
+   if(guide.target()==k&&!lit&&!down){color(0xa382ff,.76f);quad(GL_QUADS);}
    color(black?0x233348:0xffefda,editing?.85f:.52f);quad(GL_LINE_LOOP);
    if(editing&&w>525){
     auto a=plane.keyPoint(pr,(l+r)*.5,black?.31:.79);

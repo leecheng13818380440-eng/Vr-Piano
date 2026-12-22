@@ -913,7 +913,8 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
   }
   if(msg==WM_KEYDOWN){
    if(!(lp&(1L<<30))){
-    if(wp==VK_ESCAPE)table.leave();
+    if(wp==VK_ESCAPE&&table.guide.visible())table.command(table.guide.running()?desk::TestStop:desk::TestClose);
+    else if(wp==VK_ESCAPE)table.leave();
     else if(wp==VK_SPACE&&!table.take.busy())table.calibrate();
    }
    return 0;

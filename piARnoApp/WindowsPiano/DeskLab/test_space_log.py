@@ -2,7 +2,7 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from analyze_glove_log import analyze, space_report
+from analyze_glove_log import analyze, guided_report, space_report
 
 
 def summarize(text):
@@ -47,6 +47,16 @@ ON 7 64 0 0
             r = analyze(path)
             self.assertEqual(r["index_states"], {"OK": 2, "OUTSIDE": 1, "NO_RIGHT": 1})
             self.assertEqual(r["single_slot0_key_frames"], 1)
+
+    def test_guided_progress(self):
+        self.assertIsNone(guided_report([["SPACE"]]))
+        rows = [s.split() for s in ("TEST_BEGIN 1 1 1 1 0", "TEST_TRIAL 1 4 2 61 60 60 50 1 0 0 0 0",
+                                   "TEST_TRIAL 2 4", "TEST_RESULT PARTIAL attempts=1")]
+        self.assertEqual(guided_report(rows)["status"], "IN_PROGRESS")
+        rows[-1].extend(["wrong=1", "p95_us=50"])
+        g = guided_report(rows)
+        self.assertEqual((g["status"], g["summary"]["wrong"]), ("PARTIAL", 1))
+        self.assertEqual([r["target"] for r in g["trials"]], [61])
 
     def test_legacy_and_live_snapshot(self):
         r = summarize("SPACE 1 52 0\nON 1 52 0 0\nSPACE 2 60 0 DOWN 1 OK 2000")

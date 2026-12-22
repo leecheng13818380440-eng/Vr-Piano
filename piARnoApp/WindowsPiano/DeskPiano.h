@@ -102,10 +102,13 @@ struct Monitor {
  void end(){stop=true;if(output.joinable())output.join();}
  ~Monitor(){end();}
 };
-enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,PlaneFlip,ViewToggle,Report,RecordTrace,FollowSingle,Skip};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,PlaneFlip,ViewToggle,Report,RecordTrace,FollowSingle,TestStart,TestStop,TestClose,Skip};
 constexpr int KeyId=300;
 #include "DeskLab/DesktopTake.h"
+#include "DeskGuide.h"
 struct Mode {
+ DeskGuide guide;
+ #include "DeskGuideUI.inl"
  DesktopTake take;
  glove::Port port;
  glove::Simulator sim;
@@ -135,6 +138,10 @@ struct Mode {
   if(on){sent.set(key);++g.hits;}
   piano.keys(sent);
   auto us=clockUs();
+  if(guide.running()){
+   guide.output(pressId,on,note,us);
+   if(!on&&sim.held)guide.trial.early=true;
+  }
   if(trace.is_open()){
    trace<<(on?"ON ":"OFF ")<<us/1000<<' '<<note<<" 0 "<<engine.now<<' '
         <<pressId<<' '<<us<<' '<<reason<<'\n';
@@ -145,6 +152,7 @@ struct Mode {
  }
  void manual(bool pressed){
   const auto us=clockUs();
+  if(guide.visible()&&(!guide.running()||pausedInput||background))return;
   if(pressed==sim.held)return;
   if(pressed){
    if(!manualMode()&&!editing&&!pausedInput&&!background){
@@ -160,6 +168,7 @@ struct Mode {
    pressedKey=visionKey(us/1000);
    const char* why=pressedKey>=0?"OK":rawIndexKey(us/1000)>=0?"PENDING":indexReason(us/1000);
    spaceEvent("DOWN",why,us);
+   guide.down(pressId,pressedKey,us);
    if(pressedKey>=0)manualOutput(pressedKey,"PRESS");
    else spaceStatus=editing||pausedInput||background?L"感应暂停":L"空格已收到  ·  未选中琴键";
   }else finishSpace("UP",us);
@@ -171,6 +180,10 @@ struct Mode {
   sim.held=false;
   if(manualMode())manualOutput(-1,"RELEASE");
   pressedKey=-1;
+  if(guide.running()){
+   guide.release(string_view(edge)!="UP",us,trace);
+   if(guide.complete)endGuide();
+  }
  }
  void report(){
   if(trace.is_open())trace.flush();
@@ -208,6 +221,7 @@ struct Mode {
    else if(tag=="F"){long long t,age;if(s>>t>>age&&age>=0){ageSum+=int(age);ageCount++;}}
   }
   wstring text=L"日志："+best.filename().wstring()+L"\n选键帧 "+to_wstring(frames)+L"  · 有效原始 "+to_wstring(raw)+L"\n滤波改变 "+to_wstring(filtered)+L"\n软件指令 ON/OFF "+to_wstring(on)+L"/"+to_wstring(off);
+  if(guide.visible())text+=L"\n包含跟踪和中断时的按键，评分以测试结果页为准。";
   if(ageCount)text+=L"\n帧龄平均 "+to_wstring(ageSum/ageCount)+L" ms";
   if(downs){
    text+=L"\n空格 "+to_wstring(downs)+L"  ·  无有效键 "+to_wstring(invalid)+L"  ·  匹配起音 "+to_wstring(delays.size())+L"  ·  停音 "+to_wstring(manualOff);
@@ -353,14 +367,18 @@ struct Mode {
  int64_t traceEnd=0,flushAt=0;
  bool suspended=false;
  void startTrace(){
-  auto t=clockMs();
   if(trace.is_open())return;
-  tracePath=root/"DeskHands"/("taps-"+to_string(t)+"-"+to_string(GetCurrentProcessId())+".log");
+  auto stamp=clockMs();
+  auto folder=root/"DeskHands";
+  error_code err;fs::create_directories(folder,err);
+  do{
+   tracePath=folder/("taps-"+to_string(stamp++)+"-"+to_string(GetCurrentProcessId())+".log");
+  }while(fs::exists(tracePath,err));
   trace.clear();trace.open(tracePath,ios::app);
   if(!trace)return;
   pressId=0;spaceStatus.clear();
   trace<<"# SPACE ms key frame_ms edge id reason us\n# Manual ON/OFF append id us reason\n";
-  traceEnd=t+600000;
+  traceEnd=clockMs()+600000;
   trace<<"# INDEX frame_ms hands slot single_follow state\n";
   trace<<"# KEY frame_ms raw selected candidate held\n";
   trace<<"# F frame_ms age_ms visible ready sensitivity fusion exposure wb autoExp autoWB audioError fixed\n"
@@ -417,6 +435,7 @@ struct Mode {
    trace<<(next[k]?"ON ":"OFF ")<<clockMs()<<' '<<k<<' '<<(mouse==k)<<' '<<engine.now<<'\n';
  }
  void clear(){
+  if(guide.running())guide.suspend();
   finishSpace("CANCEL",clockUs());
   handFrame={};selection.reset();lastSlot=-1;
   if(sim.enabled)sim.reset();
@@ -444,6 +463,8 @@ struct Mode {
  }
  void leave(bool restore=true){
   if(!active)return;
+  if(guide.running())endGuide();
+  guide={};
   editing=false;corner=-1;profile.clear();port.close();port.enabled=false;sim.enabled=false;
   take.cancel(L"");take.enabled=false;
   clear();mic.close();stopSide();live.end();camera.shutdown();monitor.end();active=false;
@@ -457,6 +478,12 @@ struct Mode {
   }
  }
  void command(int id){
+  if(sim.enabled&&id==TestStart&&!editing){startGuide();return;}
+  if(guide.visible()){
+   if(id==TestStop&&guide.running()){endGuide();return;}
+   if(id==TestClose&&!guide.running()){guide={};return;}
+   if(id!=Back&&!(id==Report&&!guide.running())&&!(id==Pause&&guide.running()))return;
+  }
   if(id==FollowSingle&&sim.enabled){clear();followSingle=!followSingle;return;}
   if(id==RecordTrace){
    if(!sim.held&&!trace.is_open())startTrace();
@@ -549,7 +576,8 @@ struct Mode {
  }
  void updateIndex(int64_t t){
   int slot=indexSlot(engine);
-  if(engine.visible&&lastSlot>=0&&slot!=lastSlot){
+  bool changed=engine.visible&&lastSlot>=0&&slot!=lastSlot;
+  if(changed){
    // Never transfer an active press or the previous filter to another slot.
    selection.reset();
    if(manualMode())manualOutput(-1,"HAND_CHANGED");
@@ -562,14 +590,17 @@ struct Mode {
   auto& tip=engine.palms[slot].tips[1];
   if(raw<0)selection.reset();
   else selection.update(plane,engine.now,tip.x,tip.y,port.gate.down<0?-1:port.gate.down-engine.base);
-  if(trace.is_open())trace<<"KEY "<<engine.now<<' '<<raw<<' '<<visionKey(t)<<' '
+  int selected=visionKey(t);
+  if(guide.running())guide.frame(engine.now,raw,selected,changed,trace);
+  if(trace.is_open())trace<<"KEY "<<engine.now<<' '<<raw<<' '<<selected<<' '
     <<(selection.pending<0?-1:engine.base+selection.pending)<<' '<<port.gate.down<<'\n';
  }
  void poll(){
   if(take.busy()&&(background||pausedInput))take.cancel(L"已暂停，本次未保存");
   syncMic();
+  if(guide.running()&&!trace)endGuide();
   if(trace.is_open()){
-   if(clockMs()>=traceEnd&&!sim.held)trace.close();
+   if(!guide.running()&&clockMs()>=traceEnd&&!sim.held)trace.close();
    else if(suspended!=(pausedInput||background)){
     suspended=!suspended;
     trace<<(suspended?"PAUSE ":"RESUME ")<<clockMs()<<endl;
@@ -579,6 +610,7 @@ struct Mode {
    engine.cancel();witness.cancel();pairGate.reset();
    lock_guard<mutex> guard(live.gate);live.queue.clear();return;
   }
+  if(guide.running())guide.tick(clockMs(),trace);
   if(port.enabled)loadPlane();
   pollSide();
   {
@@ -692,6 +724,11 @@ struct Mode {
    buttons.push_back({KeyId+k,xx,y,width,height});
    Color tc=(on||target)?ground:black?0xc5d6e9:0x36526c;
    text(xx+width/2,y+height-(black?18:19),wide(pitch(k)),black?13:16,tc);
+   if(guide.target()==k){
+    float cx=xx+width/2,cy=y+height-(black?42.f:45.f);
+    box(cx-21,cy-10,42,20,6,0x6343b0);
+    text(cx,cy,L"目标",13,studio::white);
+   }
    if(port.enabled)return;
    int c=0;
    for(int side=0;side<2;side++)for(int i=0;i<5;i++){
@@ -815,10 +852,14 @@ struct Mode {
    for(auto& b:buttons)b.x+=dx;
    SwapBuffers(dc);return;
   }
-  button(Tune,284,31,82,L"调主摄",tuningOpen&&!tuneAux);
-
   bool liveVideo=camera.state==2;
   wstring source=liveVideo?camera.deviceName:L"相机";
+  if(guide.visible()){
+   text(398,31,L"食指与空格测试",17,green,0);
+   text(1378,31,L"紫色为目标键     黄色为当前选键     绿色为发声键",15,studio::muted,1);
+  }else{
+  button(Tune,284,31,82,L"调主摄",tuningOpen&&!tuneAux);
+
   box(374,11,353,40,10,0x101f32);
   if(port.enabled)button(PlaneEdit,507,31,160,L"调整琴区",true);
   if(sim.enabled)button(TuneAux,379,31,115,L"调副摄",tuningOpen&&tuneAux);
@@ -832,6 +873,7 @@ struct Mode {
   button(Mirror,1003,31,86,L"左右镜像",mirror);
   button(Turn,1098,31,90,L"转 180°",turn);
   button(Back,1254,31,152,L"返回练习室   Esc",true);
+  }
   float kh=std::clamp(H*.255f,158.f,245.f),ky=H-kh-28,ph=ky-147;
   float pw=(debug||tuningOpen)?720.f:898.f;
   bool split=dual&&!tuningOpen&&!sim.enabled;
@@ -893,6 +935,7 @@ struct Mode {
    text(52,79+ph-27,msg,16,both?green:0xffc36c,0,454);
    text(518,79+ph-27,L"主摄 "+to_wstring(pairGate.candidates)+L"   双摄 "+to_wstring(pairGate.confirmed-pairGate.solo)+L"   单指 "+to_wstring(pairGate.solo)+L"   拦截 "+to_wstring(pairGate.blocked),16,studio::white,0,440);
   }else if(tuningOpen)imagePanel(ph,state);
+  else if(guide.visible())guidePanel(79+ph-27);
   else if(sim.enabled)simulationPanel(79+ph-27);
   else if(port.enabled)glovePanel(79+ph-27);
   else if(debug)diagnostics(ph,state);
@@ -911,6 +954,9 @@ struct Mode {
   text(976,224,engine.ready?L"抬起一指再敲桌，黄色短线表示已抬起。":L"十指自然张开，指尖贴桌静止约 1 秒。",15,studio::muted,0,406);
   if(ph>292)text(976,254,mic.device?L"麦克风已开 · 敲击声确认落指":L"可点下方琴键试音。空格键重新校准。",14,studio::muted,0);
   }
+  if(guide.visible()){
+   text(720,ky-33,guide.running()?L"右手食指选键    ·    空格控制起音和停音":L"本轮统计仅包含模拟器收到的输入和软件发声指令",16,studio::muted);
+  }else{
   float cy=79+ph-27;
   button(Calibrate,973,cy,156,port.enabled?L"重置跟踪":L"重新校准",false,true);
   if(!port.enabled)button(Sensitivity,1138,cy,130,engine.sensitivity==0?L"灵敏度 低":engine.sensitivity==1?L"灵敏度 中":L"灵敏度 高",true);
@@ -951,6 +997,7 @@ struct Mode {
   if(sim.enabled)button(FollowSingle,34,line,128,followSingle?L"单手跟随":L"仅右手",followSingle);
   else if(dual)text(98,line,L"双视角",16,green);
   else text(1406,line,engine.fixed?L"五指位  ·  左右手各五个白键":L"双八度  ·  14 个白键  /  10 个黑键",14,studio::muted,1,196);
+  }
   if(take.enabled)take.draw(ky,kh);else keyboard(ky,kh);
   for(auto& b:buttons)b.x+=dx;
   SwapBuffers(dc);

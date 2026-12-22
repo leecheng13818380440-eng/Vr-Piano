@@ -125,6 +125,31 @@ def space_report(rows):
     }
 
 
+def guided_report(rows):
+    """Keep prompted attempts separate from free input and interruptions."""
+    if not any(row[0] == "TEST_BEGIN" for row in rows):
+        return None
+    result = {"status": "IN_PROGRESS", "trials": []}
+    fields = ("id", "stage", "attempt", "target", "selected", "sound", "delay_us",
+              "off", "early", "changed", "motion_frames", "cancelled")
+    for row in rows:
+        if row[0] == "TEST_TRIAL":
+            values = ints(row, len(fields))
+            if values:
+                result["trials"].append(dict(zip(fields, values)))
+        elif row[0] == "TEST_RESULT" and len(row) >= 3:
+            stats = {}
+            for item in row[2:]:
+                key, _, value = item.partition("=")
+                try:
+                    stats[key] = int(value)
+                except ValueError:
+                    continue
+            if "p95_us" in stats:
+                result.update(status=row[1], summary=stats)
+    return result
+
+
 def analyze(path: Path):
     rows = read_log(path)
     key_rows = []
@@ -176,6 +201,7 @@ def analyze(path: Path):
     ages = [age for age in frame_age if age >= 0]
     report = {
         "file": str(path),
+        "guided": guided_report(rows),
         "key_frames": len(key_rows),
         "index_states": dict(index_states),
         "single_slot0_key_frames": single_left_slot,
@@ -208,6 +234,17 @@ def main():
     if args.json:
         args.json.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"日志: {report['file']}")
+    if report["guided"]:
+        guide = report["guided"]
+        print(f"引导测试 {guide['status']}，逐次记录 {len(guide['trials'])} 条")
+        if "summary" in guide:
+            stats = guide["summary"]
+            print(f"计分 {stats.get('attempts')} 次，定点正确 {stats.get('repeat_ok')}，"
+                  f"换键正确 {stats.get('alternate_ok')}，滑动通过 {stats.get('slide_ok')}，"
+                  f"与目标不符 {stats.get('wrong')}，疑似跳键 {stats.get('bounces')}")
+            if stats.get("n_delay"):
+                print(f"计分按键到软件 ON 中位数/P95 {stats.get('median_us')}/{stats.get('p95_us')} μs")
+        print("以下为全部输入，包含跟踪和中断时的按键。")
     print(f"选键帧: {report['key_frames']}，有效原始帧: {report['raw_key_frames']}，无有效键: {report['lost_key_frames']}")
     if report["index_states"]:
         print(f"主摄状态 {report['index_states']}，单手跟随从左侧槽选键 {report['single_slot0_key_frames']} 帧")
