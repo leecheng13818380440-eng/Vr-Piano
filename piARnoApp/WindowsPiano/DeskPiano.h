@@ -101,7 +101,7 @@ struct Monitor {
  void end(){stop=true;if(output.joinable())output.join();}
  ~Monitor(){end();}
 };
-enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,Skip};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,PlaneFlip,Skip};
 constexpr int KeyId=300;
 #include "DeskLab/DesktopTake.h"
 struct Mode {
@@ -264,6 +264,7 @@ struct Mode {
    trace<<(next[k]?"ON ":"OFF ")<<clockMs()<<' '<<k<<' '<<(mouse==k)<<' '<<engine.now<<'\n';
  }
  void clear(){
+  handFrame={};
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
   if(trace.is_open()){
@@ -308,10 +309,12 @@ struct Mode {
     clear();loadPlane();savedPlane=plane;editing=true;tuningOpen=false;corner=-1;pwImage=0;return;
    }
    if(editing){
+    if(id==PlaneFlip){plane.playerAbove=!plane.playerAbove;return;}
     if(id==PlaneReset){plane=Plane{};return;}
     if(id==PlaneSave){
      ofstream file(root/profile);
      for(auto a:plane.p)file<<a.x<<' '<<a.y<<'\n';
+     file<<plane.playerAbove<<'\n';
      file.close();
      if(!file){MessageBoxW(host,L"无法保存琴区，请检查目录权限。",L"琴区",MB_OK);return;}
     }else plane=savedPlane;
@@ -404,6 +407,7 @@ struct Mode {
    for(auto& obs:live.queue)if(obs.ms>accept&&t-obs.ms<180){
     int before=engine.lesson.target();
     take.observe(0,obs);
+    if(port.enabled)handFrame=obs;
     engine.update(obs,mirror,turn);
     if(before>=0&&before!=engine.lesson.target()){
      if(trace.is_open())trace<<"LEARN "<<obs.ms<<' '<<before<<' '<<engine.lesson.amplitude[before]<<'\n';
@@ -449,7 +453,7 @@ struct Mode {
   glTexCoord2f(u,v);glVertex2f(x,y);glTexCoord2f(1-u,v);glVertex2f(x+width,y);
   glTexCoord2f(1-u,1-v);glVertex2f(x+width,y+height);glTexCoord2f(u,1-v);glVertex2f(x,y+height);
   glEnd();glDisable(GL_TEXTURE_2D);
-  if(port.enabled){if(&camera==&::camera){drawPlane(x,y,width,height);if(editing)return;}}
+  if(port.enabled){if(&camera==&::camera){drawPlane(x,y,width,height);if(editing)return;restoreHands(x,y,width,height);}}
   else if(engine.ready&&!engine.fixed){
    for(int i=0;i<=14;i++){
     float pos=engine.left+i*engine.span/14;if(pos<0||pos>1)continue;
@@ -615,7 +619,8 @@ struct Mode {
   text(68,30,L"piARno",21,studio::white,0);
   text(180,30,take.enabled?L"桌面采集":L"十指桌面琴",19,studio::white,0);
   if(editing){
-   text(350,31,L"拖动四个绿点，对齐桌面 · 上边靠黑键，下边靠自己",17,green,0);
+   text(350,31,L"拖动绿点贴合桌面 · 白键前沿靠自己",17,green,0);
+   button(PlaneFlip,768,31,154,L"前后翻转");
    button(PlaneReset,936,31,120,L"恢复默认");
    button(PlaneUndo,1070,31,112,L"取消");
    button(PlaneSave,1196,31,210,L"保存琴区",false,true);

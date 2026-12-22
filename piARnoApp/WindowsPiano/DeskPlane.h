@@ -4,7 +4,8 @@
 namespace desk {
 struct Plane {
  struct XY { double x,y; };
- std::array<XY,4> p{{{.16,.53},{.89,.64},{.95,.965},{.055,.85}}};
+ std::array<XY,4> p{{{.14,.595},{.82,.815},{.765,.988},{.025,.791}}};
+ bool playerAbove=true;
  static constexpr double depth=.59,half=.33;
  static XY sub(XY a,XY b){return {a.x-b.x,a.y-b.y};}
  static double cross(XY a,XY b){return a.x*b.y-a.y*b.x;}
@@ -37,10 +38,13 @@ struct Plane {
    return {14*cross(w,v)/det,cross(u,w)/det};
   }
  };
+ XY keyPoint(const Projection& pr,double u,double v)const{
+  return pr.project(u,playerAbove?1-v:v);
+ }
  int hit(double x,double y)const{
   auto t=Projection(*this).inverse({x,y});
   if(!(t.x>=0&&t.x<14&&t.y>=0&&t.y<1))return -1;
-  return locate(float(t.x),t.y<depth);
+  return locate(float(t.x),(playerAbove?1-t.y:t.y)<depth);
  }
 };
 }

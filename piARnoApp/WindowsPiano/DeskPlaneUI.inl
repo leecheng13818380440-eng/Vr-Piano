@@ -1,3 +1,42 @@
+ Observation handFrame{};
+ // Paint the camera texture back through a landmark-based hand silhouette.
+ void restoreHands(float x,float y,float w,float h){
+  if(!handFrame.count||clockMs()-handFrame.ms>180)return;
+  glEnable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,::camera.tex);studio::color(studio::white);
+  auto vertex=[&](float sx,float sy){
+   float u=std::clamp(sx/w,0.f,1.f),v=std::clamp(sy/h,0.f,1.f);
+   glTexCoord2f(u,v);
+   glVertex2f(x+w*(mirror!=turn?1-u:u),y+h*(turn?1-v:v));
+  };
+  for(int i=0;i<handFrame.count;i++){
+   auto& hand=handFrame.hands[i];
+   float scale=Engine::scaleOf(hand,w/h)*w;
+   if(scale<.038f*w)continue;
+   auto& a=hand.p;
+   glBegin(GL_TRIANGLE_FAN);
+   for(int j:{0,1,2,5,9,13,17})vertex(a[j].x*w,a[j].y*h);
+   glEnd();
+   auto stroke=[&](int j,int k,float r){
+    float ax=a[j].x*w,ay=a[j].y*h,bx=a[k].x*w,by=a[k].y*h;
+    float d=std::hypot(ax-bx,ay-by);
+    if(d>.01f){
+     float nx=(ay-by)*r/d,ny=(bx-ax)*r/d;
+     glBegin(GL_QUADS);vertex(ax+nx,ay+ny);vertex(bx+nx,by+ny);
+     vertex(bx-nx,by-ny);vertex(ax-nx,ay-ny);glEnd();
+    }
+    glBegin(GL_TRIANGLE_FAN);vertex(bx,by);
+    for(int n=0;n<=14;n++){
+     float angle=n*.448799f;vertex(bx+r*cosf(angle),by+r*sinf(angle));
+    }
+    glEnd();
+   };
+   for(int j:{1,5,9,13,17}){
+    stroke(0,j,scale*.135f);
+    for(int k=j;k<j+3;k++)stroke(k,k+1,scale*(j==1?.115f:j==17?.082f:.093f));
+   }
+  }
+  glDisable(GL_TEXTURE_2D);
+ }
  Plane plane,savedPlane;
  bool editing=false;
  int corner=-1;
@@ -12,6 +51,7 @@
   profile=name;plane=Plane{};
   ifstream file(root/profile);Plane candidate;
   for(auto& a:candidate.p)if(!(file>>a.x>>a.y))return;
+  int above=1;if(file>>above)candidate.playerAbove=above!=0;
   if(candidate.valid())plane=candidate;
  }
  bool moveCorner(LPARAM lp,bool start){
@@ -38,7 +78,7 @@
   Plane::Projection pr(plane);
   int hover=visionKey(clockMs());
   auto vertex=[&](double u,double v){
-   auto a=pr.project(u,v);glVertex2f(x+w*a.x,y+h*a.y);
+   auto a=plane.keyPoint(pr,u,v);glVertex2f(x+w*a.x,y+h*a.y);
   };
   auto tile=[&](int note,double l,double r,double bottom,bool black){
    int k=engine.base+note;
@@ -47,10 +87,10 @@
    auto quad=[&](unsigned mode){
     glBegin(mode);vertex(l,0);vertex(r,0);vertex(r,bottom);vertex(l,bottom);glEnd();
    };
-   color(ink,down||lit?.85f:black?.87f:.27f);quad(GL_QUADS);
-   color(black?0x8daabd:studio::white,.8f);quad(GL_LINE_LOOP);
+   color(ink,down||lit?.85f:black?.69f:.19f);quad(GL_QUADS);
+   color(black?0x233348:0xffefda,editing?.85f:.52f);quad(GL_LINE_LOOP);
    if(editing&&w>525){
-    auto a=pr.project((l+r)*.5,black?.31:.79);
+    auto a=plane.keyPoint(pr,(l+r)*.5,black?.31:.79);
     text(x+w*a.x,y+h*a.y,wide(pitch(k)),13,black?studio::white:ground);
    }
   };
