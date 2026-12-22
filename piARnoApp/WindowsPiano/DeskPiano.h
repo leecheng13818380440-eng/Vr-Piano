@@ -133,7 +133,7 @@ struct Mode {
  wstring tapHint()const{
   if(background||pausedInput)return L"已暂停";
   if(sim.held)return lastPaired?L"副摄佐证 · 抬指停音":L"已触发 · 抬起食指停音";
-  if(tap.state==IndexTap::Rest)return L"食指放在琴键上，贴桌静止半秒";
+  if(tap.state==IndexTap::Rest)return L"食指自然落在键上，再抬起敲下";
   if(tap.stroke.armed)return L"已抬起 · 敲桌发声";
   if(tap.state==IndexTap::Learn)return L"在同一键上抬指，再落回桌面";
   return L"抬起食指再敲桌";
@@ -349,7 +349,7 @@ struct Mode {
    sideReturn.reset();
   else{
    if(p.reacquired)sideReturn.reset();
-   sideReturn.observe(p.indexPose,id,ms);
+   sideReturn.observe(p.indexPose,id,ms,tip.y);
    if(trace.is_open())trace<<"SIDEPOSE "<<ms<<' '<<id<<' '<<p.indexPose.y<<' '
      <<p.indexPose.z<<' '<<sideReturn.evidence<<'\n';
   }
@@ -422,6 +422,7 @@ struct Mode {
   pressId=0;spaceStatus.clear();
   trace<<"# SPACE ms key frame_ms edge id reason us\n# Manual ON/OFF append id us reason\n";
   trace<<"# VISION frame_ms key frame_ms edge id reason frame_us\n# LIFT frame_ms y z phase level armed held threshold\n";
+  trace<<"# CYCLE frame_ms dynamic rest_y raised velocity side_fresh\n";
   trace<<"# SIDEPOSE frame_ms slot y z return_ms\n# CONTACT frame_ms key secondary_ms paired return_speed\n";
   traceEnd=clockMs()+600000;
   trace<<"# INDEX frame_ms hands slot single_follow state\n";
@@ -634,14 +635,20 @@ struct Mode {
   // the lift but never fire without a current in-plane contact.
   if((reason!="OK"&&reason!="OUTSIDE")||palm.reacquired||
      (tap.last>=0&&ms-tap.last>180)||clockMs()-ms>180){
-   finishTrigger("CANCEL",clockUs());tap.interrupt();sideReturn.reset();return;
+   finishTrigger("CANCEL",clockUs());
+   if(reason=="TIP_OUT"&&engine.visible==1&&!palm.reacquired&&clockMs()-ms<=180)tap.missTip(ms);
+   else tap.interrupt();
+   sideReturn.reset();return;
   }
   if(ms<=tap.last)return;
   // At landing the smoothed key can still refer to the raised finger.
   int contact=selection.pending>=0&&raw==engine.base+selection.pending?raw:selected;
   bool matched=dual&&second.state==2&&side.status==1&&engine.visible==1&&
    witness.visible==1&&sideReturn.fresh(ms);
-  tap.sample(palm.indexPose,contact,ms,matched);
+  const auto& tip=palm.tips[1];
+  tap.frame(palm.indexPose,contact,ms,tip.x,tip.y,matched);
+  if(trace.is_open())trace<<"CYCLE "<<ms<<' '<<tap.dynamic<<' '<<tap.motion.rest.y<<' '
+    <<tap.motion.raised<<' '<<tap.motion.velocity<<' '<<matched<<'\n';
   if(trace.is_open())trace<<"LIFT "<<ms<<' '<<palm.indexPose.y<<' '<<palm.indexPose.z<<' '
     <<int(tap.state)<<' '<<tap.level<<' '<<tap.stroke.armed<<' '<<tap.down()<<' '<<tap.threshold<<'\n';
   if(tap.down()&&!sim.held){

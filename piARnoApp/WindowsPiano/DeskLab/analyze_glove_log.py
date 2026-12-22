@@ -133,8 +133,10 @@ def vision_report(rows):
         return None
     r = space_report(rows, source="VISION")
     contacts = [fields for row in rows if row[0] == "CONTACT" and (fields := ints(row, 4))]
+    cycles = dict(fields for row in rows if row[0] == "CYCLE" and (fields := ints(row, 2)))
     pairs = [abs(t - side) for t, _, side, paired in contacts if paired and side >= 0]
     return {
+        "dynamic_hits": sum(cycles.get(t) == 1 for t, *_ in contacts) if cycles else None,
         "contacts": len(contacts), "side_confirmed": len(pairs),
         "side_gap_ms_median": statistics.median(pairs) if pairs else None,
         "primary_only": sum(not paired for _, _, _, paired in contacts),
@@ -279,6 +281,8 @@ def main():
     if report["vision"]:
         v = report["vision"]
         print(f"视觉敲击 {v['down']}，匹配起音 {v['matched']}，缺起音 {v['missing_on']}，缺停音 {v['missing_off']}")
+        if v["dynamic_hits"] is not None:
+            print(f"动态轨迹起音 {v['dynamic_hits']} 次")
         if v["contacts"]:
             print(f"副摄佐证 {v['side_confirmed']}，主摄独立 {v['primary_only']}")
             if v["side_confirmed"]:

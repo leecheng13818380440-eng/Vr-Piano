@@ -35,22 +35,29 @@ struct ContactMap {
 // The side view is uncalibrated and slower. Detect a return toward a
 // previously observed pose in its own coordinate system, never a pitch.
 struct SideReturn {
- struct Sample {IndexPose p;int64_t ms;};
+ struct Sample {IndexPose p;int64_t ms;float y;};
  std::array<Sample,8> history{};
  int count=0,slot=-1;
  int64_t evidence=-1;
  void reset(){*this=SideReturn{};}
- void observe(IndexPose p,int id,int64_t ms){
+ void observe(IndexPose p,int id,int64_t ms,float y=-1){
   if(count&&ms<=history[count-1].ms)return;
   if(slot!=id||(count&&ms-history[count-1].ms>260))reset();
   slot=id;
+  // A low-rate side camera may miss the previous contact altogether.
+  // Require both projected descent and finger extension in this view.
+  if(count&&y>=0){
+   auto& q=history[count-1];
+   if(q.y>=0&&y-q.y>.035f&&p.y-q.p.y>.10f&&ms-q.ms<=180)
+    evidence=ms;
+  }
   if(count>=2){
    auto prev=history[count-1];
    auto step=p-prev.p;
    for(int i=count-2;i>=0&&ms-history[i].ms<=650;--i){
     auto excursion=prev.p-history[i].p;
     float span=excursion.norm();
-    if(span>.10f&&step.dot(excursion)<-.45f*span*span&&
+    if((y<0||y>=prev.y-.01f)&&span>.10f&&step.dot(excursion)<-.45f*span*span&&
        (p-history[i].p).norm()<span*.55f){
      evidence=ms;count=0;break;
     }
@@ -60,12 +67,12 @@ struct SideReturn {
    for(int i=1;i<count;++i)history[i-1]=history[i];
    --count;
   }
-  history[count++]={p,ms};
+  history[count++]={p,ms,y};
  }
  bool fresh(int64_t ms)const{return evidence>=0&&std::abs(ms-evidence)<=100;}
 };
 
-struct IndexTap {
+struct DepthTap {
  enum State {Rest,Learn,Ready};
  State state=Rest;
  ContactMap surface;
@@ -75,7 +82,7 @@ struct IndexTap {
  int64_t last=-1,peakAt=0;
  float threshold=0,level=0,speed=0,peak=0;
  bool confirmed=false,paired=false;
- void reset(){*this=IndexTap{};}
+ void reset(){*this=DepthTap{};}
  void interrupt(){
   stroke.clear();surface.restart();last=-1;high=0;level=peak=speed=0;paired=false;
   if(!confirmed)reset();
@@ -172,6 +179,133 @@ struct IndexTap {
    baseline=reference;baseline.approach(pose,.04f);
    surface.learn(key,baseline,ms);
   }
+ }
+};
+
+// Front-facing desk view. Y is in tracker coordinates (before the preview
+// reflection). A contact is a local turning point, not a fixed row of pixels.
+// Measure finger extension independently, so translating the whole hand cannot
+// qualify as a lift. Use elapsed time, not assumed camera frame rates.
+struct MotionCycle {
+ struct Point { float x,y; IndexPose pose; };
+ Point rest{},top{},prev{};
+ int count=0,above=0,note=-1,locked=-1;
+ int64_t last=-1,peakTime=-1,started=-1,lastStrike=-1000;
+ float deviation=0,velocity=0;
+ bool raised=false,held=false;
+ void clear(){
+  auto t=lastStrike;
+  *this=MotionCycle{};
+  lastStrike=t;
+ }
+ float rise()const{return std::max(.035f,4*deviation);}
+ void base(Point p,int key){
+  rest=p;note=key;count=1;above=0;raised=false;deviation=0;
+ }
+ // A second observation rejects a single bad landmark. Estimate the
+ // lower envelope quickly on the way down and slowly between strokes.
+ void track(Point p,int key){
+  if(key<0)return;
+  if(!count||key!=note||std::abs(p.x-rest.x)>.05f){base(p,key);return;}
+  float delta=p.y-rest.y;
+  float w=delta>0?.65f:.08f;
+  rest.y+=w*delta;rest.x+=.3f*(p.x-rest.x);
+  rest.pose.approach(p.pose,w);
+  deviation+=.15f*(std::min(.025f,std::abs(delta))-deviation);
+  ++count;
+ }
+ void sample(Point p,int key,int64_t t,bool side){
+  if(last>=0&&t-last>180)clear();
+  auto dt=t-last;last=t;
+  auto old=prev;prev=p;
+  float v0=velocity;
+  velocity=(p.y-old.y)*1000.f/dt;
+  if(!count){track(p,key);return;}
+  float height=rest.y-p.y;
+  float band=rise();
+  if(!raised){
+   if((!held&&count<2)||height<band||(rest.pose-p.pose).norm()<.10f){
+    above=0;
+    if(held&&key<0){clear();return;}
+    track(p,key);return;
+   }
+   if(!above){top=p;peakTime=started=t;}
+   if(++above<2)return;
+   held=false;raised=true;
+  }
+  if(p.y<top.y){top=p;peakTime=t;}
+  float span=rest.y-top.y;
+  // Don't turn a sweep across the keyboard or a slow settling wrist into a hit.
+  if(t-started>1600||std::abs(p.x-rest.x)>.10f){
+   clear();track(p,key);return;
+  }
+  if(t<=peakTime)return;
+  float pace=span/.40f;
+  // The fingertip can land at another depth on a neighbouring key.
+  // Recognize a local maximum after a fast approach, even if the previous
+  // contact height was never crossed. Do not extrapolate through a gap.
+  bool stopped=v0>=pace&&dt<=110&&velocity<v0*.35f&&velocity>=-v0*.55f;
+  bool rebound=stopped&&old.y>=rest.y-.35f*band;
+  float returned=p.y-top.y;
+  float tolerance=std::max(.45f*band,std::min(.04f,span*.23f));
+  if(side)tolerance=std::max(tolerance,.85f*band);
+  float dx=std::abs(p.x-rest.x);
+  bool vertical=span>dx*1.6f;
+  bool newDepth=stopped&&old.y-top.y>=span*.60f&&old.y-top.y>=band&&
+    std::abs(p.x-old.x)<.025f&&key>=0;
+  bool approaching=velocity>=pace||rebound||newDepth;
+  bool closeEnough=height<=tolerance&&returned>=span*(side?.52f:.65f);
+  // The same bend can project mostly onto Z for a steep camera.
+  // Count only motion back toward the original finger configuration.
+  auto excursion=rest.pose-top.pose;
+  bool extended=(p.pose-top.pose).dot(excursion)>=(side?.065f:.10f)*excursion.norm();
+  if((closeEnough||newDepth)&&vertical&&approaching&&extended&&key>=0&&t-lastStrike>=130){
+   lastStrike=t;held=true;locked=key;base(p,key);
+  }else if((height<=.25f*band&&(!approaching||key<0||!extended||!vertical))||
+           (key>=0&&t-peakTime>400&&returned>.5f*span)){
+   clear();track(p,key);
+  }
+ }
+};
+
+// One owner of the output at a time. A pronounced image-space arc takes
+// precedence. Retain pose-only strokes for a steep view with little Y travel.
+struct IndexTap : DepthTap {
+ MotionCycle motion;
+ bool dynamic=false;
+ void reset(){*this=IndexTap{};}
+ void interrupt(){motion={};dynamic=false;clipped=false;DepthTap::interrupt();}
+ // A single clipped tip at the apex is not a lost hand. Never carry a
+ // sounding note across the gap or issue an onset on the first frame back.
+ bool clipped=false;
+ void missTip(int64_t ms){
+  if(!clipped&&dynamic&&motion.raised&&!down()&&ms-last<=100)clipped=true;
+  else interrupt();
+ }
+ void frame(IndexPose p,int key,int64_t t,float x,float y,bool side){
+  if(t<=last)return;
+  if(last>=0&&t-last>180)interrupt();
+  if(clipped){
+   clipped=false;
+   if(key>=0||std::abs(x-motion.rest.x)>.06f||y>=motion.rest.y-motion.rise())interrupt();
+  }
+  motion.sample({x,y,p},key,t,side);
+  if(motion.raised||motion.held){
+   if(!dynamic)DepthTap::reset();
+   dynamic=true;last=t;state=Ready;
+   stroke.armed=motion.raised;stroke.down=motion.held?motion.locked:-1;
+   threshold=motion.rise();level=(motion.rest.y-y)/threshold;
+   speed=motion.velocity;paired=side&&motion.lastStrike==t;
+   return;
+  }
+  if(dynamic){DepthTap::reset();dynamic=false;}
+  bool wasHeld=down();
+  sample(p,key,t,side);
+  // Near-horizontal cameras have noisy relative Y estimates on a still
+  // fingertip. A pose-only strike must have meaningful depth motion.
+  if(!wasHeld&&down()&&(std::abs(axis.z)<.60f||t-motion.lastStrike<130)){
+   stroke.clear();paired=false;
+  }else if(!wasHeld&&down())motion.lastStrike=t;
  }
 };
 }

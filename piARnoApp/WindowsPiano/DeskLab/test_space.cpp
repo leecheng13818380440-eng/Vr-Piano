@@ -201,9 +201,18 @@ int wmain(int argc,wchar_t** argv){
  cameraFrame(-.04f);cameraFrame(0);assert(m.sent[60]&&!m.lastPaired);
  obs.count=0;cameraFrame(0);assert(m.sent.none()&&!m.sim.held&&g.cancelled==1&&g.step==1);
  obs.count=1;cameraFrame(0);cameraFrame(0);assert(m.pressId==2);
+ // After reacquisition, a full arc starts without a half-second rest.
+ float contactY=obs.hands[0].p[8].y;
+ auto arc=[&](float dy){obs.hands[0].p[8].y=contactY-dy;cameraFrame(0);};
+ arc(0);arc(.075f);arc(.15f);arc(0);
+ assert(m.tap.dynamic&&m.sent[60]&&m.sim.held&&m.pressId==3);
+ arc(.075f);arc(.15f);
+ assert(!m.sim.held&&m.sent.none());
+ obs.hands[0].p[8].y=contactY;
  click(desk::TestStop);
  ifstream visionFile(m.tracePath);string vision((istreambuf_iterator<char>(visionFile)),{});
  assert(vision.find("\nSPACE ")==string::npos&&vision.find("\nVISION ")!=string::npos);
+ assert(vision.find("\nCYCLE ")!=string::npos);
  assert(vision.find("\nSIDEPOSE ")!=string::npos&&vision.find("\nCONTACT ")!=string::npos);
  puts("PASS synchronized side support, single consumption, primary pitch and camera fallback");
  // Translate all landmarks together to each projected target. Only the

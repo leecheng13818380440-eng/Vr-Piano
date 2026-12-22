@@ -71,6 +71,9 @@ OFF 109 61 0 91 2 109007 RELEASE
         r = vision_report(rows)
         self.assertEqual((r["contacts"], r["side_confirmed"], r["primary_only"]), (2, 1, 1))
         self.assertEqual(r["side_gap_ms_median"], 25)
+        self.assertIsNone(r["dynamic_hits"])
+        rows.extend([["CYCLE", "100", "1"], ["CYCLE", "101", "1"], ["CYCLE", "200", "0"]])
+        self.assertEqual(vision_report(rows)["dynamic_hits"], 1)
         self.assertEqual(vision_report([["LIFT", "0"]])["contacts"], 0)
 
     def test_guided_progress(self):

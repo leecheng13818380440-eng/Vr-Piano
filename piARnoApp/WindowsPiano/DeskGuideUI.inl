@@ -70,7 +70,7 @@
    L"从 C4 按住空格，向右滑过多个键再松开";
   if(cameraTap()&&!wait){
    if(sweep)hint=L"左右滑动，本阶段只跟踪。计时结束后再敲 C4";
-   else if(tap.state==IndexTap::Rest)hint=L"食指贴在目标键上静止半秒，其他手指自然放松";
+   else if(tap.state==IndexTap::Rest)hint=L"食指轻放在目标键上，抬起后自然敲下";
    else if(tap.state==IndexTap::Learn)hint=L"只抬起食指，稍停，再落回桌面";
    else if(phase==4)hint=L"敲下 C4，贴桌向右滑过几个键，再抬起";
    else hint=phase==2?L"轻敲 C4，抬指完成一次。无需空格":L"抬指移动到紫色目标键，敲桌后再抬起";
