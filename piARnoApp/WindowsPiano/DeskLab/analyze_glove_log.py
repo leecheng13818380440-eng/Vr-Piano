@@ -130,6 +130,8 @@ def analyze(path: Path):
     key_rows = []
     sound = []
     frame_age = []
+    index_states = Counter()
+    single_left_slot = 0
     for row in rows:
         if row[0] == "KEY" and len(row) >= 6:
             values = ints(row, 5)
@@ -144,6 +146,9 @@ def analyze(path: Path):
             # Explicit breaks must not join disjoint gestures into a bounce.
             if key_rows and key_rows[-1] is not None:
                 key_rows.append(None)
+        elif row[0] == "INDEX" and len(row) >= 6 and ints(row, 4):
+            index_states[row[5]] += 1
+            single_left_slot += row[2:6] == ["1", "0", "1", "OK"]
         elif row[0] == "F" and len(row) >= 3:
             values = ints(row, 2)
             if values:
@@ -172,6 +177,8 @@ def analyze(path: Path):
     report = {
         "file": str(path),
         "key_frames": len(key_rows),
+        "index_states": dict(index_states),
+        "single_slot0_key_frames": single_left_slot,
         "raw_key_frames": sum(original >= 0 for _, original, *_ in key_rows),
         "lost_key_frames": lost,
         "filtered_key_frames": filtered,
@@ -202,6 +209,8 @@ def main():
         args.json.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"日志: {report['file']}")
     print(f"选键帧: {report['key_frames']}，有效原始帧: {report['raw_key_frames']}，无有效键: {report['lost_key_frames']}")
+    if report["index_states"]:
+        print(f"主摄状态 {report['index_states']}，单手跟随从左侧槽选键 {report['single_slot0_key_frames']} 帧")
     print(f"滤波改变: {report['filtered_key_frames']}，黑白键短跳（原始/选中） {report['black_white_bounces']}/{report['selected_black_white_bounces']}")
     print(f"锁音变化: {report['held_note_changes']}，ON/OFF: {report['sound_on']}/{report['sound_off']}")
     if report["space_down"]:

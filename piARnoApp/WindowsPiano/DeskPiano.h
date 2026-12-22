@@ -5,6 +5,7 @@
 #include "DeskPlane.h"
 #include "DeskMic.h"
 #include <deque>
+#include <string_view>
 namespace desk {
 inline int64_t clockMs(){
  return chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now().time_since_epoch()).count();
@@ -101,7 +102,7 @@ struct Monitor {
  void end(){stop=true;if(output.joinable())output.join();}
  ~Monitor(){end();}
 };
-enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,PlaneFlip,ViewToggle,Report,RecordTrace,Skip};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,PlaneFlip,ViewToggle,Report,RecordTrace,FollowSingle,Skip};
 constexpr int KeyId=300;
 #include "DeskLab/DesktopTake.h"
 struct Mode {
@@ -157,9 +158,7 @@ struct Mode {
    }
    ++pressId;pressUs=us;sim.held=true;
    pressedKey=visionKey(us/1000);
-   const char* why=editing?"EDIT":background?"BACKGROUND":pausedInput?"PAUSED":
-     camera.state!=2||live.status!=1?"NOT_READY":!engine.visible||engine.palms[1].seen!=engine.now?"NO_HAND":
-     us/1000-engine.now>180?"STALE":pressedKey<0?"NO_KEY":"OK";
+   const char* why=pressedKey>=0?"OK":rawIndexKey(us/1000)>=0?"PENDING":indexReason(us/1000);
    spaceEvent("DOWN",why,us);
    if(pressedKey>=0)manualOutput(pressedKey,"PRESS");
    else spaceStatus=editing||pausedInput||background?L"感应暂停":L"空格已收到  ·  未选中琴键";
@@ -220,12 +219,47 @@ struct Mode {
   }else text+=L"\n未记录空格按下，无法判断漏响和延迟。";
   MessageBoxW(host,text.c_str(),L"当前日志分析",MB_OK|MB_ICONINFORMATION);
  }
+ // The generic two-hand tracker assigns a new lone hand by screen position.
+ // For simulation only, accept either slot when exactly one hand is visible.
+ bool followSingle=true;
+ int lastSlot=-1;
+ int indexSlot(const Engine& source)const{
+  if(&source==&witness)return reverse?0:1;
+  if(sim.enabled&&followSingle&&source.visible==1&&source.palms[0].seen==source.now
+     &&source.palms[1].seen!=source.now)return 0;
+  return 1;
+ }
+ const char* indexReason(int64_t t,int* key=nullptr)const{
+  if(key)*key=-1;
+  if(editing)return "EDIT";
+  if(background)return "BACKGROUND";
+  if(pausedInput)return "PAUSED";
+  if(camera.state!=2||live.status!=1)return "NOT_READY";
+  if(t-engine.now>180)return "STALE";
+  if(!engine.visible)return "NO_HAND";
+  const auto& palm=engine.palms[indexSlot(engine)];
+  if(palm.seen!=engine.now)return "NO_RIGHT";
+  const auto& f=palm.tips[1];
+  if(f.x<=0||f.x>=1||f.y<=0||f.y>=1)return "TIP_OUT";
+  int note=plane.hit(f.x,f.y);
+  if(note<0)return "OUTSIDE";
+  if(key)*key=engine.base+note;
+  return "OK";
+ }
+ const wchar_t* indexStatus(int64_t t)const{
+  string_view why=indexReason(t);
+  if(why=="NOT_READY")return L"主摄或模型未就绪";
+  if(why=="STALE")return L"主摄画面延迟";
+  if(why=="NO_HAND")return L"未检测到手 · 请露出手掌和手指";
+  if(why=="NO_RIGHT")return L"未匹配右手 · 可切换单手跟随";
+  if(why=="TIP_OUT")return L"食指尖超出画面";
+  if(why=="OUTSIDE")return L"已找到食指 · 请移入琴区";
+  if(why!="OK")return L"感应暂停";
+  return followSingle&&engine.visible==1?L"单手食指已跟踪":L"右食指已跟踪";
+ }
  IndexSelection selection;
  int rawIndexKey(int64_t t)const{
-  const auto& p=engine.palms[1];const auto& f=p.tips[1];
-  if(editing||!engine.visible||background||pausedInput||camera.state!=2||live.status!=1||
-     p.seen!=engine.now||t-engine.now>180||f.x<=0||f.x>=1||f.y<=0||f.y>=1)return -1;
-  int note=plane.hit(f.x,f.y);return note<0?-1:engine.base+note;
+  int key;indexReason(t,&key);return key;
  }
  int visionKey(int64_t t)const{
   if(rawIndexKey(t)<0)return -1;
@@ -327,6 +361,7 @@ struct Mode {
   pressId=0;spaceStatus.clear();
   trace<<"# SPACE ms key frame_ms edge id reason us\n# Manual ON/OFF append id us reason\n";
   traceEnd=t+600000;
+  trace<<"# INDEX frame_ms hands slot single_follow state\n";
   trace<<"# KEY frame_ms raw selected candidate held\n";
   trace<<"# F frame_ms age_ms visible ready sensitivity fusion exposure wb autoExp autoWB audioError fixed\n"
        <<"# T frame_ms finger(0..4L,5..9R) height_pct key armed pending down rejected_ms\n"
@@ -334,7 +369,7 @@ struct Mode {
  }
  void traceIndex(Engine& e,bool aux){
   if(!sim.enabled||!trace.is_open())return;
-  auto& palm=e.palms[aux&&reverse?0:1];
+  auto& palm=e.palms[indexSlot(e)];
   auto& f=palm.tips[1];
   bool seen=e.visible&&palm.seen==e.now&&f.x>0&&f.x<1&&f.y>0&&f.y<1;
   trace<<(aux?"R2S ":"R2P ")<<e.now<<' '<<e.ready<<' '<<seen<<' '<<(seen?f.x:-1)<<' '<<(seen?f.y:-1)<<' '<<(seen&&!aux?visionKey(clockMs()):-1)<<' '<<reverse<<'\n';
@@ -383,7 +418,7 @@ struct Mode {
  }
  void clear(){
   finishSpace("CANCEL",clockUs());
-  handFrame={};selection.reset();
+  handFrame={};selection.reset();lastSlot=-1;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
   if(trace.is_open()){
@@ -422,6 +457,7 @@ struct Mode {
   }
  }
  void command(int id){
+  if(id==FollowSingle&&sim.enabled){clear();followSingle=!followSingle;return;}
   if(id==RecordTrace){
    if(!sim.held&&!trace.is_open())startTrace();
    if(!trace)MessageBoxW(host,L"无法写入日志，请检查 DeskHands 目录。",L"日志",MB_OK);
@@ -511,6 +547,24 @@ struct Mode {
    case Pause:clear();pausedInput=!pausedInput;break;
   }
  }
+ void updateIndex(int64_t t){
+  int slot=indexSlot(engine);
+  if(engine.visible&&lastSlot>=0&&slot!=lastSlot){
+   // Never transfer an active press or the previous filter to another slot.
+   selection.reset();
+   if(manualMode())manualOutput(-1,"HAND_CHANGED");
+   else port.gate.silence();
+  }
+  lastSlot=engine.visible?slot:-1;
+  int raw;auto reason=indexReason(t,&raw);
+  if(sim.enabled&&trace.is_open())trace<<"INDEX "<<engine.now<<' '<<engine.visible<<' '
+    <<(engine.visible&&engine.palms[slot].seen==engine.now?slot:-1)<<' '<<followSingle<<' '<<reason<<'\n';
+  auto& tip=engine.palms[slot].tips[1];
+  if(raw<0)selection.reset();
+  else selection.update(plane,engine.now,tip.x,tip.y,port.gate.down<0?-1:port.gate.down-engine.base);
+  if(trace.is_open())trace<<"KEY "<<engine.now<<' '<<raw<<' '<<visionKey(t)<<' '
+    <<(selection.pending<0?-1:engine.base+selection.pending)<<' '<<port.gate.down<<'\n';
+ }
  void poll(){
   if(take.busy()&&(background||pausedInput))take.cancel(L"已暂停，本次未保存");
   syncMic();
@@ -541,12 +595,7 @@ struct Mode {
     }
     engine.confirm(mic.signal.tap,t);
     if(port.enabled){
-     int raw=rawIndexKey(t);
-     auto& tip=engine.palms[1].tips[1];
-     if(raw<0)selection.reset();
-     else selection.update(plane,engine.now,tip.x,tip.y,port.gate.down<0?-1:port.gate.down-engine.base);
-     if(trace.is_open())trace<<"KEY "<<engine.now<<' '<<raw<<' '<<visionKey(t)<<' '
-       <<(selection.pending<0?-1:engine.base+selection.pending)<<' '<<port.gate.down<<'\n';
+     updateIndex(t);
     }
     traceIndex(engine,false);play();traceFrame(t);
    }
@@ -608,7 +657,7 @@ struct Mode {
    for(int i=0;i<5;i++){
     auto& f=palm.tips[i];
     if(port.enabled){
-     if(i!=1||s!=((reverse && &engine==&witness)?0:1)||f.x<=0||f.x>=1||f.y<=0||f.y>=1)continue;
+     if(i!=1||s!=indexSlot(engine)||f.x<=0||f.x>=1||f.y<=0||f.y>=1)continue;
      float cx=x+f.x*width,cy=y+viewY(f.y,playerView)*height;
      Color ink=port.gate.down>=0?green:0xffbd46;
      box(cx-5,cy-5,10,10,5,ground);box(cx-3,cy-3,6,6,3,ink);
@@ -796,13 +845,11 @@ struct Mode {
    bool linked=second.state==2;
    float w=720.f;
    auto feed=[&](float x,Camera& cam,Engine& e,Live& tracker,bool aux){
-    int hand=aux&&reverse?0:1;
-    auto& palm=e.palms[hand];
-    bool seen=tracker.status==1&&e.visible&&palm.seen==e.now&&palm.tips[1].x>0&&palm.tips[1].x<1&&palm.tips[1].y>0&&palm.tips[1].y<1&&clockMs()-e.now<180;
+    auto now=clockMs();
     text(x,95,(aux?L"副摄  ·  ":L"主摄  ·  ")+cam.deviceName,15,studio::white,0,w-86);
     text(x+w,95,to_wstring(tracker.fps.load())+L" FPS",14,green,1);
     preview(x,117,w,ph-76,cam,e);
-    text(x,79+ph-18,tracker.status==2?L"手部模型异常":seen?L"右食指已跟踪":L"等待右食指",14,seen?green:0xffc364,0);
+    text(x,79+ph-18,tracker.status==2?L"手部模型异常":indexStatus(now),14,rawIndexKey(now)>=0?green:0xffc364,0,300);
    };
    feed(34,camera,engine,live,false);
    if(linked){
@@ -880,7 +927,7 @@ struct Mode {
   if(!port.enabled&&!take.enabled)button(Learn,378,line,120,lesson.active()?L"结束并试弹":L"逐指校准",lesson.active());
   if(port.enabled){
    int key=visionKey(clockMs());
-   wstring msg=background?L"窗口暂停":pausedInput?L"感应已暂停":key<0?L"右食指移入琴区 · 点上方「调整琴区」拖动四角":
+   wstring msg=background?L"窗口暂停":pausedInput?L"感应已暂停":key<0?L"食指移入琴区 · 点上方「调整琴区」拖动四角":
     wstring((key%12==1||key%12==3||key%12==6||key%12==8||key%12==10)?L"黑键  ":L"白键  ")+wide(pitch(key))+(port.gate.down>=0?L"    发声 "+wide(pitch(port.gate.down)):port.gate.armed?L"    已抬起":L"    等待抬指");
    text(698,line,msg,17,green,.5f,610);
    if(sim.enabled){
@@ -901,7 +948,7 @@ struct Mode {
    if(notes.empty())notes=count?L"已校准 "+to_wstring(count)+L" 指 · 请试弹":L"等待触键";
    text(772,line,notes,17,green,.5f,523);
   }
-  if(sim.enabled)text(98,line,second.state==2?L"双摄在线":L"单摄在线",15,green);
+  if(sim.enabled)button(FollowSingle,34,line,128,followSingle?L"单手跟随":L"仅右手",followSingle);
   else if(dual)text(98,line,L"双视角",16,green);
   else text(1406,line,engine.fixed?L"五指位  ·  左右手各五个白键":L"双八度  ·  14 个白键  /  10 个黑键",14,studio::muted,1,196);
   if(take.enabled)take.draw(ky,kh);else keyboard(ky,kh);

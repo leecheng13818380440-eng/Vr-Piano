@@ -1,6 +1,8 @@
 """Offline regression for press identity, cancellations and timing."""
 import unittest
-from analyze_glove_log import space_report
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from analyze_glove_log import analyze, space_report
 
 
 def summarize(text):
@@ -37,6 +39,14 @@ ON 7 64 0 0
         self.assertEqual((r["space_without_on"], r["wrong_pitch_on"], r["on_without_space"]), (1, 1, 2))
         self.assertEqual(r["untagged_on"], 1)
         self.assertIsNone(r["space_to_on_ms_median"])
+
+    def test_single_hand_log(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "trace.log"
+            path.write_text("INDEX 1 1 0 1 OK\nINDEX 2 1 0 1 OUTSIDE\nINDEX 3 2 1 1 OK\nINDEX 4 1 -1 0 NO_RIGHT\nINDEX 5")
+            r = analyze(path)
+            self.assertEqual(r["index_states"], {"OK": 2, "OUTSIDE": 1, "NO_RIGHT": 1})
+            self.assertEqual(r["single_slot0_key_frames"], 1)
 
     def test_legacy_and_live_snapshot(self):
         r = summarize("SPACE 1 52 0\nON 1 52 0 0\nSPACE 2 60 0 DOWN 1 OK 2000")

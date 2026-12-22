@@ -2,7 +2,7 @@
   using namespace studio;
   auto& g=port.gate;
   const wchar_t* names[]={L"正常敲击",L"快速连敲",L"轻敲",L"重敲",L"悬空弯指",L"手腕移动",L"传感器抖动",L"手动 · 空格"};
-  text(798,105,L"虚拟手套   /   右食指   ·   100 Hz",18,studio::white,0);
+  text(798,105,followSingle?L"虚拟手套   /   食指   ·   100 Hz":L"虚拟手套   /   右食指   ·   100 Hz",18,studio::white,0);
   text(1380,105,L"触发 "+to_wstring(g.hits)+L" 次",17,green,1);
   for(int i=0;i<8;i++)button(SimFirst+i,798+148*(i%4),147+46*(i/4),138,names[i],sim.pattern==i);
   const float top=222,base=bottom-83;
