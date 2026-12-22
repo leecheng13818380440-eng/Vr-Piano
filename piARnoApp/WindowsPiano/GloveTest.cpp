@@ -1,4 +1,4 @@
-#include "GloveInput.h"
+#include "GloveSim.h"
 #include <cassert>
 #include <iostream>
 using namespace glove;
@@ -34,5 +34,24 @@ int main(){
   send(0);send(900);send(900);g.check(ms,-1);assert(g.down<0);
   send(0);send(900);seq--;send(900);assert(g.down<0);
  }
+ Simulator sim;
+ Gate gate;
+ int expected[]={10,50,0,10,10,0,0};
+ for(int mode=0;mode<7;++mode){
+  sim.select(gate,mode);
+  for(int t=0;t<10000;t+=17)sim.tick(gate,t,62);
+  assert(gate.hits==expected[mode]&&!gate.errors);
+  for(int t=10000;t<12000;t+=17)sim.tick(gate,t,-1);
+  assert(gate.hits==expected[mode]&&gate.down<0);
+ }
+ gate.threshold=70;sim.select(gate,Simulator::Light);
+ for(int t=0;t<1000;t+=10)sim.tick(gate,t,60);
+ assert(gate.hits==1);
+ sim.select(gate,Simulator::Manual);
+ sim.tick(gate,0,61);sim.held=true;sim.tick(gate,30,61);
+ assert(gate.down==61);
+ sim.tick(gate,60,72);assert(gate.down==61);
+ sim.held=false;sim.tick(gate,90,72);assert(gate.down<0);
+ std::cout<<"PASS simulator 7 loops, no tracking, light threshold and manual hold/release"<<std::endl;
  std::cout<<"PASS R2 parser, split frames, wrap, reverse, calibration, 10 taps, lock, release, loss and faults\n";
 }

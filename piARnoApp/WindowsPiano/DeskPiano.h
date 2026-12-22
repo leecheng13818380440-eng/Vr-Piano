@@ -1,5 +1,6 @@
 #pragma once
 #include "GlovePort.h"
+#include "GloveSim.h"
 #include "DeskPair.h"
 #include "DeskMic.h"
 #include <deque>
@@ -99,12 +100,23 @@ struct Monitor {
  void end(){stop=true;if(output.joinable())output.join();}
  ~Monitor(){end();}
 };
-enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,Skip};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,Skip};
 constexpr int KeyId=300;
 #include "DeskLab/DesktopTake.h"
 struct Mode {
  DesktopTake take;
  glove::Port port;
+ glove::Simulator sim;
+ #include "GloveSimPanel.inl"
+ void manual(bool pressed){
+  if(!pressed){sim.held=false;return;}
+  if(background||pausedInput)return;
+  if(sim.pattern!=glove::Simulator::Manual){
+   command(SimFirst+glove::Simulator::Manual);
+   sim.tick(port.gate,clockMs(),visionKey(clockMs()));
+  }
+  sim.held=true;
+ }
  int visionKey(int64_t t)const{
   const auto& p=engine.palms[1];const auto& f=p.tips[1];
   if(!engine.ready||background||pausedInput||camera.state!=2||live.status!=1||
@@ -243,6 +255,7 @@ struct Mode {
    trace<<(next[k]?"ON ":"OFF ")<<clockMs()<<' '<<k<<' '<<(mouse==k)<<' '<<engine.now<<'\n';
  }
  void clear(){
+  if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
   if(trace.is_open()){
    for(int k=0;k<128;k++)if(sent[k])trace<<"OFF "<<clockMs()<<' '<<k<<" 0 "<<engine.now<<'\n';
@@ -267,7 +280,7 @@ struct Mode {
  }
  void leave(bool restore=true){
   if(!active)return;
-  port.close();port.enabled=false;
+  port.close();port.enabled=false;sim.enabled=false;
   take.cancel(L"");take.enabled=false;
   clear();mic.close();stopSide();live.end();camera.shutdown();monitor.end();active=false;
   engine.fixed=engine.requireSound=false;
@@ -282,6 +295,9 @@ struct Mode {
  void command(int id){
   if(port.enabled){
    auto& g=port.gate;
+   if(sim.enabled&&id>=SimFirst&&id<=SimReset){
+    clear();sim.select(g,id==SimReset?sim.pattern:id-SimFirst);return;
+   }
    switch(id){
     case PortNext:clear();port.next();return;
     case PortToggle:clear();port.connect();return;
@@ -375,7 +391,10 @@ struct Mode {
    }
    live.queue.clear();
   }
-  if(port.enabled)port.poll(clockMs(),visionKey(clockMs()));
+  if(sim.enabled){
+   auto now=clockMs();
+   if(!pausedInput&&!background)sim.tick(port.gate,now,visionKey(now));
+  }else if(port.enabled)port.poll(clockMs(),visionKey(clockMs()));
   if(take.busy())take.tick(clockMs());
   if(camera.state==4||live.status==2)engine.cancel();
   auto t=clockMs();engine.expire(t);engine.confirm(mic.signal.tap,t);play();
@@ -562,7 +581,7 @@ struct Mode {
   wstring source=liveVideo?camera.deviceName:L"相机";
   box(374,11,353,40,10,0x101f32);
   if(dual&&take.enabled)button(TuneAux,495,31,109,L"调副摄",tuningOpen&&tuneAux);
-  if(port.enabled)text(550,31,L"手套触发  +  视觉定位",17,green);
+  if(port.enabled)text(550,31,sim.enabled?L"模拟行程  +  相机选键":L"手套触发  +  视觉定位",17,green);
   else tab(Visual,378,31,104,L"纯视觉",!engine.fixed&&!engine.requireSound);
   if(!port.enabled&&!take.enabled)tab(Fusion,483,31,131,L"视觉＋声音",engine.requireSound);
   if(!port.enabled&&!take.enabled)tab(Fixed,615,31,108,L"固定十指",engine.fixed);
@@ -611,6 +630,7 @@ struct Mode {
    text(52,79+ph-27,msg,16,both?green:0xffc36c,0,454);
    text(518,79+ph-27,L"主摄 "+to_wstring(pairGate.candidates)+L"   双摄 "+to_wstring(pairGate.confirmed-pairGate.solo)+L"   单指 "+to_wstring(pairGate.solo)+L"   拦截 "+to_wstring(pairGate.blocked),16,studio::white,0,440);
   }else if(tuningOpen)imagePanel(ph,state);
+  else if(sim.enabled)simulationPanel(79+ph-27);
   else if(port.enabled)glovePanel(79+ph-27);
   else if(debug)diagnostics(ph,state);
   else{
