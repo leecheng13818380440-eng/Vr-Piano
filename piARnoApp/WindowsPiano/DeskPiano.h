@@ -17,8 +17,10 @@ struct Live {
  thread worker;
  mutex gate;
  deque<Observation> queue;
+ HANDLE resultReady=CreateEventW(nullptr,FALSE,FALSE,nullptr);
  void start(Camera& source=camera){
   quit=false;status=0;fps=0;
+  if(resultReady)ResetEvent(resultReady);
   worker=thread([this,&source]{
    auto& camera=source;
    ofstream info(root/"DeskHands"/(&source==&::camera?"tracker.log":"tracker2.log"));
@@ -34,24 +36,37 @@ struct Live {
        frame=camera.pixels;stamp=camera.frameTime;w=camera.w;h=camera.h;
       }
      }
-     if(!stamp){Sleep(3);continue;}
+     if(!stamp){
+      if(camera.frameReady)WaitForSingleObject(camera.frameReady,40);
+      else Sleep(3);
+      continue;
+     }
+     auto begin=clockMs();
+     auto data=tracker.infer(frame,w,h,stamp);
+     int64_t t=clockMs();
+     data.inferStart=begin;data.inferEnd=t;
+     {
+      lock_guard<mutex> guard(gate);
+      if(queue.size()==4)queue.pop_front();
+      queue.push_back(data);
+     }
+     if(resultReady)SetEvent(resultReady);
+     // Metering and file I/O must not hold up this frame's note.
      if(!last)info<<"camera "<<w<<" x "<<h<<" device "<<camera.deviceIndex<<endl;
      last=stamp;
      if(count==0){
-     int samples=0,white=0;long long sum=0;
-     for(int y=0;y<h;y+=6)for(int x=0;x<w;x+=6){
-      auto px=frame.data()+4*(y*w+x);
-      int lum=(px[0]+2*px[1]+px[2])/4;
-      sum+=lum;samples++;white+=lum>=248;
+      int samples=0,white=0;long long sum=0;
+      for(int y=0;y<h;y+=6)for(int x=0;x<w;x+=6){
+       auto px=frame.data()+4*(y*w+x);
+       int lum=(px[0]+2*px[1]+px[2])/4;
+       sum+=lum;samples++;white+=lum>=248;
+      }
+      auto v=camera.tuning.snapshot()[0];
+      wofstream meter(root/"DeskHands"/(&source==&::camera?"primary.txt":"secondary.txt"));
+      meter<<camera.deviceName<<" mean "<<sum/max(1,samples)
+           <<" white_pct "<<100.*white/max(1,samples)<<" exposure "<<v.value<<" auto "<<v.automatic
+           <<" range "<<v.lo<<" "<<v.hi<<" failed "<<v.failed<<" fps "<<fps.load()<<endl;
      }
-     auto v=camera.tuning.snapshot()[0];
-     wofstream meter(root/"DeskHands"/(&source==&::camera?"primary.txt":"secondary.txt"));
-     meter<<camera.deviceName<<" mean "<<sum/max(1,samples)
-          <<" white_pct "<<100.*white/max(1,samples)<<" exposure "<<v.value<<" auto "<<v.automatic
-          <<" range "<<v.lo<<" "<<v.hi<<" failed "<<v.failed<<" fps "<<fps.load()<<endl;
-    }
-    auto data=tracker.infer(frame,w,h,stamp);
-     int64_t t=clockMs();
      if(!epoch)epoch=t;
      else ++count;
      if(t-epoch>=1000){
@@ -59,9 +74,6 @@ struct Live {
       if(epoch&&count&&info.tellp()<160)info<<"fps "<<fps.load()<<" processing ms "<<t-stamp<<endl;
       count=0;epoch=t;
      }
-     lock_guard<mutex> guard(gate);
-     if(queue.size()==4)queue.pop_front();
-     queue.push_back(data);
     }
    }catch(const exception& e){info<<"error "<<e.what()<<endl;status=2;}
   });
@@ -70,7 +82,7 @@ struct Live {
   quit=true;if(worker.joinable())worker.join();
   queue.clear();status=0;fps=0;
  }
- ~Live(){end();}
+ ~Live(){end();if(resultReady)CloseHandle(resultReady);}
 };
 // Keep a 3 x 5 ms queue fed even during a slow render or model invocation.
 // GrandPiano already publishes play/release commands atomically.
@@ -422,7 +434,7 @@ struct Mode {
   pressId=0;spaceStatus.clear();
   trace<<"# SPACE ms key frame_ms edge id reason us\n# Manual ON/OFF append id us reason\n";
   trace<<"# VISION frame_ms key frame_ms edge id reason frame_us\n# LIFT frame_ms y z phase level armed held threshold\n";
-  trace<<"# CYCLE frame_ms dynamic rest_y raised velocity side_fresh\n";
+  trace<<"# PIPE frame_ms pickup_ms inference_ms dispatch_ms\n# CYCLE frame_ms dynamic rest_y raised velocity side_fresh\n";
   trace<<"# SIDEPOSE frame_ms slot y z return_ms\n# CONTACT frame_ms key secondary_ms paired return_speed\n";
   traceEnd=clockMs()+600000;
   trace<<"# INDEX frame_ms hands slot single_follow state\n";
@@ -649,6 +661,7 @@ struct Mode {
   tap.frame(palm.indexPose,contact,ms,tip.x,tip.y,matched);
   if(trace.is_open())trace<<"CYCLE "<<ms<<' '<<tap.dynamic<<' '<<tap.motion.rest.y<<' '
     <<tap.motion.raised<<' '<<tap.motion.velocity<<' '<<matched<<'\n';
+  if(trace.is_open()&&tap.rejected)trace<<"BLOCK "<<ms<<" DEPTH_UNCONFIRMED\n";
   if(trace.is_open())trace<<"LIFT "<<ms<<' '<<palm.indexPose.y<<' '<<palm.indexPose.z<<' '
     <<int(tap.state)<<' '<<tap.level<<' '<<tap.stroke.armed<<' '<<tap.down()<<' '<<tap.threshold<<'\n';
   if(tap.down()&&!sim.held){
@@ -707,9 +720,12 @@ struct Mode {
   if(port.enabled)loadPlane();
   pollSide();
   {
-   lock_guard<mutex> guard(live.gate);
+   deque<Observation> frames;
+   {lock_guard<mutex> guard(live.gate);frames.swap(live.queue);}
    auto t=clockMs();
-   for(auto& obs:live.queue)if(obs.ms>accept&&t-obs.ms<180){
+   for(auto& obs:frames)if(obs.ms>accept&&t-obs.ms<180){
+    if(trace.is_open()&&obs.inferEnd)trace<<"PIPE "<<obs.ms<<' '<<obs.inferStart-obs.ms<<' '
+     <<obs.inferEnd-obs.inferStart<<' '<<t-obs.inferEnd<<'\n';
     int before=engine.lesson.target();
     take.observe(0,obs);
     if(port.enabled)handFrame=obs;
@@ -721,7 +737,6 @@ struct Mode {
     engine.confirm(mic.signal.tap,t);
     dispatchFrame(t);
    }
-   live.queue.clear();
   }
   if(sim.enabled){
    auto now=clockMs();

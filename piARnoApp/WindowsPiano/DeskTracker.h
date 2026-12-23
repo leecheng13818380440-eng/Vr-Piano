@@ -22,6 +22,7 @@ struct Observation {
  int count=0;
  int64_t ms=0;
  float aspect=1;
+ int64_t inferStart=0,inferEnd=0;
 };
 class Tracker {
  struct Base {const char* bytes;unsigned size;const char* path;int delegate;};
@@ -42,6 +43,8 @@ class Tracker {
  void (*freeError)(char*)=nullptr;
  std::vector<char> model;
  std::vector<BYTE> rgb;
+ std::vector<int> column;
+ int inputWidth=0;
  template<class T> void bind(T& fn,const char* name){
   fn=reinterpret_cast<T>(GetProcAddress(lib,name));
   if(!fn)throw std::runtime_error(name);
@@ -75,11 +78,16 @@ public:
  Observation infer(const std::vector<BYTE>& bgra,int width,int height,int64_t ms){
   // RGB, top row first. Normalized image z uses the same units as x.
   int w=std::min(704,width)&~3,h=height*w/width;
+  // The resize grid is identical for all frames at this resolution.
+  if(inputWidth!=width){
+   inputWidth=width;column.resize(w);
+   for(int x=0;x<w;++x)column[x]=4*(x*width/w);
+  }
   rgb.resize(w*h*3);
   for(int y=0;y<h;y++){
    auto row=bgra.data()+4*width*(y*height/h);
    for(int x=0;x<w;x++){
-    auto p=row+4*(x*width/w);auto dst=&rgb[3*(y*w+x)];
+    auto p=row+column[x];auto dst=&rgb[3*(y*w+x)];
     dst[0]=p[2];dst[1]=p[1];dst[2]=p[0];
    }
   }

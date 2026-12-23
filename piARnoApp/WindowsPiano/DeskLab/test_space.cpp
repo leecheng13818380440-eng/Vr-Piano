@@ -167,17 +167,24 @@ int wmain(int argc,wchar_t** argv){
  e=desk::Engine{};
  obs.count=1;obs.aspect=1;obs.ms=desk::clockMs()-50;
  hand(0,.3f,7.5);
- auto cameraFrame=[&](float lift){
+ auto cameraFrame=[&](float lift,bool visibleArc=true){
   Sleep(35);
   obs.ms=desk::clockMs()-10;
-  obs.hands[0].p[8].z=lift;
+  auto& tip=obs.hands[0].p[8];
+  float baseline=tip.y;
+  tip.z=lift;
+  if(visibleArc)tip.y+=lift*.625f;
   e.update(obs,false,false);m.dispatchFrame(desk::clockMs());
+  tip.y=baseline;
  };
  for(int i=0;i<3;i++)cameraFrame(i==1?-.04f:0);
  assert(g.stage==desk::DeskGuide::Sweep&&m.tap.state==desk::IndexTap::Rest&&!m.pressId);
  g.tick(100,m.trace);g.tick(20100,m.trace);
  for(int i=0;i<17;i++)cameraFrame(0);
  assert(m.tap.state==desk::IndexTap::Learn&&!m.sim.held);
+ cameraFrame(-.04f,false);cameraFrame(-.04f,false);cameraFrame(0,false);
+ assert(!m.pressId&&m.tap.rejected&&m.sent.none());
+ for(int i=0;i<4;i++)cameraFrame(0);
  cameraFrame(-.04f);cameraFrame(0);assert(!m.pressId);
  cameraFrame(-.04f);cameraFrame(-.04f);
  assert(m.tap.stroke.armed&&m.tap.state==desk::IndexTap::Ready);
@@ -216,7 +223,7 @@ int wmain(int argc,wchar_t** argv){
  assert(vision.find("\nSIDEPOSE ")!=string::npos&&vision.find("\nCONTACT ")!=string::npos);
  puts("PASS synchronized side support, single consumption, primary pitch and camera fallback");
  // Translate all landmarks together to each projected target. Only the
- // index moves in depth. The camera alone must advance all 23 trials.
+ // index moves in depth and a short visible arc. The camera alone must advance all 23 trials.
  click(desk::TestStart);assert(m.cameraTap());
  auto moveHand=[&](double u,double v){
   auto pt=m.plane.keyPoint(desk::Plane::Projection(m.plane),u,v);
@@ -230,6 +237,7 @@ int wmain(int argc,wchar_t** argv){
   const int keys[]={60,61,62,61,60};
   int key=i>=10&&i<20?keys[i%5]:60;
   moveHand(key==61?8:key==62?8.5:7.5,key==61?.2:.8);
+  cameraFrame(0);cameraFrame(0);
   cameraFrame(-.04f);cameraFrame(-.04f);cameraFrame(-.04f);
   cameraFrame(0);assert(m.sim.held&&m.sent[key]);
   if(i>=20){

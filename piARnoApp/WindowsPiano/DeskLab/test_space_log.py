@@ -76,6 +76,14 @@ OFF 109 61 0 91 2 109007 RELEASE
         self.assertEqual(vision_report(rows)["dynamic_hits"], 1)
         self.assertEqual(vision_report([["LIFT", "0"]])["contacts"], 0)
 
+    def test_pipeline(self):
+        rows = [line.split() for line in ("LIFT 10", "PIPE 10 2 31 3", "PIPE 11 4 33 5",
+                                           "PIPE 12 4", "PIPE 13 9 -1 90", "BLOCK 10 DEPTH_UNCONFIRMED")]
+        r = vision_report(rows)
+        self.assertEqual(r["pipeline_ms"]["inference"], {"median": 32, "p95": 33})
+        self.assertEqual(r["pipeline_ms"]["dispatch"]["median"], 4)
+        self.assertEqual(r["blocked_depth"], 1)
+
     def test_guided_progress(self):
         self.assertIsNone(guided_report([["SPACE"]]))
         rows = [s.split() for s in ("TEST_BEGIN 1 1 1 1 0", "TEST_TRIAL 1 4 2 61 60 60 50 1 0 0 0 0",

@@ -62,6 +62,8 @@ struct Camera {
  int selected=-1,deviceIndex=-1,deviceCount=0;
  wstring deviceName,excludeName,preferredName;
  int64_t frameTime=0;
+ // Auto-reset notification. No backlog when inference is slower than video.
+ HANDLE frameReady=CreateEventW(nullptr,FALSE,FALSE,nullptr);
  // Derive a neutral point from the white fronts, never from the entire room.
  // The detector continues to see the original, unmodified sensor data.
  struct KeyImage {
@@ -301,14 +303,17 @@ struct Camera {
     }
    }
    if(acquired||state==3)correction.process(rgb,width,height,grid);
-   lock_guard<mutex> guard(lock);w=width;h=height;pixels.swap(rgb);dirty=true;
-   if(raw)frameTime=chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now().time_since_epoch()).count();
+   {
+    lock_guard<mutex> guard(lock);w=width;h=height;pixels.swap(rgb);dirty=true;
+    if(raw)frameTime=chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now().time_since_epoch()).count();
+   }
+   if(raw&&frameReady)SetEvent(frameReady);
    rgb.resize(width*height*4);
    if(acquired)state=3;
   }
  }
  void shutdown(){stop=true;if(worker.joinable())worker.join();state=0;}
- ~Camera(){shutdown();}
+ ~Camera(){shutdown();if(frameReady)CloseHandle(frameReady);}
  void start(bool desktop=false,int index=-1,wstring exclude=L"",wstring preferred=L""){
   shutdown();preferredName=preferred;excludeName=exclude;tuning.reset();stop=false;raw=desktop;selected=index;deviceIndex=-1;
   deviceName.clear();deviceCount=0;frameTime=0;dirty=false;pixels.clear();w=h=0;state=1;

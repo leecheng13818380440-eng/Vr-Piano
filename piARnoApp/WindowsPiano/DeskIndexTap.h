@@ -81,7 +81,7 @@ struct DepthTap {
  int anchor=-1,high=0;
  int64_t last=-1,peakAt=0;
  float threshold=0,level=0,speed=0,peak=0;
- bool confirmed=false,paired=false;
+ bool confirmed=false,paired=false,rejected=false;
  void reset(){*this=DepthTap{};}
  void interrupt(){
   stroke.clear();surface.restart();last=-1;high=0;level=peak=speed=0;paired=false;
@@ -96,7 +96,8 @@ struct DepthTap {
   surface.restart();high=0;level=peak=0;stroke.clear();
   confirmed=false;state=Learn;
  }
- void sample(IndexPose pose,int key,int64_t ms,bool witness=false){
+ enum class Support { PoseTest, NoArc, VisibleArc };
+ void sample(IndexPose pose,int key,int64_t ms,bool witness=false,Support support=Support::PoseTest){
   if(ms<=last)return;
   if(last>=0&&ms-last>180)interrupt();
   auto dt=ms-last;
@@ -161,6 +162,12 @@ struct DepthTap {
      speed>-.35f*priorSpeed&&stroke.lift<=band*1.25f&&distance<=.14f;
   bool landing=stroke.armed&&peak-lift>=threshold*.55f&&key>=0&&
      (rebound||(speed>=requiredRate&&(nearTable||assisted)));
+  // A rejected depth return must not confirm an axis or train a key baseline.
+  if(landing&&support!=Support::PoseTest&&(support==Support::NoArc||std::abs(axis.z)<.60f)){
+   rejected=true;stroke.clear();peak=0;
+   if(!confirmed)state=Learn;
+   return;
+  }
   if(stroke.armed&&!landing&&lift<=.43f*threshold){
    // A return outside the keys or a sideways reach is not an attack.
    stroke.clear();peak=0;
@@ -191,7 +198,7 @@ struct MotionCycle {
  Point rest{},top{},prev{};
  int count=0,above=0,note=-1,locked=-1;
  int64_t last=-1,peakTime=-1,started=-1,lastStrike=-1000;
- float deviation=0,velocity=0;
+ float deviation=0,velocity=0,minX=0,maxX=0;
  bool raised=false,held=false;
  void clear(){
   auto t=lastStrike;
@@ -229,14 +236,18 @@ struct MotionCycle {
     if(held&&key<0){clear();return;}
     track(p,key);return;
    }
-   if(!above){top=p;peakTime=started=t;}
+   if(!above){
+    top=p;peakTime=started=t;
+    minX=std::min(rest.x,p.x);maxX=std::max(rest.x,p.x);
+   }
    if(++above<2)return;
    held=false;raised=true;
   }
+  minX=std::min(minX,p.x);maxX=std::max(maxX,p.x);
   if(p.y<top.y){top=p;peakTime=t;}
   float span=rest.y-top.y;
   // Don't turn a sweep across the keyboard or a slow settling wrist into a hit.
-  if(t-started>1600||std::abs(p.x-rest.x)>.10f){
+  if(t-started>1600||maxX-minX>.10f){
    clear();track(p,key);return;
   }
   if(t<=peakTime)return;
@@ -249,7 +260,7 @@ struct MotionCycle {
   float returned=p.y-top.y;
   float tolerance=std::max(.45f*band,std::min(.04f,span*.23f));
   if(side)tolerance=std::max(tolerance,.85f*band);
-  float dx=std::abs(p.x-rest.x);
+  float dx=maxX-minX;
   bool vertical=span>dx*1.6f;
   bool newDepth=stopped&&old.y-top.y>=span*.60f&&old.y-top.y>=band&&
     std::abs(p.x-old.x)<.025f&&key>=0;
@@ -268,13 +279,41 @@ struct MotionCycle {
  }
 };
 
-// One owner of the output at a time. A pronounced image-space arc takes
-// precedence. Retain pose-only strokes for a steep view with little Y travel.
+// A steep view may show less Y travel than a normal arc. Even a strong
+// depth estimate needs an independent, same-key lift AND return in the
+// image. Include the whole path in the direction test, not just endpoints.
+struct ShortArc {
+ struct Sample {float x,y;int64_t t;};
+ std::array<Sample,12> history{};
+ int used=0,note=-1;
+ bool observe(float x,float y,int key,int64_t t){
+  if(key<0||note!=key){used=0;note=key;}
+  if(key<0)return false;
+  if(used==int(history.size())){
+   for(int i=1;i<used;++i)history[i-1]=history[i];
+   --used;
+  }
+  history[used++]={x,y,t};
+  if(used<4||y<=history[used-2].y)return false;
+  float lo=x,hi=x,top=y,second=y;
+  for(int i=used-2;i>=0&&t-history[i].t<=450;--i){
+   auto q=history[i];
+   lo=std::min(lo,q.x);hi=std::max(hi,q.x);
+   // Two raised observations, flanked by the in-plane start and return.
+   float travel=std::min(q.y,y)-second;
+   if(travel>=.014f&&travel>2.f*(hi-lo)&&y-top>=(q.y-top)*.55f)return true;
+   second=std::min(second,std::max(q.y,top));top=std::min(top,q.y);
+  }
+  return false;
+ }
+};
+
 struct IndexTap : DepthTap {
  MotionCycle motion;
+ ShortArc shortPath;
  bool dynamic=false;
  void reset(){*this=IndexTap{};}
- void interrupt(){motion={};dynamic=false;clipped=false;DepthTap::interrupt();}
+ void interrupt(){shortPath={};rejected=false;motion={};dynamic=false;clipped=false;DepthTap::interrupt();}
  // A single clipped tip at the apex is not a lost hand. Never carry a
  // sounding note across the gap or issue an onset on the first frame back.
  bool clipped=false;
@@ -289,8 +328,10 @@ struct IndexTap : DepthTap {
    clipped=false;
    if(key>=0||std::abs(x-motion.rest.x)>.06f||y>=motion.rest.y-motion.rise())interrupt();
   }
+  rejected=false;
   motion.sample({x,y,p},key,t,side);
   if(motion.raised||motion.held){
+   shortPath={};
    if(!dynamic)DepthTap::reset();
    dynamic=true;last=t;state=Ready;
    stroke.armed=motion.raised;stroke.down=motion.held?motion.locked:-1;
@@ -299,13 +340,10 @@ struct IndexTap : DepthTap {
    return;
   }
   if(dynamic){DepthTap::reset();dynamic=false;}
+  bool visual=shortPath.observe(x,y,key,t);
   bool wasHeld=down();
-  sample(p,key,t,side);
-  // Near-horizontal cameras have noisy relative Y estimates on a still
-  // fingertip. A pose-only strike must have meaningful depth motion.
-  if(!wasHeld&&down()&&(std::abs(axis.z)<.60f||t-motion.lastStrike<130)){
-   stroke.clear();paired=false;
-  }else if(!wasHeld&&down())motion.lastStrike=t;
+  sample(p,key,t,side,visual&&t-motion.lastStrike>=130?Support::VisibleArc:Support::NoArc);
+  if(!wasHeld&&down()){motion.lastStrike=t;shortPath={};}
  }
 };
 }

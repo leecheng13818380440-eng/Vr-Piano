@@ -133,9 +133,15 @@ def vision_report(rows):
         return None
     r = space_report(rows, source="VISION")
     contacts = [fields for row in rows if row[0] == "CONTACT" and (fields := ints(row, 4))]
+    pipe = [v for row in rows if row[0] == "PIPE" and (v := ints(row, 4)) and min(v[1:]) >= 0]
     cycles = dict(fields for row in rows if row[0] == "CYCLE" and (fields := ints(row, 2)))
     pairs = [abs(t - side) for t, _, side, paired in contacts if paired and side >= 0]
     return {
+        "pipeline_ms": {
+            name: {"median": statistics.median(samples), "p95": p95(samples)}
+            for name, samples in zip(("pickup", "inference", "dispatch"), list(zip(*pipe))[1:])
+        },
+        "blocked_depth": sum(row[0] == "BLOCK" and len(row) >= 3 for row in rows),
         "dynamic_hits": sum(cycles.get(t) == 1 for t, *_ in contacts) if cycles else None,
         "contacts": len(contacts), "side_confirmed": len(pairs),
         "side_gap_ms_median": statistics.median(pairs) if pairs else None,
@@ -281,6 +287,13 @@ def main():
     if report["vision"]:
         v = report["vision"]
         print(f"视觉敲击 {v['down']}，匹配起音 {v['matched']}，缺起音 {v['missing_on']}，缺停音 {v['missing_off']}")
+        if v["pipeline_ms"]:
+            stages = ("取帧", "推理", "等待处理")
+            print("主摄各阶段中位数/P95 (ms) " + "，".join(
+                f"{label} {stats['median']}/{stats['p95']}"
+                for label, stats in zip(stages, v["pipeline_ms"].values())))
+        if v["blocked_depth"]:
+            print(f"未获轨迹确认的深度候选 {v['blocked_depth']} 次")
         if v["dynamic_hits"] is not None:
             print(f"动态轨迹起音 {v['dynamic_hits']} 次")
         if v["contacts"]:

@@ -1649,7 +1649,14 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     TranslateMessage(&msg);DispatchMessage(&msg);
    }
    auto now=chrono::steady_clock::now();double dt=chrono::duration<double>(now-last).count();
-   if(dt>=.015){last=now;update(min(.1,dt));}else MsgWaitForMultipleObjects(0,nullptr,FALSE,5,QS_ALLINPUT);
+   if(dt>=.015){last=now;update(min(.1,dt));}else{
+    // Consume new landmarks between renders in camera tap mode only.
+    auto& m=desk::mode;
+    HANDLE event=m.active&&m.cameraTap()&&!m.background&&!m.pausedInput?m.live.resultReady:nullptr;
+    if(event){
+     if(MsgWaitForMultipleObjects(1,&event,FALSE,5,QS_ALLINPUT)==WAIT_OBJECT_0)m.poll();
+    }else MsgWaitForMultipleObjects(0,nullptr,FALSE,5,QS_ALLINPUT);
+   }
   }
   desk::mode.leave(false);
   if(midi){midiInStop(midi);midiInReset(midi);midiInClose(midi);}
