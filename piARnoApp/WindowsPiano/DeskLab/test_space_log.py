@@ -76,6 +76,14 @@ OFF 109 61 0 91 2 109007 RELEASE
         self.assertEqual(vision_report(rows)["dynamic_hits"], 1)
         self.assertEqual(vision_report([["LIFT", "0"]])["contacts"], 0)
 
+    def test_camera_waiting_for_hand(self):
+        rows = [line.split() for line in ("SIM 11 8 0 80 -1 -1 0", "PIPE 11 1 32 2", "INDEX 11 0 -1 1 NO_HAND")]
+        v = vision_report(rows)
+        self.assertEqual(v["matched"], 0)
+        self.assertEqual(v["pipeline_ms"]["inference"]["median"], 32)
+        rows[0][2] = "7"
+        self.assertIsNone(vision_report(rows))
+
     def test_pipeline(self):
         rows = [line.split() for line in ("LIFT 10", "PIPE 10 2 31 3", "PIPE 11 4 33 5",
                                            "PIPE 12 4", "PIPE 13 9 -1 90", "BLOCK 10 DEPTH_UNCONFIRMED")]

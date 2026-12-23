@@ -129,7 +129,8 @@ def space_report(rows, *, source="SPACE"):
 
 
 def vision_report(rows):
-    if not any(row[0] in {"VISION", "LIFT"} for row in rows):
+    if not any(row[0] in {"VISION", "LIFT"} or
+               (row[0] == "SIM" and len(row) >= 3 and row[2] == "8") for row in rows):
         return None
     r = space_report(rows, source="VISION")
     contacts = [fields for row in rows if row[0] == "CONTACT" and (fields := ints(row, 4))]
