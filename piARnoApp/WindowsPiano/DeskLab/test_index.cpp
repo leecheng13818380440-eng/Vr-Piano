@@ -12,6 +12,8 @@ static bool replay(const char* path,bool dual){
  if(!f){std::cerr<<"cannot open "<<path<<"\n";return false;}
  std::string line,tag;
  IndexTap tap;
+ HoldClock timing;
+ int timeouts=0,predictions=0;
  SideReturn side;
  bool clipped=false,any=false;
  int slot=-1,raw=-1,key=-1,pending=-1,nHands=0;
@@ -21,8 +23,8 @@ static bool replay(const char* path,bool dual){
  int frames=0,hits=0,paired=0,cycles=0,c4=0,reference=0,blocked=0;
  auto summary=[&](){
   if(frames)std::cout<<"segment "<<start<<" frames="<<frames<<" logged="<<reference<<" hits="<<hits
-    <<" C4="<<c4<<" cycles="<<cycles<<" blocked="<<blocked<<" paired="<<paired<<"\n";
-  blocked=reference=paired=c4=cycles=hits=frames=0;start=-1;
+    <<" C4="<<c4<<" cycles="<<cycles<<" timeouts="<<timeouts<<" predicted="<<predictions<<" blocked="<<blocked<<" paired="<<paired<<"\n";
+  timing={};timeouts=predictions=0;blocked=reference=paired=c4=cycles=hits=frames=0;start=-1;
  };
  std::cout<<path<<(dual?" dual":" primary")<<"\n";
  while(std::getline(f,line)){
@@ -32,7 +34,9 @@ static bool replay(const char* path,bool dual){
   if(tag=="RESET"||tag=="PAUSE"){
    summary();tap.reset();side.reset();slot=-1;lift=stamp=sideStamp=sidePose=-1;continue;
   }
-  if(tag=="R2S"){
+  if(tag=="F"){
+   int age;if(row>>age)timing.observe(ms,ms+age);
+  }else if(tag=="R2S"){
    int ready,visible;float x;
    if(row>>ready>>visible>>x>>sideY)sideStamp=ms;
   }else if(tag=="SIDEPOSE"&&dual){
@@ -64,6 +68,7 @@ static bool replay(const char* path,bool dual){
    tap.frame(pose,pending>=0&&raw==pending?raw:key,ms,x,y,dual&&nHands==1&&side.fresh(ms));
    if(tap.rejected){++blocked;std::cout<<"blocked "<<ms<<"\n";}
    if(!held&&tap.down()){
+    predictions+=tap.motion.forecast;
     std::cout<<"on "<<ms<<" "<<tap.stroke.down<<(tap.dynamic?" arc":" short+depth")<<(tap.paired?" paired":"")<<"\n";
     ++hits;c4+=tap.stroke.down==60;cycles+=tap.dynamic;paired+=tap.paired;
     side.evidence=-1;
@@ -71,7 +76,8 @@ static bool replay(const char* path,bool dual){
    // The live dispatch calls play() after updateTap. Losing the projected
    // key while sounding cancels the stroke before the next observation.
    if(tap.down()&&raw<0){tap.interrupt();side.reset();}
-  }else if(tag=="SIM"&&tap.down()&&ms-stamp>180){
+  }else if(tag=="SIM"&&tap.down()&&ms-stamp>timing.limit()){
+   ++timeouts;
    // The UI also calls play() between frames. Use the recorded clock
    // only, never the previous key, VISION events or stroke counters.
    tap.interrupt();side.reset();
@@ -186,6 +192,10 @@ static void motionRegression(){
  feed(.575f,.70f,60,.45f,true);
  solo.frame({.70f,0},60,ms,.45f,.575f,false);
  assert(tap.down()&&tap.paired&&!solo.down());
+ tap.reset();feed(.60f,.80f);feed(.60f,.80f);
+ feed(.51f,.55f);feed(.40f,.3f);feed(.46f,.42f);feed(.55f,.73f);
+ assert(tap.motion.forecast&&tap.down()&&tap.stroke.down==60);
+ int predictedHits=hits;feed(.60f,.8f);assert(hits==predictedHits);
  ShortArc path;
  for(int i=0;i<5;++i)assert(!path.observe(.4f,.6f,60,ms+=40));
  path.observe(.45f,.57f,60,ms+=40);path.observe(.46f,.56f,60,ms+=40);
@@ -202,6 +212,11 @@ static void motionRegression(){
  std::cout<<"PASS ten uncalibrated arcs, pitch lock, wrist, spike, Z return, clipping and dual landing\n";
 }
 int main(int argc,char** argv){
+ HoldClock timing;
+ for(int i=0;i<20;i++)timing.observe(i*90,i*90+110);
+ assert(timing.limit()>220&&timing.limit()<=330);
+ for(int i=20;i<60;i++)timing.observe(1800+(i-20)*33,1840+(i-20)*33);
+ assert(timing.limit()==180);
  motionRegression();
  regression();
  for(int i=1;i<argc;++i)if(!replay(argv[i],false)||!replay(argv[i],true))return 1;

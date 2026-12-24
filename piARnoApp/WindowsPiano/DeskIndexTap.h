@@ -2,6 +2,24 @@
 #include "DeskKeys.h"
 
 namespace desk {
+// Time from a capture timestamp to the next usable result. Only held
+// notes get this grace period; a late frame can never initiate a press.
+struct HoldClock {
+ int64_t previous=-1;
+ float interval=50,age=70,jitter=10;
+ void observe(int64_t ms,int64_t delivered){
+  if(ms<=previous)return;
+  if(previous>=0&&ms-previous<350){
+   float delta=float(ms-previous);
+   jitter+=.2f*(std::abs(delta-interval)-jitter);
+   interval+=.2f*(delta-interval);
+  }
+  previous=ms;
+  age+=.25f*(std::clamp(float(delivered-ms),0.f,180.f)-age);
+ }
+ int limit()const{return std::clamp(int(age+1.7f*interval+2*jitter+20),180,330);}
+};
+
 // Local contact references in palm-width coordinates. Screen Y alone is
 // ambiguous on a tilted desk. Store confirmed postures by projected key.
 struct ContactMap {
@@ -199,7 +217,7 @@ struct MotionCycle {
  int count=0,above=0,note=-1,locked=-1;
  int64_t last=-1,peakTime=-1,started=-1,lastStrike=-1000;
  float deviation=0,velocity=0,minX=0,maxX=0;
- bool raised=false,held=false;
+ bool raised=false,held=false,forecast=false;
  void clear(){
   auto t=lastStrike;
   *this=MotionCycle{};
@@ -222,6 +240,7 @@ struct MotionCycle {
   ++count;
  }
  void sample(Point p,int key,int64_t t,bool side){
+  forecast=false;
   if(last>=0&&t-last>180)clear();
   auto dt=t-last;last=t;
   auto old=prev;prev=p;
@@ -231,7 +250,7 @@ struct MotionCycle {
   float height=rest.y-p.y;
   float band=rise();
   if(!raised){
-   if((!held&&count<2)||height<band||(rest.pose-p.pose).norm()<.10f){
+   if((!above&&!held&&count<2)||height<band||(rest.pose-p.pose).norm()<.10f){
     above=0;
     if(held&&key<0){clear();return;}
     track(p,key);return;
@@ -240,7 +259,12 @@ struct MotionCycle {
     top=p;peakTime=started=t;
     minX=std::min(rest.x,p.x);maxX=std::max(rest.x,p.x);
    }
-   if(++above<2)return;
+   if(++above<2){
+    // Release on a credible departure from the plane. Keep the first
+    // lift sample so the next frame can complete the same movement.
+    if(key<0)held=false;
+    return;
+   }
    held=false;raised=true;
   }
   minX=std::min(minX,p.x);maxX=std::max(maxX,p.x);
@@ -270,8 +294,14 @@ struct MotionCycle {
   // Count only motion back toward the original finger configuration.
   auto excursion=rest.pose-top.pose;
   bool extended=(p.pose-top.pose).dot(excursion)>=(side?.065f:.10f)*excursion.norm();
-  if((closeEnough||newDepth)&&vertical&&approaching&&extended&&key>=0&&t-lastStrike>=130){
-   lastStrike=t;held=true;locked=key;base(p,key);
+  // Predict only the remaining vertical travel. Do not invent a target
+  // from a future X position. Require two descending samples on approach.
+  float horizon=std::min(.035f,.5f*float(dt)/1000.f);
+  bool imminent=!closeEnough&&!newDepth&&v0>0&&velocity>=pace&&
+    key==note&&dt<=120&&dx*2.5f<span&&returned>=.70f*span&&
+    height<=std::min(.055f,tolerance+std::min(v0,velocity)*horizon);
+  if((closeEnough||newDepth||imminent)&&vertical&&approaching&&extended&&key>=0&&t-lastStrike>=130){
+   forecast=imminent;lastStrike=t;held=true;locked=key;base(p,key);
   }else if((height<=.25f*band&&(!approaching||key<0||!extended||!vertical))||
            (key>=0&&t-peakTime>400&&returned>.5f*span)){
    clear();track(p,key);
@@ -330,7 +360,7 @@ struct IndexTap : DepthTap {
   }
   rejected=false;
   motion.sample({x,y,p},key,t,side);
-  if(motion.raised||motion.held){
+  if(motion.raised||motion.held||(dynamic&&motion.above)){
    shortPath={};
    if(!dynamic)DepthTap::reset();
    dynamic=true;last=t;state=Ready;

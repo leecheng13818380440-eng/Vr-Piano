@@ -202,6 +202,16 @@ int wmain(int argc,wchar_t** argv){
  assert(m.sideReturn.fresh(now)&&m.sent.none());
  cameraFrame(-.015f);assert(m.sent[60]&&m.sim.held&&m.pressId==1);
  assert(m.lastPaired&&m.sideReturn.evidence<0);
+ assert(m.waitingForFrame(m.engine.now+m.timing.limit()));
+ assert(!m.waitingForFrame(m.engine.now+m.timing.limit()+1));
+ assert(m.rawIndexKey(m.engine.now+181)<0);
+ desk::HandScan scan;
+ auto single=obs;single.ms=1000;single.count=1;
+ scan.observe(single);assert(scan.local(1070)&&!scan.local(1200));
+ single.singleGraph=true;single.ms=1540;scan.observe(single);
+ assert(!scan.local(1600));
+ single.singleGraph=false;single.count=2;single.ms=1600;scan.observe(single);
+ assert(!scan.local(1630));
  m.dual=false;m.second.state=0;m.side.status=0;
  cameraFrame(0);cameraFrame(0);assert(m.pressId==1);
  cameraFrame(-.04f);assert(!m.sim.held&&m.sent.none()&&g.correct[0]==1);

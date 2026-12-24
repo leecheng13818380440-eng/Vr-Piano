@@ -12,27 +12,42 @@ inline int64_t clockMs(){
  return chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now().time_since_epoch()).count();
 }
 struct Live {
- atomic<bool> quit{false};
+ atomic<bool> quit{false},fast{false};
+ atomic<int> cost{0};
  atomic<int> status{0},fps{0}; // booting, ready, inference error
  thread worker;
  mutex gate;
  deque<Observation> queue;
  HANDLE resultReady=CreateEventW(nullptr,FALSE,FALSE,nullptr);
- void start(Camera& source=camera){
+ void start(Camera& source=camera,Live* primary=nullptr){
   quit=false;status=0;fps=0;
   if(resultReady)ResetEvent(resultReady);
-  worker=thread([this,&source]{
+  worker=thread([this,&source,primary]{
    auto& camera=source;
    ofstream info(root/"DeskHands"/(&source==&::camera?"tracker.log":"tracker2.log"));
    try{
     Tracker tracker;tracker.open(root/"DeskHands");
+    Tracker local;HandScan scan;
+    bool tried=false,available=false,lowered=false;
     info<<"model OK"<<endl;status=1;
     vector<BYTE> frame;int64_t last=0,epoch=0;int count=0;
     while(!quit){
+     bool priority=primary&&primary->fast.load();
+     if(priority!=lowered){
+      SetThreadPriority(GetCurrentThread(),priority?THREAD_PRIORITY_BELOW_NORMAL:THREAD_PRIORITY_NORMAL);
+      lowered=priority;
+     }
+     int spacing=priority?std::clamp(primary->cost.load()*2,83,125):0;
+     bool focus=!primary&&fast.load();
+     if(focus&&!tried){
+      tried=true;
+      try{local.open(root/"DeskHands",1);available=true;info<<"single graph OK"<<endl;}
+      catch(const exception& e){info<<"full fallback "<<e.what()<<endl;}
+     }
      int w=0,h=0;int64_t stamp=0;
      if(camera.state==2){
       lock_guard<mutex> guard(camera.lock);
-      if(camera.frameTime>last){
+      if(camera.frameTime>last&&camera.frameTime-last>=spacing){
        frame=camera.pixels;stamp=camera.frameTime;w=camera.w;h=camera.h;
       }
      }
@@ -42,8 +57,15 @@ struct Live {
       continue;
      }
      auto begin=clockMs();
-     auto data=tracker.infer(frame,w,h,stamp);
+     Observation data;
+     if(focus&&available&&scan.local(stamp)){
+      try{data=local.infer(frame,w,h,stamp);data.singleGraph=true;}
+      catch(const exception& e){available=false;info<<"full fallback "<<e.what()<<endl;}
+     }
+     if(!data.singleGraph)data=tracker.infer(frame,w,h,stamp);
+     scan.observe(data);
      int64_t t=clockMs();
+     cost=int(t-begin);
      data.inferStart=begin;data.inferEnd=t;
      {
       lock_guard<mutex> guard(gate);
@@ -128,6 +150,7 @@ constexpr int KeyId=300;
 struct Mode {
  DeskGuide guide;
  IndexTap tap;
+ HoldClock timing;
  SideReturn sideReturn;
  bool lastPaired=false;
  int64_t pairedAt=-10000;
@@ -383,7 +406,7 @@ struct Mode {
   if(!started&&camera.state==2&&clockMs()>=retrySide){
    started=true;second.start(true,-1,camera.deviceName);
   }
-  if(second.state==2&&!side.worker.joinable())side.start(second);
+  if(second.state==2&&!side.worker.joinable())side.start(second,&live);
   deque<Observation> frames;
   {lock_guard<mutex> guard(side.gate);frames.swap(side.queue);}
   auto t=clockMs();
@@ -475,10 +498,17 @@ struct Mode {
   }
   if(t>=flushAt){trace.flush();flushAt=t+500;}
  }
+ bool waitingForFrame(int64_t t)const{
+  return cameraTap()&&sim.held&&!editing&&!background&&!pausedInput&&camera.state==2&&live.status==1
+   &&t>=engine.now&&t-engine.now<=timing.limit()&&rawIndexKey(engine.now)>=0;
+ }
  void play(){
   if(take.enabled||engine.lesson.active())return;
   if(directMode()){
-   if(port.gate.down>=0&&rawIndexKey(clockMs())<0){
+   auto now=clockMs();
+   if(port.gate.down>=0&&rawIndexKey(now)<0&&!waitingForFrame(now)){
+    if(cameraTap()&&trace.is_open()&&now-engine.now>timing.limit())
+     trace<<"TIMEOUT "<<now<<' '<<engine.now<<' '<<timing.limit()<<'\n';
     if(cameraTap()){finishTrigger("CANCEL",clockUs());tap.interrupt();sideReturn.reset();}
     else triggerOutput(-1,"TRACK_LOST");
    }
@@ -504,7 +534,7 @@ struct Mode {
  void clear(){
   if(guide.running())guide.suspend();
   finishTrigger("CANCEL",clockUs());
-  handFrame={};selection.reset();lastSlot=-1;tap.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
+  timing={};handFrame={};selection.reset();lastSlot=-1;tap.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
   if(trace.is_open()){
@@ -671,6 +701,7 @@ struct Mode {
   if(trace.is_open())trace<<"LIFT "<<ms<<' '<<palm.indexPose.y<<' '<<palm.indexPose.z<<' '
     <<int(tap.state)<<' '<<tap.level<<' '<<tap.stroke.armed<<' '<<tap.down()<<' '<<tap.threshold<<'\n';
   if(tap.down()&&!sim.held){
+   if(trace.is_open()&&tap.motion.forecast)trace<<"FORECAST "<<ms<<' '<<tap.stroke.down<<'\n';
    lastPaired=tap.paired;pairedAt=tap.paired?clockMs():-10000;
    if(trace.is_open())trace<<"CONTACT "<<ms<<' '<<tap.stroke.down<<' '
      <<(tap.paired?sideReturn.evidence:-1)<<' '<<tap.paired<<' '<<tap.speed<<'\n';
@@ -724,6 +755,7 @@ struct Mode {
   }
   if(guide.running())guide.tick(clockMs(),trace);
   if(port.enabled)loadPlane();
+  live.fast=cameraTap()&&followSingle&&!editing;
   pollSide();
   {
    deque<Observation> frames;
@@ -733,6 +765,8 @@ struct Mode {
     if(trace.is_open()&&obs.inferEnd)trace<<"PIPE "<<obs.ms<<' '<<obs.inferStart-obs.ms<<' '
      <<obs.inferEnd-obs.inferStart<<' '<<t-obs.inferEnd<<'\n';
     int before=engine.lesson.target();
+    timing.observe(obs.ms,t);
+    if(trace.is_open()&&cameraTap())trace<<"TRACK "<<obs.ms<<' '<<obs.singleGraph<<' '<<timing.limit()<<'\n';
     take.observe(0,obs);
     if(port.enabled)handFrame=obs;
     engine.update(obs,mirror,turn);
@@ -758,7 +792,7 @@ struct Mode {
   }else if(port.enabled)port.poll(clockMs(),visionKey(clockMs()));
   if(take.busy())take.tick(clockMs());
   if(camera.state==4||live.status==2)engine.cancel();
-  auto t=clockMs();engine.expire(t);engine.confirm(mic.signal.tap,t);play();
+  auto t=clockMs();if(!waitingForFrame(t))engine.expire(t);engine.confirm(mic.signal.tap,t);play();
  }
  void preview(float x,float y,float width,float height,Camera& camera,Engine& engine){
   using namespace studio;

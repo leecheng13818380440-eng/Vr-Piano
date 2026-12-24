@@ -23,6 +23,19 @@ struct Observation {
  int64_t ms=0;
  float aspect=1;
  int64_t inferStart=0,inferEnd=0;
+ bool singleGraph=false;
+};
+// VIDEO can reuse the last hand region when its hand quota is full.
+// Periodically check the whole scene for another player/hand.
+struct HandScan {
+ int64_t full=-1,last=-1;
+ bool single=false;
+ bool local(int64_t ms)const{return single&&ms>last&&ms-last<=180&&ms-full<600;}
+ void observe(const Observation& o){
+  last=o.ms;
+  if(!o.singleGraph)full=o.ms;
+  single=o.count==1;
+ }
 };
 class Tracker {
  struct Base {const char* bytes;unsigned size;const char* path;int delegate;};
@@ -61,7 +74,7 @@ public:
   if(task){char* error=nullptr;close(task,&error);if(error)freeError(error);}
   if(lib)FreeLibrary(lib);
  }
- void open(const std::filesystem::path& dir){
+ void open(const std::filesystem::path& dir,int maxHands=2){
   lib=LoadLibraryExW((dir/L"libmediapipe.dll").c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
   if(!lib)throw std::runtime_error("libmediapipe.dll "+std::to_string(GetLastError()));
   bind(create,"MpHandLandmarkerCreate");bind(detect,"MpHandLandmarkerDetectForVideo");
@@ -72,7 +85,7 @@ public:
   if(size<1024||size>50000000)throw std::runtime_error("hand_landmarker.task");
   model.resize(size_t(size));f.seekg(0);
   if(!f.read(model.data(),model.size()))throw std::runtime_error("model read");
-  Options options{{model.data(),unsigned(model.size()),nullptr,0},2,2,.48f,.46f,.46f,nullptr};
+  Options options{{model.data(),unsigned(model.size()),nullptr,0},2,maxHands,.48f,.46f,.46f,nullptr};
   char* err=nullptr;int status=create(&options,&task,&err);check(status,err);
  }
  Observation infer(const std::vector<BYTE>& bgra,int width,int height,int64_t ms){
