@@ -1,5 +1,5 @@
 #include "../DeskKeys.h"
-#include "../DeskPlane.h"
+#include "../DeskSurface.h"
 #include <cassert>
 #include <cstdio>
 using namespace desk;
@@ -32,5 +32,39 @@ int main(){
    }
   }
  }
+ for(bool flip:{false,true}){
+  DeskSurface s;s.begin(flip);
+  Plane a,b;
+  b.p={{{.08,.3},{.88,.33},{.91,.7},{.03,.72}}};
+  int64_t now=0;
+  auto collect=[&](Plane::XY x,Plane::XY y){
+   for(int j=0;j<5;++j){
+    now+=115;s.push(false,now,x);s.push(true,now-10,y);
+   }
+   return s.capture(now);
+  };
+  assert(s.capture(0)==0);
+  auto corners=[&](){
+   for(int i=0;i<4;i++){
+    int k=flip?i:3-i;assert(collect(a.p[k],b.p[k])==1);
+   }
+  };
+  auto x=Plane::Projection(a).project(7,.5),y=Plane::Projection(b).project(7,.5);
+  corners();assert(collect(x,b.p[1])<0&&!s.ready);
+  corners();assert(collect(x,y)==1&&s.ready);
+  for(int i=0;i<3;i++){
+   now+=125;s.push(false,now,x);s.push(true,now-10,y);s.check(now);
+   assert(!s.above(now));
+  }
+  y.y-=.12;
+  for(int i=0;i<2;i++){
+   now+=125;s.push(false,now,x);s.push(true,now-10,y);s.check(now);
+   assert(s.above(now)==(i==1));
+  }
+  assert(!s.above(now+250));
+  x.y+=.04;s.push(false,now+30,x);assert(!s.above(now+30));
+  s.flush();assert(!s.above(now));
+ }
+ puts("PASS paired plane, flipped view, bad center, raised finger, movement, stale side");
  puts("PASS desk edge, partial obstruction, blank frame, flips, 24 keys");
 }

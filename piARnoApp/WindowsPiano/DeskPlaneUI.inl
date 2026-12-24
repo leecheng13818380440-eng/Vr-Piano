@@ -38,6 +38,29 @@
   }
   glDisable(GL_TEXTURE_2D);
  }
+ DeskSurface surface,savedSurface;
+ bool airborne(int64_t t)const{
+  return cameraTap()&&!editing&&!sim.held&&dual&&second.state==2&&side.status==1&&surface.above(t);
+ }
+ void surfaceFrame(const Engine& e,bool aux){
+  if(!surface.ready&&surface.step<0)return;
+  if(e.visible!=1){surface.flush();return;}
+  auto& palm=e.palms[e.palms[0].seen==e.now?0:1];
+  auto& f=palm.tips[1];
+  surface.push(aux,e.now,{f.x,f.y});
+ }
+ wstring surfaceHint()const{
+  if(!dual||second.state!=2||side.status!=1)return L"请等待两路摄像头就绪";
+  const wchar_t* names[]={L"左下角",L"右下角",L"右上角",L"左上角",L"中心"};
+  wstring prefix=fitStatus==-3?L"校验未通过，重新采点 · ":fitStatus==-2?L"双摄未稳定 · ":L"";
+  return prefix+to_wstring(surface.step+1)+L"/5  食指贴桌放在期望琴区的"+names[surface.step]+L"，停稳后按空格";
+ }
+ void drawSideSurface(float x,float y,float w,float h){
+  studio::color(0x55efd1,.8f);
+  glBegin(GL_LINE_LOOP);
+  for(auto p:surface.b.p)glVertex2f(x+w*p.x,y+h*viewY(p.y,playerView));
+  glEnd();
+ }
  Plane plane,savedPlane;
  int fitStatus=0;
  bool editing=false;
@@ -50,7 +73,7 @@
   for(auto& c:name)if(!iswalnum(c))c=L'_';
   name=L"DeskPlane_"+name+(mirror?L"_M":L"_N")+(turn?L"_180":L"_0")+L".txt";
   if(name==profile)return;
-  profile=name;plane=Plane{};
+  profile=name;surface={};savedSurface={};plane=Plane{};
   ifstream file(root/profile);Plane candidate;
   for(auto& a:candidate.p)if(!(file>>a.x>>a.y))return;
   int above=1;if(file>>above)candidate.playerAbove=above!=0;
@@ -58,7 +81,7 @@
  }
  bool moveCorner(LPARAM lp,bool start){
   using namespace studio;
-  if(!editing||pwImage<=0||phImage<=0)return false;
+  if(!editing||surface.step>=0||pwImage<=0||phImage<=0)return false;
   float x=GET_X_LPARAM(lp)/unit-(W-1440)*.5f-px,y=GET_Y_LPARAM(lp)/unit-py;
   if(playerView)y=phImage-y;
   if(start){
@@ -72,7 +95,7 @@
   if(corner<0)return false;
   auto q=plane;
   q.p[corner]={std::clamp(x/pwImage,0.f,1.f),std::clamp(y/phImage,0.f,1.f)};
-  if(q.valid()){plane=q;fitStatus=0;}
+  if(q.valid()){plane=q;fitStatus=0;surface={};}
   return true;
  }
  void drawPlane(float x,float y,float w,float h){
@@ -100,6 +123,17 @@
   };
   for(int i=0;i<14;i++)tile(desk::white[i],i,i+1,1,false);
   for(int i=1;i<14;i++)if(hasBlack(i))tile(desk::white[i]-1,i-Plane::half,i+Plane::half,Plane::depth,true);
+  if(editing&&surface.step>=0){
+   for(int i=0;i<surface.step;i++){
+    auto a=surface.a.p[surface.a.playerAbove?i:3-i];
+    box(x+w*a.x-8,y+h*viewY(a.y,playerView)-8,16,16,8,green);
+   }
+   if(!surface.main.empty()&&clockMs()-surface.main.back().t<180){
+    auto a=surface.main.back().p;
+    box(x+w*a.x-7,y+h*viewY(a.y,playerView)-7,14,14,7,0xffbd46);
+   }
+   return;
+  }
   if(editing)for(auto a:plane.p){
    float cx=x+w*a.x,cy=y+h*viewY(a.y,playerView);
    box(cx-11,cy-11,22,22,11,ground);box(cx-8,cy-8,16,16,8,green);
