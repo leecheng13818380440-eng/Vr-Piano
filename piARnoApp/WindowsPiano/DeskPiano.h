@@ -2,7 +2,7 @@
 #include "GlovePort.h"
 #include "GloveSim.h"
 #include "DeskPair.h"
-#include "DeskSurface.h"
+#include "DeskRecognition.h"
 #include "DeskIndexTap.h"
 #include "DeskMic.h"
 #include <deque>
@@ -149,7 +149,7 @@ constexpr int KeyId=300;
 #include "DeskGuide.h"
 struct Mode {
  DeskGuide guide;
- IndexTap tap;
+ IndexTap tap,hoverProbe;
  HoldClock timing;
  SideReturn sideReturn;
  bool lastPaired=false;
@@ -329,10 +329,10 @@ struct Mode {
   if(palm.seen!=engine.now)return "NO_RIGHT";
   const auto& f=palm.tips[1];
   if(f.x<=0||f.x>=1||f.y<=0||f.y>=1)return "TIP_OUT";
-  auto xy=keyPosition(f.x,f.y);
-  int note=plane.hit(xy.x,xy.y);
-  if(note<0)return "OUTSIDE";
-  if(key)*key=engine.base+note;
+  auto location=DeskLocation::project(plane,surface,{engine.now,f.x,f.y,palm.indexPose},
+   engine.base,cameraTap()&&pairedDevices()&&!sim.held);
+  if(location.raw<0)return "OUTSIDE";
+  if(key)*key=location.raw;
   return "OK";
  }
  const wchar_t* indexStatus(int64_t t)const{
@@ -544,7 +544,7 @@ struct Mode {
  void clear(){
   if(guide.running())guide.suspend();
   finishTrigger("CANCEL",clockUs());
-  surface.flush();timing={};handFrame={};selection.reset();lastSlot=-1;tap.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
+  surface.flush();timing={};handFrame={};selection.reset();lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
   if(trace.is_open()){
@@ -714,27 +714,37 @@ struct Mode {
   }
  }
  void updateTap(int slot,int raw,int selected,string_view reason){
-  if(!cameraTap()||(guide.visible()&&(!guide.running()||guide.stage<DeskGuide::Repeat)))return;
+  bool probe=guide.stage==DeskGuide::Sweep;
+  if(!cameraTap()||(guide.visible()&&(!guide.running()||guide.stage==DeskGuide::Seek)))return;
+  auto& detector=probe?hoverProbe:tap;
   const auto& palm=engine.palms[slot];
   const auto ms=engine.now;
   // The fingertip can leave the projected plane while raised. Keep tracking
   // the lift but never fire without a current in-plane contact.
   if((reason!="OK"&&reason!="OUTSIDE")||palm.reacquired||
-     (tap.last>=0&&ms-tap.last>180)||clockMs()-ms>180){
-   finishTrigger("CANCEL",clockUs());
-   if(reason=="TIP_OUT"&&engine.visible==1&&!palm.reacquired&&clockMs()-ms<=180)tap.missTip(ms);
-   else tap.interrupt();
+     (detector.last>=0&&ms-detector.last>180)||clockMs()-ms>180){
+   if(!probe)finishTrigger("CANCEL",clockUs());
+   if(reason=="TIP_OUT"&&engine.visible==1&&!palm.reacquired&&clockMs()-ms<=180)detector.missTip(ms);
+   else detector.interrupt();
    sideReturn.reset();return;
   }
-  if(ms<=tap.last)return;
-  // At landing the smoothed key can still refer to the raised finger.
-  int contact=selection.pending>=0&&raw==engine.base+selection.pending?raw:selected;
+  if(ms<=detector.last)return;
   bool matched=dual&&second.state==2&&side.status==1&&engine.visible==1&&
    witness.visible==1&&sideReturn.fresh(ms);
   const auto& tip=palm.tips[1];
   bool fused=surface.ready&&pairedDevices()&&engine.visible==1;
-  tap.fusedFrame(palm.indexPose,contact,raw,ms,tip.x,tip.y,matched,fused,
-    fused&&surface.nearLanding(ms),surface.checked,airborne(clockMs()));
+  IndexObservation f{ms,tip.x,tip.y,palm.indexPose};
+  auto decision=recognize(detector,f,raw,selected,selection.pending<0?-1:engine.base+selection.pending,
+                          surface,fused,matched,airborne(clockMs()));
+  if(probe){
+   ++guide.probed;
+   if(decision.onset){++guide.wouldSound;sideReturn.evidence=-1;}
+   if(trace.is_open())trace<<"PROBE "<<ms<<' '<<f.pose.y<<' '<<f.pose.z<<' '
+      <<decision.note<<' '<<decision.onset<<' '<<decision.blocked<<'\n';
+   if(raw<0&&detector.down())detector.interrupt();
+   return;
+  }
+  if(trace.is_open()&&decision.wait)trace<<"REVIEW_WAIT "<<ms<<' '<<decision.wait<<'\n';
   if(trace.is_open()&&tap.intent!=IndexTap::Normal)
    trace<<"INTENT "<<ms<<' '<<int(tap.intent)<<' '<<raw<<' '<<tap.stroke.down<<'\n';
   if(trace.is_open())trace<<"CYCLE "<<ms<<' '<<tap.dynamic<<' '<<tap.motion.rest.y<<' '
@@ -742,11 +752,11 @@ struct Mode {
   if(trace.is_open()&&tap.rejected)trace<<"BLOCK "<<ms<<" DEPTH_UNCONFIRMED\n";
   if(trace.is_open())trace<<"LIFT "<<ms<<' '<<palm.indexPose.y<<' '<<palm.indexPose.z<<' '
     <<int(tap.state)<<' '<<tap.level<<' '<<tap.stroke.armed<<' '<<tap.down()<<' '<<tap.threshold<<'\n';
-  if(tap.down()&&!sim.held&&airborne(clockMs())){
+  if(decision.blocked){
    if(trace.is_open())trace<<"BLOCK "<<ms<<" ABOVE_PLANE\n";
-   tap.interrupt();return;
+   return;
   }
-  if(tap.down()&&!sim.held){
+  if(decision.onset){
    if(trace.is_open()&&tap.motion.forecast)trace<<"FORECAST "<<ms<<' '<<tap.stroke.down<<'\n';
    if(surface.ready)surface.landed(ms);
    lastPaired=tap.paired;pairedAt=tap.paired?clockMs():-10000;
@@ -783,7 +793,7 @@ struct Mode {
   if(changed){
    // Never transfer an active press or the previous filter to another slot.
    selection.reset();
-   if(cameraTap()){finishTrigger("CANCEL",clockUs());tap.reset();sideReturn.reset();}
+   if(cameraTap()){finishTrigger("CANCEL",clockUs());tap.reset();hoverProbe.reset();sideReturn.reset();}
    else if(directMode())triggerOutput(-1,"HAND_CHANGED");
    else port.gate.silence();
   }
@@ -792,12 +802,8 @@ struct Mode {
   if(sim.enabled&&trace.is_open())trace<<"INDEX "<<engine.now<<' '<<engine.visible<<' '
     <<(engine.visible&&engine.palms[slot].seen==engine.now?slot:-1)<<' '<<followSingle<<' '<<reason<<'\n';
   auto& tip=engine.palms[slot].tips[1];
-  if(raw<0)selection.reset();
-  else{
-   auto xy=keyPosition(tip.x,tip.y);
-   selection.update(plane,engine.now,xy.x,xy.y,port.gate.down<0?-1:port.gate.down-engine.base);
-  }
-  int selected=visionKey(t);
+  DeskLocation location{keyPosition(tip.x,tip.y),raw};
+  int selected=location.track(selection,plane,engine.base,engine.now,port.gate.down,airborne(t));
   if(guide.running())guide.frame(engine.now,raw,selected,changed,trace);
   if(trace.is_open())trace<<"KEY "<<engine.now<<' '<<raw<<' '<<selected<<' '
     <<(selection.pending<0?-1:engine.base+selection.pending)<<' '<<port.gate.down<<'\n';

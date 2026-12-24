@@ -166,6 +166,10 @@ def guided_report(rows):
     for row in rows:
         if row[0] == "TEST_BEGIN":
             result["source"] = "VISION" if row[-1] == "VISION" else "SPACE"
+        elif row[0] == "PROBE_RESULT":
+            values = ints(row, 2)
+            if values:
+                result["probe_frames"], result["would_sound"] = values
         elif row[0] == "TEST_TRIAL":
             values = ints(row, len(fields))
             if values:
@@ -270,6 +274,11 @@ def main():
     print(f"日志: {report['file']}")
     if report["guided"]:
         guide = report["guided"]
+        if guide.get("source") == "VISION":
+            if guide.get("probe_frames"):
+                print(f"静音悬空检测 {guide['probe_frames']} 帧，候选误触 {guide['would_sound']} 次")
+            else:
+                print("没有有效的悬空检测数据，无法判断误触")
         print(f"引导测试 {guide['status']}，逐次记录 {len(guide['trials'])} 条")
         if "summary" in guide:
             stats = guide["summary"]

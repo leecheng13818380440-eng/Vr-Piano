@@ -179,6 +179,12 @@ int wmain(int argc,wchar_t** argv){
  };
  for(int i=0;i<3;i++)cameraFrame(i==1?-.04f:0);
  assert(g.stage==desk::DeskGuide::Sweep&&m.tap.state==desk::IndexTap::Rest&&!m.pressId);
+ auto oldY=obs.hands[0].p[8].y;
+ for(float dy:{0.f,0.f,.075f,.15f,0.f}){
+  obs.hands[0].p[8].y=oldY-dy;cameraFrame(0);
+ }
+ assert(g.probed>=5&&g.wouldSound==1&&!m.pressId&&m.sent.none()&&!m.tap.down()&&!m.sim.held);
+ puts("PASS sweep observes a would-be tap without audio, trial, or live detector state");
  g.tick(100,m.trace);g.tick(20100,m.trace);
  for(int i=0;i<17;i++)cameraFrame(0);
  assert(m.tap.state==desk::IndexTap::Learn&&!m.sim.held);

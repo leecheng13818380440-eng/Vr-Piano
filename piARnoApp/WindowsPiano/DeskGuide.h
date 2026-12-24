@@ -14,6 +14,7 @@ struct DeskGuide {
  }
  bool complete=false,writeError=false;
  int64_t remaining=20000,prevTick=-1;
+ int probed=0,wouldSound=0;
  int frames=0,valid=0,slotChanges=0,bounces=0;
  int before=-1,last=-1,run=0;
  int64_t since=0,lastFrame=-1;

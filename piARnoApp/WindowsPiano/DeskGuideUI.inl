@@ -16,6 +16,7 @@
  }
  void endGuide(){
   finishTrigger("CANCEL",clockUs());
+  if(cameraTap())trace<<"PROBE_RESULT "<<guide.probed<<' '<<guide.wouldSound<<endl;
   guide.summary(trace);trace.close();
   guide.writeError=!trace;guide.stage=DeskGuide::Result;
   engine.base=guide.savedBase;pausedInput=false;clear();
@@ -35,7 +36,8 @@
    row(146,L"定点正确 "+n(g.correct[0])+L" / 10      换键正确 "+n(g.correct[1])+L" / 10      滑动通过 "+n(g.slides)+L" / 3");
    row(177,L"未选键 "+n(g.rejected)+L"     错音 "+n(g.wrong)+L"     漏响 "+n(g.missed)+L"     额外起音 "+n(g.extra),amber);
    row(207,L"疑似跳键 "+n(g.bounces)+L"     提前停音 "+n(g.early)+L"     换音 "+n(g.changed)+L"     缺停音 "+n(g.noOff));
-   row(237,L"滑过琴区有效帧 "+n(g.valid)+L" / "+n(g.frames)+L"      起音 / 停音 "+n(g.on)+L" / "+n(g.off),muted,15);
+   if(cameraTap())row(237,L"悬空候选起音 "+n(g.wouldSound)+L" 次    有效检测 "+n(g.probed)+L" 帧    起音 / 停音 "+n(g.on)+L" / "+n(g.off),muted,15);
+   else row(237,L"滑过琴区有效帧 "+n(g.valid)+L" / "+n(g.frames)+L"      起音 / 停音 "+n(g.on)+L" / "+n(g.off),muted,15);
    auto d=g.latency();
    wstring delay=d.first<0?L"暂无可配对的起音":cameraTap()?
     L"触发帧到软件起音    中位 "+to_wstring(d.first/1000)+L" ms    P95 "+to_wstring(d.second/1000)+L" ms":
@@ -69,7 +71,7 @@
    phase==3?L"跟随紫色标记    C4   C#4   D4   C#4   C4    共两轮":
    L"从 C4 按住空格，向右滑过多个键再松开";
   if(cameraTap()&&!wait){
-   if(sweep)hint=L"左右滑动，本阶段只跟踪。计时结束后再敲 C4";
+   if(sweep)hint=L"悬空左右移动，静音检测误触。计时结束后再敲 C4";
    else if(tap.state==IndexTap::Rest)hint=L"食指轻放在目标键上，抬起后自然敲下";
    else if(tap.state==IndexTap::Learn)hint=L"只抬起食指，稍停，再落回桌面";
    else if(phase==4)hint=L"敲下 C4，贴桌向右滑过几个键，再抬起";

@@ -10,6 +10,14 @@ def summarize(text):
 
 
 class TestTrigger(unittest.TestCase):
+    def test_silent_probe(self):
+        rows = [["TEST_BEGIN", "10", "VISION"]]
+        self.assertNotIn("would_sound", guided_report(rows))
+        rows.append(["PROBE_RESULT", "120", "3"])
+        result = guided_report(rows)
+        self.assertEqual((result["probe_frames"], result["would_sound"]), (120, 3))
+        self.assertEqual(result["trials"], [])
+
     def test_retrigger_and_duplicate(self):
         r = summarize("""
 SPACE 1 60 0 DOWN 1 OK 1000

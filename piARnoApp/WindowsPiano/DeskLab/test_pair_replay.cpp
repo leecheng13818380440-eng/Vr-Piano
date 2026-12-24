@@ -1,5 +1,4 @@
-#include "../DeskIndexTap.h"
-#include "../DeskSurface.h"
+#include "../DeskRecognition.h"
 #include <fstream>
 #include <sstream>
 #include <iostream>
@@ -53,16 +52,15 @@ int main(int argc,char** argv){
     continue;
    }
    bool held=tap.down(),air=!held&&s.above(clock);
-   auto p=held?Plane::XY{x,y}:s.corrected({x,y},t);
-   int k=s.a.hit(p.x,p.y);
-   if(k<0)selection.reset();
-   else selection.update(s.a,t,p.x,p.y,held?tap.stroke.down-base:-1);
-   int raw=k<0?-1:k+base;
-   int key=k<0||air?-1:held?tap.stroke.down:base+(selection.pending==k?k:selection.stable);
-   tap.fusedFrame(pose,key,raw,t,x,y,side.fresh(t),true,s.nearLanding(t),s.checked,air);
+   IndexObservation f{t,x,y,pose};
+   auto pos=DeskLocation::project(s.a,s,f,base,!held);
+   int raw=pos.raw;
+   int key=pos.track(selection,s.a,base,t,held?tap.stroke.down:-1,air);
+   auto d=recognize(tap,f,raw,key,selection.pending<0?-1:base+selection.pending,
+                    s,hands==1,side.fresh(t),air);
+   std::cout<<"key "<<t<<" "<<raw<<" "<<key<<" "<<d.wait<<"\n";
    if(tap.intent||tap.rejected)std::cout<<"intent "<<t<<" "<<tap.intent<<" height "<<s.height(t)<<" raw "<<raw<<"\n";
-   if(!held&&tap.down()){
-    if(air){tap.interrupt();continue;}
+   if(d.onset){
     ++events;s.landed(t);side.evidence=-1;
     std::cout<<"on "<<t<<" "<<tap.stroke.down<<"\n";
    }
