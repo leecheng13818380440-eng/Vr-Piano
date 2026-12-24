@@ -5,6 +5,7 @@
 #include "DeskRecognition.h"
 #include "DeskIndexTap.h"
 #include "DeskMic.h"
+#include "DeskShadow.h"
 #include <deque>
 #include <string_view>
 namespace desk {
@@ -150,6 +151,7 @@ constexpr int KeyId=300;
 struct Mode {
  DeskGuide guide;
  IndexTap tap,hoverProbe;
+ tapmodel::Shadow shadow;
  HoldClock timing;
  SideReturn sideReturn;
  bool lastPaired=false;
@@ -470,6 +472,9 @@ struct Mode {
   }while(fs::exists(tracePath,err));
   lastSurfaceState=-1;trace.clear();trace.open(tracePath,ios::app);
   if(!trace)return;
+  shadow.load(folder/"tapnet-v1.txt");
+  trace<<"# TAPNET "<<(shadow.ready?shadow.tag:"DISABLED")<<' '<<shadow.cut<<" SHADOW_ONLY\n"
+       <<"# NET frame_ms slot selected five_reach[5] score edge proxy_score proxy_edge window\n";
   pressId=0;spaceStatus.clear();
   trace<<"# SPACE ms key frame_ms edge id reason us\n# Manual ON/OFF append id us reason\n";
   trace<<"# VISION frame_ms key frame_ms edge id reason frame_us\n# LIFT frame_ms y z phase level armed held threshold\n";
@@ -544,7 +549,7 @@ struct Mode {
  void clear(){
   if(guide.running())guide.suspend();
   finishTrigger("CANCEL",clockUs());
-  surface.flush();timing={};handFrame={};selection.reset();lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
+  shadow.reset();surface.flush();timing={};handFrame={};selection.reset();lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
   if(trace.is_open()){
@@ -558,6 +563,7 @@ struct Mode {
  }
  void calibrate(){clear();engine.reset();witness.reset();witness.auxiliary=true;witness.fixed=true;witness.sensitivity=2;pausedInput=false;}
  void startCamera(){
+  if(!trace.is_open())shadow.load(root/"DeskHands"/"tapnet-v1.txt");
   calibrate();stopSide();live.end();camera.start(true,index,L"",sim.enabled?L"obsbot":L"");live.start();
  }
  void enter(){
@@ -726,7 +732,7 @@ struct Mode {
    if(!probe)finishTrigger("CANCEL",clockUs());
    if(reason=="TIP_OUT"&&engine.visible==1&&!palm.reacquired&&clockMs()-ms<=180)detector.missTip(ms);
    else detector.interrupt();
-   sideReturn.reset();return;
+   shadow.reset();sideReturn.reset();return;
   }
   if(ms<=detector.last)return;
   bool matched=dual&&second.state==2&&side.status==1&&engine.visible==1&&
@@ -736,6 +742,17 @@ struct Mode {
   IndexObservation f{ms,tip.x,tip.y,palm.indexPose};
   auto decision=recognize(detector,f,raw,selected,selection.pending<0?-1:engine.base+selection.pending,
                           surface,fused,matched,airborne(clockMs()));
+  if(shadow.ready){
+   shadow.step(ms,slot,palm.reach);
+   if(trace.is_open()){
+    trace<<"NET "<<ms<<' '<<slot<<' '<<selected;
+    auto precision=trace.precision(9);
+    for(float reach:palm.reach)trace<<' '<<reach;
+    trace<<' '<<shadow.full.score<<' '<<shadow.full.edge<<' '<<shadow.proxy.score
+         <<' '<<shadow.proxy.edge<<' '<<shadow.full.count<<'\n';
+    trace.precision(precision);
+   }
+  }
   if(probe){
    ++guide.probed;
    if(decision.onset){++guide.wouldSound;sideReturn.evidence=-1;}

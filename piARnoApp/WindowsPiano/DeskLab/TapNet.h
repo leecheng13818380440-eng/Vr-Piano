@@ -1,19 +1,9 @@
 // Causal, shared across fingers. Only the supervised training path sees labels.
-struct TapNet {
-    static constexpr int D=36,H=16,epochs=12;
-    using X=array<float,D>;
+#include "../TapKernel.h"
+struct TapNet : tapmodel::Kernel {
+    static constexpr int epochs=12;
     struct Example { X x; float target; };
-    float weight[H][D]{},out[H]{},bias=0;
     vector<double> losses;
-    float forward(const X& x,float* hidden) const {
-        float z=bias;
-        for(int j=0;j<H;j++){
-            float h=inner_product(x.begin(),x.end(),weight[j],0.f);
-            hidden[j]=max(0.f,h);
-            z+=hidden[j]*out[j];
-        }
-        return 1.f/(1.f+expf(-clamp(z,-18.f,18.f)));
-    }
     void train(vector<Example>& rows,mt19937& rng){
         normal_distribution<float> init(0,.16f);
         for(auto& layer:weight)for(float& a:layer)a=init(rng);
@@ -44,18 +34,7 @@ struct TapNet {
             if(a.t<0){history={};continue;}
             for(int i=0;i<10;i++){
                 X& x=history[i];
-                copy_backward(x.begin(),x.begin()+25,x.begin()+30);
-                float y=a.y[i],avg=0,low=100;int count=0;
-                for(int k=i/5*5;k<i/5*5+5;k++)if(i!=k&&a.y[k]>-900){
-                    avg+=a.y[k];low=min(low,a.y[k]);count++;
-                }
-                if(y<-900){copy_n(x.begin()+5,4,x.begin());x[4]=0;continue;}
-                if(count)avg/=count;else avg=low=y;
-                x[0]=clamp(y/20,-2.f,2.f);
-                x[1]=clamp((y-avg)/20,-2.f,2.f);
-                x[2]=clamp((y-low)/20,-2.f,2.f);
-                x[3]=clamp((y-a.floor[i/5])/20,-2.f,2.f);
-                x[4]=1;x[30+i%5]=1;x[35]=1;
+                if(!append(x,i,a.y+5*(i/5),a.floor[i/5]))continue;
                 emit(n,i,x);
             }
         }
