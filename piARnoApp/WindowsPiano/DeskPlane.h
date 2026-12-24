@@ -1,6 +1,8 @@
 #pragma once
 #include <cmath>
 #include <array>
+#include <algorithm>
+#include <vector>
 namespace desk {
 // Vertical reflection is its own inverse. Calibration stays in tracker coordinates.
 inline double viewY(double y,bool player){return player?1-y:y;}
@@ -49,6 +51,70 @@ struct Plane {
   return locate(float(t.x),(playerAbove?1-t.y:t.y)<depth);
  }
 };
+
+// Estimate the player-side edge from a distributed, signed contrast vote.
+// Coordinates are those of the tracker, before the display-only reflection.
+inline bool fitDesk(Plane& plane,const std::vector<unsigned char>& frame,int w,int h,bool flipX,bool flipY){
+ if(w<96||h<72||frame.size()<size_t(w)*h*4||!plane.valid())return false;
+ auto light=[&](double x,double y){
+  int i=std::clamp(int(x*w),0,w-1),j=std::clamp(int(y*h),0,h-1);
+  auto px=frame.data()+4*((flipY?h-1-j:j)*w+(flipX?w-1-i:i));
+  return (px[0]+2*px[1]+px[2])/4;
+ };
+ int front=plane.playerAbove?0:3,back=3-front,dir=plane.playerAbove?1:-1;
+ auto right=[](int l){return l==0?1:2;};
+ auto a=plane.p[front],b=plane.p[right(front)];
+ double tilt=(b.y-a.y)/(b.x-a.x);
+ double center=a.y+(.5-a.x)*tilt;
+ double best=0,line=0,slope=0;
+ // A local shadow or arm cannot win on its own. Require both ends and
+ // the middle to support one polarity, with a quieter strip on the desk.
+ for(int k=-48;k<=48;++k){
+  double m=k*.0125;
+  for(int n=-48;n<=48;++n){
+   double c=center+n*.005;
+   int support[2][3]={},score[2]={};
+   for(int i=0;i<33;++i){
+    double x=.1+i*.025,y=c+m*(x-.5);
+    if(y<.025||y>.975||y+dir*.10<0||y+dir*.10>1)continue;
+    int in=light(x,y+dir*.012),out=light(x,y-dir*.012);
+    int delta=in-out,contrast=std::abs(delta);
+    int noise=std::abs(in-light(x,y+dir*.045));
+    if(contrast<16||contrast<noise+8)continue;
+    int sign=delta>0;
+    ++support[sign][i/11];
+    score[sign]+=std::min(65,contrast-noise);
+   }
+   for(int sign:{0,1}){
+    auto q=support[sign];
+    if(q[0]<5||q[1]<5||q[2]<5||q[0]+q[1]+q[2]<21)continue;
+    double rank=score[sign]/(1+1.8*std::abs(c-center)+.5*std::abs(m-tilt));
+    if(rank>best){best=rank;slope=m;line=c;}
+   }
+  }
+ }
+ if(!best)return false;
+ Plane result=plane;
+ auto u=plane.p[back],v=plane.p[right(back)];
+ double ratio=std::clamp((v.x-u.x)/(b.x-a.x),.78,1.12);
+ double shift=std::clamp((v.x+u.x-b.x-a.x)*.5,-.08,.08);
+ double width=std::min(.88,(.94-2*std::abs(shift))/ratio);
+ double depth=std::clamp(width*w/h*.32,.19,.42);
+ for(int side:{-1,1}){
+  double x=.5+side*width*.5,z=.5+shift+side*width*ratio*.5;
+  double y=line+slope*(x-.5)+dir*.025;
+  result.p[side<0?front:right(front)]={x,y};
+  double farY=line+slope*(z-.5)+dir*.025;
+  depth=std::min(depth,dir>0?.98-farY:farY-.02);
+ }
+ if(depth<.15)return false;
+ for(int side:{-1,1}){
+  double z=.5+shift+side*width*ratio*.5;
+  result.p[side<0?back:right(back)]={z,line+slope*(z-.5)+dir*(depth+.025)};
+ }
+ if(!result.valid())return false;
+ plane=result;return true;
+}
 
 // Unit coordinates: one white-key width horizontally, full key depth vertically.
 struct IndexSelection {

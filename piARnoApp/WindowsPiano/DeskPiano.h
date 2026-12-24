@@ -143,7 +143,7 @@ struct Monitor {
  void end(){stop=true;if(output.joinable())output.join();}
  ~Monitor(){end();}
 };
-enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,PlaneFlip,ViewToggle,Report,RecordTrace,FollowSingle,TapMode,TestRest,TestStart,TestStop,TestClose,Skip};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,PlaneFlip,ViewToggle,Report,RecordTrace,FollowSingle,TapMode,TestRest,TestStart,TestStop,TestClose,Skip,PlaneFit};
 constexpr int KeyId=300;
 #include "DeskLab/DesktopTake.h"
 #include "DeskGuide.h"
@@ -596,9 +596,20 @@ struct Mode {
    auto& g=port.gate;
    if(id==ViewToggle){playerView=!playerView;return;}
    if(id==PlaneEdit&&camera.state==2){
-    clear();loadPlane();savedPlane=plane;editing=true;tuningOpen=false;corner=-1;pwImage=0;return;
+    clear();loadPlane();savedPlane=plane;fitStatus=0;editing=true;tuningOpen=false;corner=-1;pwImage=0;return;
    }
    if(editing){
+    if(id==PlaneFit){
+     vector<BYTE> pixels;int w=0,h=0;
+     {lock_guard<mutex> guard(camera.lock);
+      if(camera.state==2&&camera.frameTime>0&&clockMs()-camera.frameTime<350){
+       pixels=camera.pixels;w=camera.w;h=camera.h;
+      }
+     }
+     fitStatus=fitDesk(plane,pixels,w,h,mirror!=turn,turn)?1:-1;
+     return;
+    }
+    fitStatus=0;
     if(id==PlaneFlip){plane.playerAbove=!plane.playerAbove;return;}
     if(id==PlaneReset){plane=Plane{};return;}
     if(id==PlaneSave){
@@ -988,7 +999,8 @@ struct Mode {
   text(68,30,L"piARno",21,studio::white,0);
   text(180,30,take.enabled?L"桌面采集":L"十指桌面琴",19,studio::white,0);
   if(editing){
-   text(350,31,L"拖动绿点贴合桌面 · 白键前沿靠自己",17,green,0);
+   text(314,31,fitStatus>0?L"已贴合桌沿 · 确认后保存":fitStatus<0?L"桌沿不清晰 · 请露出桌沿再试":L"移开手，让桌沿入镜",16,fitStatus<0?0xffc364:green,0);
+   button(PlaneFit,604,31,150,L"适配桌面",false,true);
    button(PlaneFlip,768,31,154,L"前后翻转");
    button(PlaneReset,936,31,120,L"恢复默认");
    button(PlaneUndo,1070,31,112,L"取消");

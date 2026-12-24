@@ -39,6 +39,7 @@
   glDisable(GL_TEXTURE_2D);
  }
  Plane plane,savedPlane;
+ int fitStatus=0;
  bool editing=false;
  int corner=-1;
  float px=0,py=0,pwImage=0,phImage=0;
@@ -71,7 +72,7 @@
   if(corner<0)return false;
   auto q=plane;
   q.p[corner]={std::clamp(x/pwImage,0.f,1.f),std::clamp(y/phImage,0.f,1.f)};
-  if(q.valid())plane=q;
+  if(q.valid()){plane=q;fitStatus=0;}
   return true;
  }
  void drawPlane(float x,float y,float w,float h){
