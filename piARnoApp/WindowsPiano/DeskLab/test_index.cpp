@@ -217,6 +217,15 @@ int main(int argc,char** argv){
  assert(timing.limit()>220&&timing.limit()<=330);
  for(int i=20;i<60;i++)timing.observe(1800+(i-20)*33,1840+(i-20)*33);
  assert(timing.limit()==180);
+ for(int test=0;test<5;++test){
+  IndexTap tap;tap.motion.last=100;tap.last=100;
+  tap.motion.prev={.5f,.5f,{}};tap.candidate={60,100,.5f,.5f,1.f,test!=3};
+  int raw=test==3?62:60;
+  tap.fusedFrame({},raw,raw,140,test==3?.54f:.5f,.5f,false,true,test!=1,
+   test==2?50:110,test==4);
+  assert(tap.down()==(test==0));
+ }
+ std::cout<<"PASS verified return, missing/stale pair, horizontal glide and hover\n";
  motionRegression();
  regression();
  for(int i=1;i<argc;++i)if(!replay(argv[i],false)||!replay(argv[i],true))return 1;

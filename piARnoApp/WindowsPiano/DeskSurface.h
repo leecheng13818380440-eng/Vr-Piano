@@ -14,6 +14,22 @@ struct DeskSurface {
  int step=-1;
  int64_t checked=-1,confirmed=-1;
  double residual=-1;
+ bool interpolated=false;
+ // Dimensionless parallax proxy. Propagate only short, mostly vertical
+ // movements from the most recent anchor, never across lost tracking.
+ double height(int64_t now)const{
+  if(main.empty()||paired<0||residual<0||now-paired>180)return -1;
+  auto pr=Plane::Projection(a);
+  auto u=pr.inverse(anchor),v=pr.inverse(main.back().p);
+  if(std::abs(u.x-v.x)>.7||v.y<-.4||v.y>1.4)return -1;
+  double rise=(a.playerAbove?1:-1)*(u.y-v.y)*4;
+  return std::max(0.,residual+rise);
+ }
+ bool nearLanding(int64_t t)const{
+  double h=height(t);
+  return h>=0&&h<.48&&residual<.5&&std::abs(t-checked)<=100&&
+    std::abs(checked-paired)<=25&&distance(anchor,main.back().p)<.048;
+ }
  int high=0;
  // Residual offsets in normalized keyboard coordinates, learned only
  // from low-disparity stationary pairs after a confirmed landing.
@@ -84,7 +100,7 @@ struct DeskSurface {
  }
  static double distance(XY x,XY y){return std::hypot(x.x-y.x,x.y-y.y);}
  void flush(){
-  main.clear();side.clear();missing=nearAt=-1;weight=0;paired=landing=-1;checked=confirmed=-1;hover=false;high=0;residual=-1;
+  interpolated=false;main.clear();side.clear();missing=nearAt=-1;weight=0;paired=landing=-1;checked=confirmed=-1;hover=false;high=0;residual=-1;
  }
  void begin(bool flipped){flush();inset[0]=inset[1]=0;moves=0;zones={};ready=false;step=0;a.playerAbove=flipped;}
  int corner()const{return a.playerAbove?step:3-step;}
@@ -134,7 +150,21 @@ struct DeskSurface {
   if(s.t==checked||now-s.t>230)return;
   Sample m=main.back();
   for(auto q:main)if(std::abs(q.t-s.t)<std::abs(m.t-s.t))m=q;
+  // Interpolate the fast camera at the slow exposure time. Both endpoints
+  // must already have arrived. Reject gaps and tracking discontinuities.
+  bool aligned=false;
+  for(size_t i=1;i<main.size();i++){
+   auto l=main[i-1],r=main[i];
+   if(l.t>=s.t||r.t<=s.t)continue;
+   if(r.t-l.t<=85&&distance(l.p,r.p)<.18){
+    double f=double(s.t-l.t)/(r.t-l.t);
+    m={s.t,{l.p.x+(r.p.x-l.p.x)*f,l.p.y+(r.p.y-l.p.y)*f}};
+    aligned=true;
+   }
+   break;
+  }
   if(std::abs(m.t-s.t)>45)return;
+  interpolated=aligned;
   if(s.t-checked>320)high=0;
   checked=s.t;paired=m.t;anchor=m.p;weight=0;
   auto u=Plane::Projection(a).inverse(m.p),v=Plane::Projection(b).inverse(s.p);
@@ -160,6 +190,7 @@ struct DeskSurface {
  }
  bool above(int64_t now)const{
   if(!ready||main.empty())return false;
+  if(height(now)>.95&&residual>.75&&now-paired<=120&&distance(anchor,main.back().p)<.015)return true;
   // While moving, veto only a large disparity measured at this tip.
   // A raised sample from before descent must not suppress the landing.
   if(paired>=0&&now-paired<=90&&std::abs(checked-paired)<=18&&

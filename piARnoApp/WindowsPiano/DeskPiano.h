@@ -732,7 +732,11 @@ struct Mode {
   bool matched=dual&&second.state==2&&side.status==1&&engine.visible==1&&
    witness.visible==1&&sideReturn.fresh(ms);
   const auto& tip=palm.tips[1];
-  tap.frame(palm.indexPose,contact,ms,tip.x,tip.y,matched);
+  bool fused=surface.ready&&pairedDevices()&&engine.visible==1;
+  tap.fusedFrame(palm.indexPose,contact,raw,ms,tip.x,tip.y,matched,fused,
+    fused&&surface.nearLanding(ms),surface.checked,airborne(clockMs()));
+  if(trace.is_open()&&tap.intent!=IndexTap::Normal)
+   trace<<"INTENT "<<ms<<' '<<int(tap.intent)<<' '<<raw<<' '<<tap.stroke.down<<'\n';
   if(trace.is_open())trace<<"CYCLE "<<ms<<' '<<tap.dynamic<<' '<<tap.motion.rest.y<<' '
     <<tap.motion.raised<<' '<<tap.motion.velocity<<' '<<matched<<'\n';
   if(trace.is_open()&&tap.rejected)trace<<"BLOCK "<<ms<<" DEPTH_UNCONFIRMED\n";
@@ -747,7 +751,7 @@ struct Mode {
    if(surface.ready)surface.landed(ms);
    lastPaired=tap.paired;pairedAt=tap.paired?clockMs():-10000;
    if(trace.is_open())trace<<"CONTACT "<<ms<<' '<<tap.stroke.down<<' '
-     <<(tap.paired?sideReturn.evidence:-1)<<' '<<tap.paired<<' '<<tap.speed<<'\n';
+     <<(tap.intent==IndexTap::Confirmed?surface.checked:tap.paired?sideReturn.evidence:-1)<<' '<<tap.paired<<' '<<tap.speed<<'\n';
    sideReturn.evidence=-1;
   }
   if(tap.down()!=sim.held)trigger(tap.down(),ms*1000);
@@ -765,6 +769,8 @@ struct Mode {
   }
   if(surface.ready&&cameraTap()&&!editing){
    surface.check(t);
+   if(trace.is_open())trace<<"HEIGHT "<<engine.now<<' '<<surface.checked<<' '<<surface.interpolated
+     <<' '<<surface.height(t)<<' '<<surface.nearLanding(t)<<'\n';
    if(trace.is_open())trace<<"SURFACE "<<engine.now<<' '<<surface.checked<<' '<<surface.residual<<' '<<airborne(t)<<' '<<surface.weight
     <<' '<<surface.zones[0].samples<<' '<<surface.zones[1].samples<<' '<<surface.zones[2].samples<<'\n';
   }

@@ -340,14 +340,55 @@ struct ShortArc {
 
 struct IndexTap : DepthTap {
  MotionCycle motion;
+ enum Intent {Normal,WaitKey,WaitDepth,Corrected,Confirmed,Glide};
+ Intent intent=Normal;
+ struct Candidate {int key=-1;int64_t t=0;float x=0,y=0,v=0;bool depth=false;};
+ Candidate candidate;
+ int priorKey=-1;
+ // One delayed decision only on ambiguous re-entry, or a depth-only
+ // return corroborated by a new low-parallax sample after deceleration.
+ void fusedFrame(IndexPose p,int key,int raw,int64_t t,float x,float y,bool side,
+                 bool calibrated,bool nearDesk,int64_t evidence,bool air){
+  auto prev=motion.prev;auto dt=t-motion.last;
+  int previousKey=priorKey;priorKey=raw;
+  bool wasDown=down();
+  intent=Normal;
+  auto c=candidate;candidate={};
+  frame(p,key,t,x,y,side);
+  if(!calibrated||wasDown||dt<=0||dt>120)return;
+  if(c.key>=0&&t-c.t<=110&&raw>=0&&!air){
+   float dx=std::abs(x-c.x),dy=y-c.y;
+   bool settling=motion.velocity<=.7f*c.v&&motion.velocity>=-.45f*c.v;
+   bool verify=c.depth?raw==c.key&&nearDesk&&evidence>=c.t&&settling&&dx<.014f:
+      ((raw==c.key&&settling&&dx<.036f)||
+       (std::abs(raw-c.key)<=2&&dx<.026f&&dy>-.04f&&(dx<.010f||dy>1.5f*dx)));
+   if(verify){
+    intent=c.depth?Confirmed:Corrected;
+    motion.held=true;motion.raised=false;motion.lastStrike=t;motion.locked=raw;
+    motion.base({x,y,p},raw);dynamic=true;state=Ready;
+    stroke.clear();stroke.down=raw;paired=c.depth||side;rejected=false;return;
+   }
+   if(!c.depth){intent=Glide;interrupt();return;}
+  }
+  if(air||raw<0)return;
+  float dx=std::abs(x-prev.x),dy=y-prev.y;
+  if(down()&&previousKey<0&&dx>.010f&&dy>.045f&&!nearDesk){
+   candidate={raw,t,x,y,motion.velocity,false};
+   motion.held=false;stroke.clear();intent=WaitKey;
+  }else if(rejected&&raw==previousKey&&dy>.035f&&dy>dx*2&&
+           motion.velocity>.55f&&t-motion.lastStrike>=150){
+   candidate={raw,t,x,y,motion.velocity,true};intent=WaitDepth;
+  }
+ }
  ShortArc shortPath;
  bool dynamic=false;
  void reset(){*this=IndexTap{};}
- void interrupt(){shortPath={};rejected=false;motion={};dynamic=false;clipped=false;DepthTap::interrupt();}
+ void interrupt(){candidate={};priorKey=-1;shortPath={};rejected=false;motion={};dynamic=false;clipped=false;DepthTap::interrupt();}
  // A single clipped tip at the apex is not a lost hand. Never carry a
  // sounding note across the gap or issue an onset on the first frame back.
  bool clipped=false;
  void missTip(int64_t ms){
+  candidate={};priorKey=-1;
   if(!clipped&&dynamic&&motion.raised&&!down()&&ms-last<=100)clipped=true;
   else interrupt();
  }

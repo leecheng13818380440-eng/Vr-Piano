@@ -124,6 +124,22 @@ int main(int argc,char** argv){
   assert(s.above(now));
   x.y-=.04;s.push(false,now+20,x);assert(!s.above(now+20));
  }
+ {
+  DeskSurface s;s.a=s.b=Plane{};s.ready=true;
+  Plane::Projection pr(s.a);
+  auto l=pr.project(7,.42),r=pr.project(7,.58);
+  Plane::XY mid{(l.x+r.x)/2,(l.y+r.y)/2};
+  s.push(false,100,l);s.push(true,120,mid);s.push(false,140,r);
+  s.check(150);assert(s.interpolated&&s.paired==120&&s.residual<.001);
+  assert(s.height(310)<0&&!s.nearLanding(310));
+  s.flush();s.push(false,200,l);s.push(true,260,mid);s.push(false,320,r);
+  s.check(335);assert(!s.interpolated&&s.paired<0);
+  s.flush();s.push(false,400,mid);s.push(true,400,mid);s.check(401);
+  assert(s.nearLanding(401));
+  s.push(false,430,l);assert(s.height(430)>.2);
+  s.flush();assert(s.height(440)<0);
+ }
+ puts("PASS causal alignment, relative lift, long gaps, expired anchors");
  puts("PASS paired plane, flipped view, bad center, raised finger, movement, stale side");
  puts("PASS desk edge, partial obstruction, blank frame, flips, 24 keys");
 }
