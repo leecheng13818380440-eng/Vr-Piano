@@ -84,17 +84,21 @@ struct Live {
  }
  ~Live(){end();if(resultReady)CloseHandle(resultReady);}
 };
-// Keep a 3 x 5 ms queue fed even during a slow render or model invocation.
+// Keep a 5 x 5 ms queue fed even during a slow render or model invocation.
 // GrandPiano already publishes play/release commands atomically.
 struct Monitor {
+ atomic<unsigned> empty{0};
  atomic<bool> stop{false},error{false};
  thread output;
  void start(){
   error=false;if(!audio){error=true;return;}
-  waveOutReset(audio);stop=false;
+  waveOutReset(audio);stop=false;empty=0;
   output=thread([this]{
-   Block buffers[3]{};
+   Block buffers[5]{};
+   bool started=false;
    while(!stop&&!error){
+    if(started&&std::none_of(std::begin(buffers),std::end(buffers),
+       [](const Block& b){return (b.header.dwFlags&WHDR_INQUEUE)!=0;}))++empty;
     for(auto& b:buffers){
      auto& h=b.header;
      if(h.dwFlags&WHDR_INQUEUE)continue;
@@ -106,7 +110,9 @@ struct Monitor {
      for(int i=0;i<240;i++)b.pcm[i]=short(std::clamp(pcm[i],-1.f,1.f)*32767);
      if(waveOutWrite(audio,&h,sizeof h)!=MMSYSERR_NOERROR){error=true;break;}
     }
-    Sleep(1);
+    started=true;
+    if(audioReady)WaitForSingleObject(audioReady,10);
+    else Sleep(1);
    }
    waveOutReset(audio);
    for(auto& b:buffers)if(b.header.dwFlags&WHDR_PREPARED)waveOutUnprepareHeader(audio,&b.header,sizeof b.header);
@@ -439,7 +445,7 @@ struct Mode {
   traceEnd=clockMs()+600000;
   trace<<"# INDEX frame_ms hands slot single_follow state\n";
   trace<<"# KEY frame_ms raw selected candidate held\n";
-  trace<<"# F frame_ms age_ms visible ready sensitivity fusion exposure wb autoExp autoWB audioError fixed\n"
+  trace<<"# F frame_ms age_ms visible ready sensitivity fusion exposure wb autoExp autoWB audioError fixed queueEmptyTotal\n"
        <<"# T frame_ms finger(0..4L,5..9R) height_pct key armed pending down rejected_ms\n"
        <<"# ON/OFF dispatch_ms key mouse frame_ms"<<endl;
  }
@@ -455,7 +461,7 @@ struct Mode {
   auto v=camera.tuning.snapshot();
   trace<<"F "<<engine.now<<' '<<t-engine.now<<' '<<engine.visible<<' '<<engine.ready
        <<' '<<engine.sensitivity<<' '<<engine.requireSound<<' '<<v[0].value<<' '<<v[1].value
-       <<' '<<v[0].automatic<<' '<<v[1].automatic<<' '<<monitor.error<<' '<<engine.fixed<<'\n';
+       <<' '<<v[0].automatic<<' '<<v[1].automatic<<' '<<monitor.error<<' '<<engine.fixed<<' '<<monitor.empty.load()<<'\n';
   if(engine.ready)for(int i=0;i<10;i++){
    auto& f=engine.palms[i/5].tips[i%5];
    if(f.measured==engine.now)

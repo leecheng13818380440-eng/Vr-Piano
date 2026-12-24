@@ -126,3 +126,7 @@ DeskPlaneTest 已覆盖三种投影、两种键向、两种显示方向和黑白
 - 手动 `ON/OFF ms key mouse frame_ms id us reason` 在调用合成器后记录。按编号和音高配对，按住移出琴区或超时会提前 OFF。自动模式不计入空格统计。未结束按压和旧日志单列。
 - 延迟为同一单调时钟的输入处理至软件起音时间。应用显示微秒，Python 报告毫秒。该数值不含键盘硬件、窗口排队和音频缓冲。真实触桌时刻与扬声器延迟需要独立测量。
 - 回归用 `python DeskLab/test_space_log.py`。在 WindowsPiano 下以 build.cmd 的 MSVC 环境和 MIDI 对象编译 DeskLab/test_space.cpp，加入 /I.、相应上级相对路径，使用 /subsystem:console。执行 `test_space.exe D:\piARnoBuild`，再分析构建目录内的 space-test.log。该文件与真人日志分开。
+
+### 桌面琴播放队列
+
+桌面模式使用 WinMM 完成事件唤醒补帧线程，5 个 5 毫秒块循环复用。驱动不支持时回退轮询。普通练习室仍使用原队列。F 末列 queueEmptyTotal 是监听线程启动后检查时发现所有块都已出队的累计次数，包含静音时段。它提示断供风险，不能直接当成听见的噪声次数。用同一窗口内前后值的差与 ON/OFF 区间对照。帧到 ON 统计不包含播放队列，缓冲容量比旧版多 10 毫秒。

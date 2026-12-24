@@ -183,6 +183,20 @@ unique_ptr<Song> song;
 GrandPiano piano;
 HMIDIIN midi;
 HWAVEOUT audio;
+HANDLE audioReady=nullptr;
+void openAudio(WAVEFORMATEX& fmt){
+ audioReady=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+ if(audioReady&&waveOutOpen(&audio,WAVE_MAPPER,&fmt,reinterpret_cast<DWORD_PTR>(audioReady),0,CALLBACK_EVENT)==MMSYSERR_NOERROR)return;
+ if(audioReady)CloseHandle(audioReady);
+ audioReady=nullptr;audio=nullptr;
+ waveOutOpen(&audio,WAVE_MAPPER,&fmt,0,0,CALLBACK_NULL);
+}
+void closeAudio(){
+ if(audio)waveOutClose(audio);
+ audio=nullptr;
+ if(audioReady)CloseHandle(audioReady);
+ audioReady=nullptr;
+}
 HWND host,view;
 HDC dc;HGLRC rc;
 constexpr float waterfallSeconds=3.4f;
@@ -1087,7 +1101,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   initWindow(inst);
   if(wcsstr(cmd,L"--desk-check")){
    WAVEFORMATEX format{WAVE_FORMAT_PCM,1,48000,96000,2,16,0};
-   waveOutOpen(&audio,WAVE_MAPPER,&format,0,0,CALLBACK_NULL);
+   openAudio(format);
    auto& page=desk::mode;
    page.enter();
    auto start=desk::clockMs();
@@ -1134,7 +1148,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
     }
    }
    bool soundOK=!page.monitor.error&&audio;
-   page.leave(false);if(audio)waveOutClose(audio);
+   page.leave(false);closeAudio();
    const int gl=glGetError();
    log<<"keys="<<ui<<" gl="<<gl<<" stopped="<<!camera.state<<endl;
    return feeds&&ui&&soundOK&&!gl?0:2;
@@ -1626,7 +1640,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   if(!wcsstr(cmd,L"--desk"))connect();
   if(wcsstr(cmd,L"--front")&&!wcsstr(cmd,L"--desk"))camera.start();
   WAVEFORMATEX wave{WAVE_FORMAT_PCM,1,48000,96000,2,16,0};
-  waveOutOpen(&audio,WAVE_MAPPER,&wave,0,0,CALLBACK_NULL);
+  openAudio(wave);
   log<<"MIDI="<<bool(midi)<<" audio="<<bool(audio)<<" GL="<<glGetString(GL_RENDERER)<<endl;
   desk::mode.take.enabled=wcsstr(cmd,L"--desk-collect")!=nullptr;
   desk::mode.dual=wcsstr(cmd,L"--desk-dual")!=nullptr;
@@ -1660,7 +1674,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   }
   desk::mode.leave(false);
   if(midi){midiInStop(midi);midiInReset(midi);midiInClose(midi);}
-  if(audio){waveOutReset(audio);for(auto& b:blocks)waveOutUnprepareHeader(audio,&b.header,sizeof b.header);waveOutClose(audio);}
+  if(audio){waveOutReset(audio);for(auto& b:blocks)waveOutUnprepareHeader(audio,&b.header,sizeof b.header);}closeAudio();
   wglMakeCurrent(nullptr,nullptr);wglDeleteContext(rc);ReleaseDC(view,dc);DestroyWindow(host);
  }catch(exception& e){
   log<<"FAIL "<<e.what()<<endl;if(!test)MessageBoxW(nullptr,wide(e.what()).c_str(),L"piARno",MB_OK);return 1;
