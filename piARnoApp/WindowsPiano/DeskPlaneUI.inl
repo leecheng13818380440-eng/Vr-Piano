@@ -69,7 +69,14 @@
  }
  void sampleSurface(bool automatic){
   if(!pairedDevices()){fitStatus=-2;return;}
+  int oldStep=surface.step;
   int result=surface.capture(clockMs());
+  if(result==1&&oldStep<2){
+   // Carry a verified near-side boundary to the far corner on that side.
+   auto point=surface.a.p[surface.a.playerAbove?oldStep:3-oldStep];
+   auto u=Plane::Projection(plane).inverse(point).x/14;
+   surface.inset[oldStep]=std::clamp(oldStep?1-u:u,0.,.30);
+  }
   fitStatus=result<0?-3:result==0?-2:surface.ready?2:0;
   if(surface.ready)plane=surface.a;
   if(trace.is_open())trace<<"CALIB "<<clockMs()<<' '<<(automatic?"DWELL":"SPACE")<<' '<<result<<' '<<surface.step<<' '<<surface.ready<<endl;
@@ -94,16 +101,58 @@
  }
  void surfaceFrame(const Engine& e,bool aux){
   if(!surface.ready&&surface.step<0)return;
-  if(e.visible!=1){surface.flush();return;}
+  if(e.visible!=1){surface.miss(aux);return;}
   auto& palm=e.palms[e.palms[0].seen==e.now?0:1];
   auto& f=palm.tips[1];
   surface.push(aux,e.now,{f.x,f.y});
  }
+ int tipState(const Engine& e,int64_t now)const{
+  if(now-e.now>270)return 0;
+  if(e.visible!=1)return e.visible?2:1;
+  auto& p=e.palms[e.palms[0].seen==e.now?0:1];
+  auto& f=p.tips[1];
+  return p.seen==e.now&&f.x>0&&f.x<1&&f.y>0&&f.y<1?4:3;
+ }
  wstring surfaceHint()const{
-  if(!dual||second.state!=2||side.status!=1)return L"请等待两路摄像头就绪";
+  if(!pairedDevices())return L"等待两路摄像头连接";
   const wchar_t* names[]={L"左下角",L"右下角",L"右上角",L"左上角",L"中心"};
-  wstring prefix=fitStatus==-3?L"校验未通过，重新采点 · ":fitStatus==-2?L"双摄未稳定 · ":L"";
-  return prefix+to_wstring(surface.step+1)+L"/5  食指贴桌放在期望琴区的"+names[surface.step]+L"，对准圆环停稳自动采点 · 也可按空格";
+  wstring msg=wstring(names[surface.step])+L"   ·   ";
+  auto now=clockMs();
+  int m=tipState(engine,now),s=tipState(witness,now);
+  if(fitStatus==-3)return L"两路位置不一致，请从第一个圆环重新采点";
+  if(m==2||s==2)return msg+L"只保留一只手入镜";
+  if(surface.moves>=3&&(m!=4||s!=4))return msg+L"请将手移回圆环，若仍不可见请调整机位后重新采点";
+  if(m!=4&&s!=4)return msg+L"请在两幅画面中露出手掌和食指";
+  if(m!=4)return msg+L"主摄未见指尖，请向桌面中央移动";
+  if(s!=4){
+   return msg+(surface.moves?L"圆环已内移，请跟随圆环，让副摄看到手":L"副摄未见指尖，请往琴区中央移动");
+  }
+  if(surface.main.empty()||DeskSurface::distance(surface.main.back().p,surface.goal(plane))>=.075)
+   return msg+L"将食指贴桌，移到主摄的黄色圆环内";
+  return msg+L"双摄已看到指尖，保持不动自动采点";
+ }
+ void calibrationViews(){
+  using namespace studio;
+  auto now=clockMs();
+  int m=tipState(engine,now),s=tipState(witness,now);
+  auto panel=[&](float x,float w,Camera& cam,Engine& e,Live& model,int status,bool aux){
+   bool online=cam.state==2&&model.status==1;
+   auto color=online&&status==4?green:online?0xffc364u:0xff8080u;
+   const wchar_t* reason[]={L"画面延迟",L"未看到手",L"多只手",L"指尖出界",L"食指已识别"};
+   text(x,91,wstring(aux?L"副摄   ":L"主摄   ")+cam.deviceName,16,studio::white,0,w-186);
+   text(x+w,91,online?wstring(reason[status])+L"   "+to_wstring(model.fps.load())+L" FPS":L"等待连接",15,color,1);
+   preview(x,116,w,H-216,cam,e);
+   if(!online)text(x+w/2,H/2,L"等待相机和手部模型",16,studio::muted);
+  };
+  panel(34,878,camera,engine,live,m,false);
+  panel(932,474,second,witness,side,s,true);
+  box(34,H-84,1372,64,12,0x112135);
+  int done=surface.step>=0?surface.step:surface.ready?5:0;
+  for(int i=0;i<5;++i)box(56+i*34,H-55,28,6,3,i<done?green:i==surface.step?0xffc364:0x39536b);
+  text(241,H-52,to_wstring(done)+L" / 5",17,studio::white,0);
+  wstring msg=surface.step>=0?surfaceHint():surface.ready?L"双摄验证通过，点击右上角保存琴区":
+    fitStatus>0?L"已贴合桌沿，确认后保存":fitStatus<0?L"桌沿不清晰，请移开手再试":L"选择双摄贴桌，按黄色圆环依次采点";
+  text(336,H-52,msg,17,fitStatus<0||m!=4||s!=4?0xffc364:green,0,1040);
  }
  void drawSideSurface(float x,float y,float w,float h){
   studio::color(0x55efd1,.8f);
@@ -174,7 +223,7 @@
   for(int i=0;i<14;i++)tile(desk::white[i],i,i+1,1,false);
   for(int i=1;i<14;i++)if(hasBlack(i))tile(desk::white[i]-1,i-Plane::half,i+Plane::half,Plane::depth,true);
   if(editing&&surface.step>=0){
-   auto goal=surface.step==4?pr.project(7,.5):plane.p[surface.corner()];
+   auto goal=surface.goal(plane);
    float gx=x+w*goal.x,gy=y+h*viewY(goal.y,playerView);
    box(gx-18,gy-18,36,36,18,0xffc364);
    box(gx-14,gy-14,28,28,14,ground);
@@ -182,10 +231,6 @@
    for(int i=0;i<surface.step;i++){
     auto a=surface.a.p[surface.a.playerAbove?i:3-i];
     box(x+w*a.x-8,y+h*viewY(a.y,playerView)-8,16,16,8,green);
-   }
-   if(!surface.main.empty()&&clockMs()-surface.main.back().t<180){
-    auto a=surface.main.back().p;
-    box(x+w*a.x-7,y+h*viewY(a.y,playerView)-7,14,14,7,0xffbd46);
    }
    return;
   }

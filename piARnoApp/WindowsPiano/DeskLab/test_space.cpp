@@ -277,6 +277,14 @@ int wmain(int argc,wchar_t** argv){
  click(desk::PlaneEdit);assert(m.editing);
  click(desk::PlaneFit);assert(m.fitStatus==-1);
  click(desk::SurfaceFit);assert(m.surface.step==0);
+ for(Camera* cam:{&camera,&m.second}){
+  cam->w=320;cam->h=240;cam->pixels.assign(320*240*4,100);cam->dirty=true;
+ }
+ m.renderPage();
+ assert(camera.tex&&m.second.tex&&camera.tex!=m.second.tex);
+ assert(!camera.dirty&&!m.second.dirty&&m.px+m.pwImage<932);
+ assert(glGetError()==GL_NO_ERROR);
+ puts("PASS simultaneous calibration previews with independent textures");
  desk::Plane src;
  for(int i=0;i<5;++i){
   auto x=i==4?desk::Plane::Projection(src).project(7,.5):src.p[i];

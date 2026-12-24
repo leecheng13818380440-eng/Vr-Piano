@@ -35,22 +35,62 @@ struct DeskSurface {
   auto u=pr.inverse(x);
   return pr.project(u.x+weight*delta.x,u.y+weight*delta.y);
  }
+ // Search in keyboard coordinates, so inward motion follows perspective.
+ // Only a real, stable pair can become a corner. Do not extrapolate the
+ // second camera from a single contact or shrink an already inset layout.
+ double inset[2]={};
+ int64_t missing=-1,nearAt=-1;
+ int moves=0;
+ int edge()const{return step==1||step==2?1:0;}
+ XY goal(const Plane& target)const{
+  if(step==4)return Plane::Projection(a).project(7,.5);
+  auto c=target.p[corner()];
+  double width=std::max(.1,std::abs(target.p[corner()^1].x-c.x));
+  double margin=edge()?1-c.x:c.x;
+  double f=std::clamp((.16-margin)/width,0.,.17);
+  f=std::max(f,inset[edge()]);
+  double v=corner()<2?0:1;
+  double trim=std::clamp((.13-std::min(c.y,1-c.y))/.42,0.,.16);
+  return Plane::Projection(target).project(14*(edge()?1-f:f),v?1-trim:trim);
+ }
+ bool adapt(const Plane& target,int64_t now,bool primary,bool aux){
+  if(step<0||step==4)return false;
+  auto g=goal(target);
+  if(primary&&!main.empty()){
+   auto p=main.back().p;
+   bool outer=edge()?p.x>.90:p.x<.10;
+   if((outer||std::abs(p.y-g.y)<.14)&&(edge()?p.x>g.x-.10:p.x<g.x+.10))nearAt=now;
+   else nearAt=-1;
+  }
+  if(nearAt<0||now-nearAt>800||(primary&&aux)){missing=-1;return false;}
+  if(missing<0)missing=now;
+  if(now-missing<600||moves>=3)return false;
+  auto pos=Plane::Projection(target).inverse(g);
+  double f=edge()?1-pos.x/14:pos.x/14;
+  if(f>=.29)return false;
+  inset[edge()]=std::min(.30,f+.06);
+  ++moves;missing=nearAt=-1;
+  return true;
+ }
  bool dwell(const Plane& target,int64_t now)const{
   if(step<0||main.empty()||side.empty())return false;
   XY x,y;
   if(!stable(main,now,x)||!stable(side,now,y)||main.back().t-main.front().t<430)return false;
-  auto goal=step==4?Plane::Projection(target).project(7,.5):target.p[corner()];
-  return distance(x,goal)<.075&&std::abs(main.back().t-side.back().t)<=210;
+  return distance(x,goal(target))<.075&&std::abs(main.back().t-side.back().t)<=210;
+ }
+ void miss(bool aux){
+  if(step<0){flush();return;}
+  (aux?side:main).clear();
  }
  static double distance(XY x,XY y){return std::hypot(x.x-y.x,x.y-y.y);}
  void flush(){
-  main.clear();side.clear();weight=0;paired=landing=-1;checked=confirmed=-1;hover=false;high=0;residual=-1;
+  main.clear();side.clear();missing=nearAt=-1;weight=0;paired=landing=-1;checked=confirmed=-1;hover=false;high=0;residual=-1;
  }
- void begin(bool flipped){flush();zones={};ready=false;step=0;a.playerAbove=flipped;}
+ void begin(bool flipped){flush();inset[0]=inset[1]=0;moves=0;zones={};ready=false;step=0;a.playerAbove=flipped;}
  int corner()const{return a.playerAbove?step:3-step;}
  void push(bool aux,int64_t t,XY p){
   auto& q=aux?side:main;
-  if(!(p.x>0&&p.y>0&&p.x<1&&p.y<1)){flush();return;}
+  if(!(p.x>0&&p.y>0&&p.x<1&&p.y<1)){miss(aux);return;}
   if(!q.empty()&&t<=q.back().t)return;
   q.push_back({t,p});
   while(t-q.front().t>550)q.pop_front();
@@ -72,7 +112,7 @@ struct DeskSurface {
   XY x,y;
   if(step<0||!stable(main,now,x)||!stable(side,now,y)||
      std::abs(main.back().t-side.back().t)>210)return 0;
-  flush();
+  flush();moves=0;
   if(step<4){
    a.p[corner()]=x;b.p[corner()]=y;
    if(++step<4)return 1;

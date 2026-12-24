@@ -754,8 +754,15 @@ struct Mode {
  }
  void updateIndex(int64_t t){
   surfaceFrame(engine,false);
-  if(editing&&surface.step>=0&&t>=sampleAfter&&pairedDevices()&&surface.dwell(plane,t))
-   sampleSurface(true);
+  if(editing&&surface.step>=0&&t>=sampleAfter&&pairedDevices()){
+   int m=tipState(engine,t),s=tipState(witness,t);
+   bool moved=surface.adapt(plane,t,m==4,s==4);
+   if(trace.is_open()){
+    auto g=surface.goal(plane);
+    trace<<"CALVIEW "<<t<<' '<<surface.step+1<<' '<<m<<' '<<s<<' '<<g.x<<' '<<g.y<<' '<<moved<<'\n';
+   }
+   if(m==4&&s==4&&surface.dwell(plane,t))sampleSurface(true);
+  }
   if(surface.ready&&cameraTap()&&!editing){
    surface.check(t);
    if(trace.is_open())trace<<"SURFACE "<<engine.now<<' '<<surface.checked<<' '<<surface.residual<<' '<<airborne(t)<<' '<<surface.weight
@@ -881,7 +888,7 @@ struct Mode {
   glTexCoord2f(1-u,1-v);glVertex2f(x+width,y+height);glTexCoord2f(u,1-v);glVertex2f(x,y+height);
   glEnd();glDisable(GL_TEXTURE_2D);
   if(port.enabled && &camera==&second&&surface.ready)drawSideSurface(x,y,width,height);
-  if(port.enabled){if(&camera==&::camera){drawPlane(x,y,width,height);if(editing)return;restoreHands(x,y,width,height);}}
+  if(port.enabled){if(&camera==&::camera){drawPlane(x,y,width,height);if(!editing)restoreHands(x,y,width,height);else if(!sim.enabled)return;}}
   else if(engine.ready&&!engine.fixed){
    for(int i=0;i<=14;i++){
     float pos=engine.left+i*engine.span/14;if(pos<0||pos>1)continue;
@@ -898,8 +905,10 @@ struct Mode {
    for(int i=0;i<5;i++){
     auto& f=palm.tips[i];
     if(port.enabled){
-     if(i!=1||s!=indexSlot(engine)||f.x<=0||f.x>=1||f.y<=0||f.y>=1)continue;
+     if(editing&&(tipState(engine,clockMs())!=4||i!=1))continue;
+     if(i!=1||(!editing&&s!=indexSlot(engine))||f.x<=0||f.x>=1||f.y<=0||f.y>=1)continue;
      float cx=x+f.x*width,cy=y+viewY(f.y,playerView)*height;
+     if(editing){box(cx-7,cy-7,14,14,7,ground);box(cx-4,cy-4,8,8,4,green);continue;}
      Color ink=port.gate.down>=0?green:airborne(clockMs())?0x71cfff:0xffbd46;
      box(cx-5,cy-5,10,10,5,ground);box(cx-3,cy-3,6,6,3,ink);
      float ly=cy<y+30?cy+18:cy-18;
@@ -1053,14 +1062,14 @@ struct Mode {
   text(180,30,take.enabled?L"桌面采集":L"十指桌面琴",19,studio::white,0);
   if(editing){
    if(sim.enabled)button(SurfaceFit,316,31,138,surface.step>=0?L"重新采点":L"双摄贴桌");
-   text(720,76,fitStatus==2?L"双摄验证通过 · 请保存琴区":surface.step>=0?surfaceHint().c_str():fitStatus>0?L"已贴合桌沿 · 确认后保存":fitStatus<0?L"桌沿不清晰 · 请露出桌沿再试":L"适配桌面请移开手 · 双摄贴桌请用一根食指",16,fitStatus<0?0xffc364:green,.5f);
+   if(!sim.enabled)text(720,76,fitStatus==2?L"双摄验证通过 · 请保存琴区":surface.step>=0?surfaceHint().c_str():fitStatus>0?L"已贴合桌沿 · 确认后保存":fitStatus<0?L"桌沿不清晰 · 请露出桌沿再试":L"适配桌面请移开手 · 双摄贴桌请用一根食指",16,fitStatus<0?0xffc364:green,.5f);
    button(PlaneFit,604,31,150,L"适配桌面",false,true);
    button(PlaneFlip,768,31,154,L"前后翻转");
    button(PlaneReset,936,31,120,L"恢复默认");
    button(PlaneUndo,1070,31,112,L"取消");
    if(surface.step>=0)text(523,31,to_wstring(surface.step+1)+L" / 5",16,green);
    if(surface.step<0)button(PlaneSave,1196,31,210,L"保存琴区",false,true);
-   preview(34,90,1372,H-122,camera,engine);
+   if(sim.enabled)calibrationViews();else preview(34,90,1372,H-122,camera,engine);
    for(auto& b:buttons)b.x+=dx;
    SwapBuffers(dc);return;
   }

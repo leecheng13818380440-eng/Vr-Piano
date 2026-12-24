@@ -1,9 +1,36 @@
 #include "../DeskKeys.h"
 #include "../DeskSurface.h"
 #include <cassert>
+#include <sstream>
+#include <fstream>
 #include <cstdio>
 using namespace desk;
-int main(){
+int main(int argc,char** argv){
+ if(argc==3){
+  std::ifstream log(argv[1]),config(argv[2]);
+  Plane target;
+  for(auto& p:target.p)assert(config>>p.x>>p.y);
+  DeskSurface s;s.begin(true);s.step=1;
+  auto initial=s.goal(target);
+  int frames=0,empty=0;
+  bool side=false;
+  std::string line;
+  while(std::getline(log,line)){
+   std::istringstream row(line);
+   std::string tag;int64_t t;int ready,seen;Plane::XY p;
+   if(!(row>>tag>>t>>ready>>seen>>p.x>>p.y))continue;
+   if(tag=="R2S"){side=seen;if(side)s.push(true,t,p);else{s.miss(true);++empty;}}
+   if(tag!="R2P")continue;
+   ++frames;
+   if(seen)s.push(false,t,p);else s.miss(false);
+   s.adapt(target,t,seen,side);
+   if(s.dwell(target,t)&&s.capture(t)>0)break;
+  }
+  printf("Replay: %d main, %d missing side, target x %.3f -> %.3f, accepted %d\n",
+   frames,empty,initial.x,s.goal(target).x,s.step>1);
+  assert(frames>0);
+ }
+
  for(bool fx:{true,false})for(bool fy:{true,false})for(bool top:{true,false}){
   int w=640,h=480;
   Plane q;q.playerAbove=top;
@@ -66,12 +93,24 @@ int main(){
   }
   for(auto z:s.zones)assert(z.samples==1);
   DeskSurface autoFit;autoFit.begin(flip);
-  auto target=a.p[autoFit.corner()];
+  auto target=autoFit.goal(a);
   for(int j=0;j<6;j++){
    now+=100;autoFit.push(false,now,target);autoFit.push(true,now,target);
   }
   assert(autoFit.dwell(a,now));assert(autoFit.capture(now)==1);
   assert(!autoFit.dwell(a,now));
+  auto right=autoFit.goal(a);
+  for(int j=0;j<9;j++){
+   now+=100;autoFit.push(false,now,right);autoFit.miss(true);
+   autoFit.adapt(a,now,true,false);assert(!autoFit.dwell(a,now));
+  }
+  auto inward=autoFit.goal(a);
+  assert(inward.x<right.x&&autoFit.step==1);
+  for(int j=0;j<6;j++){
+   now+=100;autoFit.push(false,now,inward);autoFit.push(true,now,inward);
+  }
+  assert(autoFit.dwell(a,now)&&autoFit.capture(now)==1);
+  assert(autoFit.step==2&&autoFit.goal(a).x<a.p[flip?2:1].x);
   y=Plane::Projection(b).project(7,.28);
   for(int i=0;i<2;i++){
    now+=125;s.push(false,now,x);s.push(true,now-10,y);s.check(now);
