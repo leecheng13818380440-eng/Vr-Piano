@@ -934,7 +934,7 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
    return 0;
   }
   if(msg==WM_COMMAND){
-   if(wp>=desk::Back&&wp<=desk::Skip)table.command(int(wp));
+   if(wp>=desk::Back&&wp<desk::CommandEnd)table.command(int(wp));
    return 0;
   }
   if(msg==WM_CAPTURECHANGED||msg==WM_LBUTTONUP){
@@ -1647,6 +1647,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   if(wcsstr(cmd,L"--desk-glove")){desk::mode.port.enabled=true;desk::mode.port.next();desk::mode.dual=false;desk::mode.take.enabled=false;}
   if(wcsstr(cmd,L"--desk-sim")){
    auto& m=desk::mode;m.port.enabled=true;m.dual=true;m.take.enabled=false;
+   m.requestSurface=wcsstr(cmd,L"--desk-surface")!=nullptr;
    if(wcsstr(cmd,L"--desk-secondary-first"))m.index=1;
    m.sim.select(m.port.gate,wcsstr(cmd,L"--desk-space")?glove::Simulator::Manual:glove::Simulator::CameraTap);
   }

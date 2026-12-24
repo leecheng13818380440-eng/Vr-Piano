@@ -15,11 +15,38 @@ struct DeskSurface {
  int64_t checked=-1,confirmed=-1;
  double residual=-1;
  int high=0;
+ // Residual offsets in normalized keyboard coordinates, learned only
+ // from low-disparity stationary pairs after a confirmed landing.
+ struct Zone {XY bias{};int samples=0;};
+ std::array<Zone,3> zones{};
+ int64_t landing=-1,paired=-1;
+ XY anchor{},delta{};
+ double weight=0;
+ void landed(int64_t t){landing=t;}
+ XY bias(double u)const{
+  double k=std::clamp((u-1)/6.,0.,2.);
+  int i=k>=1?1:0;
+  auto l=zones[i].bias,r=zones[i+1].bias;
+  return {l.x+(r.x-l.x)*(k-i),l.y+(r.y-l.y)*(k-i)};
+ }
+ XY corrected(XY x,int64_t t)const{
+  if(!ready||paired<0||t<paired||t-paired>110||hover||weight<=0||distance(anchor,x)>.009)return x;
+  Plane::Projection pr(a);
+  auto u=pr.inverse(x);
+  return pr.project(u.x+weight*delta.x,u.y+weight*delta.y);
+ }
+ bool dwell(const Plane& target,int64_t now)const{
+  if(step<0||main.empty()||side.empty())return false;
+  XY x,y;
+  if(!stable(main,now,x)||!stable(side,now,y)||main.back().t-main.front().t<430)return false;
+  auto goal=step==4?Plane::Projection(target).project(7,.5):target.p[corner()];
+  return distance(x,goal)<.075&&std::abs(main.back().t-side.back().t)<=210;
+ }
  static double distance(XY x,XY y){return std::hypot(x.x-y.x,x.y-y.y);}
  void flush(){
-  main.clear();side.clear();checked=confirmed=-1;hover=false;high=0;residual=-1;
+  main.clear();side.clear();weight=0;paired=landing=-1;checked=confirmed=-1;hover=false;high=0;residual=-1;
  }
- void begin(bool flipped){flush();ready=false;step=0;a.playerAbove=flipped;}
+ void begin(bool flipped){flush();zones={};ready=false;step=0;a.playerAbove=flipped;}
  int corner()const{return a.playerAbove?step:3-step;}
  void push(bool aux,int64_t t,XY p){
   auto& q=aux?side:main;
@@ -69,13 +96,35 @@ struct DeskSurface {
   for(auto q:main)if(std::abs(q.t-s.t)<std::abs(m.t-s.t))m=q;
   if(std::abs(m.t-s.t)>45)return;
   if(s.t-checked>320)high=0;
-  checked=s.t;residual=error(m.p,s.p);
-  if(residual>.75)++high;else high=0;
+  checked=s.t;paired=m.t;anchor=m.p;weight=0;
+  auto u=Plane::Projection(a).inverse(m.p),v=Plane::Projection(b).inverse(s.p);
+  XY d{v.x-u.x,v.y-u.y};
+  delta=Plane::sub(d,bias(u.x));
+  residual=error(m.p,s.p)<0?-1:std::hypot(delta.x,4*delta.y);
+  bool still=true;
+  for(auto q:main)if(std::abs(q.t-m.t)<85&&distance(q.p,m.p)>.012)still=false;
+  if(still&&residual>=0&&residual<.42&&std::hypot(d.x,4*d.y)<.5){
+   // Cap the second view's influence to a fraction of a key.
+   weight=.3*std::max(0.,1.-std::abs(m.t-s.t)/50.);
+   if(landing>=0&&m.t>=landing&&m.t-landing<=350){
+    auto& zone=zones[u.x<4?0:u.x<10?1:2];
+    double rate=1./std::min(12,4+zone.samples++);
+    zone.bias.x+=rate*(d.x-zone.bias.x);
+    zone.bias.y+=rate*(d.y-zone.bias.y);
+    landing=-1;
+   }
+  }
+  if(residual>(hover?.5:.75))++high;else high=0;
   hover=high>=2;
   if(hover)confirmed=m.t;
  }
  bool above(int64_t now)const{
-  if(!ready||!hover||now-confirmed>230||main.empty())return false;
+  if(!ready||main.empty())return false;
+  // While moving, veto only a large disparity measured at this tip.
+  // A raised sample from before descent must not suppress the landing.
+  if(paired>=0&&now-paired<=90&&std::abs(checked-paired)<=18&&
+     residual>1.05&&distance(anchor,main.back().p)<.009)return true;
+  if(!hover||now-confirmed>230)return false;
   for(auto q:main)if(q.t>=confirmed&&distance(q.p,main.back().p)>.018)return false;
   return true;
  }

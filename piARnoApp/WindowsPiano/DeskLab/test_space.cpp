@@ -270,6 +270,30 @@ int wmain(int argc,wchar_t** argv){
   feed(.2f);assert(!tap.down());feed(.2f);ms+=200;feed(0);assert(!tap.down());
  }
  puts("PASS camera-only onset, hold, lift, loss, both directions, no SPACE, guide accounting and source switch");
+ // Exercise the real WM_COMMAND route, including IDs added after Skip.
+ camera.deviceName=L"Test_Main";m.second.deviceName=L"Test_Aux";
+ m.dual=true;m.second.state=2;m.side.status=1;m.live.status=1;
+ fs::create_directories(root);
+ click(desk::PlaneEdit);assert(m.editing);
+ click(desk::PlaneFit);assert(m.fitStatus==-1);
+ click(desk::SurfaceFit);assert(m.surface.step==0);
+ desk::Plane src;
+ for(int i=0;i<5;++i){
+  auto x=i==4?desk::Plane::Projection(src).project(7,.5):src.p[i];
+  auto now=desk::clockMs();
+  for(int j=4;j>=0;--j){
+   m.surface.push(false,now-120*j,x);m.surface.push(true,now-120*j,x);
+  }
+  space(true);space(false);
+  assert(i==4?m.surface.ready:m.surface.step==i+1);
+ }
+ click(desk::PlaneSave);assert(!m.editing&&m.surface.ready);
+ m.surface={};m.profile.clear();m.loadPlane();m.restoreSurface();
+ assert(m.surface.ready&&m.surfaceState(desk::clockMs())==3);
+ m.second.deviceName=L"Other";m.surface={};m.restorePending=true;m.restoreSurface();
+ assert(!m.surface.ready);
+ puts("PASS click both fit buttons, collect, save, restore and reject wrong camera");
+ m.second.state=0;
  m.active=false;camera.state=0;
  puts("PASS Win32 short tap, PCM, repeat, lock, no hand, loss, focus, stale, same-key retrigger");
 }

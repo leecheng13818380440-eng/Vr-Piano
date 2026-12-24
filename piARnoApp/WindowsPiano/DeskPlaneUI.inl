@@ -39,6 +39,56 @@
   glDisable(GL_TEXTURE_2D);
  }
  DeskSurface surface,savedSurface;
+ bool requestSurface=false,restorePending=true;
+ int lastSurfaceState=-1;
+ int64_t sampleAfter=0;
+ string cameraPair()const{
+  string key="v1";
+  for(const Camera* c:std::array<const Camera*,2>{&::camera,&second}){
+   key+="_"+to_string(c->w)+"x"+to_string(c->h);
+   for(auto ch:c->deviceName)key+="."+to_string(unsigned(ch));
+  }
+  return key;
+ }
+ bool pairedDevices()const{
+  return dual&&camera.state==2&&second.state==2&&live.status==1&&side.status==1;
+ }
+ void restoreSurface(){
+  if(!sim.enabled||!restorePending||editing||profile.empty()||!pairedDevices())return;
+  restorePending=false;
+  ifstream f(root/profile);
+  Plane p,b;
+  for(auto& q:p.p)if(!(f>>q.x>>q.y))return;
+  int above;string key;
+  if(!(f>>above>>key)||key!=cameraPair())return;
+  for(auto& q:b.p)if(!(f>>q.x>>q.y))return;
+  if(!b.valid()||!p.valid())return;
+  for(int i=0;i<4;i++)if(DeskSurface::distance(p.p[i],plane.p[i])>.00001)return;
+  surface={};surface.a=plane;surface.b=b;surface.ready=true;
+  if(trace.is_open())trace<<"CALIB "<<clockMs()<<" RESTORED\n";
+ }
+ void sampleSurface(bool automatic){
+  if(!pairedDevices()){fitStatus=-2;return;}
+  int result=surface.capture(clockMs());
+  fitStatus=result<0?-3:result==0?-2:surface.ready?2:0;
+  if(surface.ready)plane=surface.a;
+  if(trace.is_open())trace<<"CALIB "<<clockMs()<<' '<<(automatic?"DWELL":"SPACE")<<' '<<result<<' '<<surface.step<<' '<<surface.ready<<endl;
+ }
+ int surfaceState(int64_t t)const{
+  if(!pairedDevices())return 0;
+  if(surface.step>=0)return 1;
+  if(!surface.ready)return 2;
+  if(surface.checked<0||t-surface.checked>230||surface.residual<0)return 3;
+  return airborne(t)?5:4;
+ }
+ const wchar_t* surfaceLabel(int64_t t)const{
+  const wchar_t* labels[]={L"单摄 · 等待双摄",L"采点中",L"未校准 · 调整琴区 → 双摄贴桌",L"已校准 · 等待配对",L"双摄贴桌 · 已配对",L"双摄 · 疑似悬空"};
+  return labels[surfaceState(t)];
+ }
+ Plane::XY keyPosition(double x,double y)const{
+  if(!cameraTap()||!pairedDevices()||sim.held||editing)return {x,y};
+  return surface.corrected({x,y},engine.now);
+ }
  bool airborne(int64_t t)const{
   return cameraTap()&&!editing&&!sim.held&&dual&&second.state==2&&side.status==1&&surface.above(t);
  }
@@ -53,7 +103,7 @@
   if(!dual||second.state!=2||side.status!=1)return L"请等待两路摄像头就绪";
   const wchar_t* names[]={L"左下角",L"右下角",L"右上角",L"左上角",L"中心"};
   wstring prefix=fitStatus==-3?L"校验未通过，重新采点 · ":fitStatus==-2?L"双摄未稳定 · ":L"";
-  return prefix+to_wstring(surface.step+1)+L"/5  食指贴桌放在期望琴区的"+names[surface.step]+L"，停稳后按空格";
+  return prefix+to_wstring(surface.step+1)+L"/5  食指贴桌放在期望琴区的"+names[surface.step]+L"，对准圆环停稳自动采点 · 也可按空格";
  }
  void drawSideSurface(float x,float y,float w,float h){
   studio::color(0x55efd1,.8f);
@@ -73,7 +123,7 @@
   for(auto& c:name)if(!iswalnum(c))c=L'_';
   name=L"DeskPlane_"+name+(mirror?L"_M":L"_N")+(turn?L"_180":L"_0")+L".txt";
   if(name==profile)return;
-  profile=name;surface={};savedSurface={};plane=Plane{};
+  profile=name;restorePending=true;surface={};savedSurface={};plane=Plane{};
   ifstream file(root/profile);Plane candidate;
   for(auto& a:candidate.p)if(!(file>>a.x>>a.y))return;
   int above=1;if(file>>above)candidate.playerAbove=above!=0;
@@ -124,6 +174,11 @@
   for(int i=0;i<14;i++)tile(desk::white[i],i,i+1,1,false);
   for(int i=1;i<14;i++)if(hasBlack(i))tile(desk::white[i]-1,i-Plane::half,i+Plane::half,Plane::depth,true);
   if(editing&&surface.step>=0){
+   auto goal=surface.step==4?pr.project(7,.5):plane.p[surface.corner()];
+   float gx=x+w*goal.x,gy=y+h*viewY(goal.y,playerView);
+   box(gx-18,gy-18,36,36,18,0xffc364);
+   box(gx-14,gy-14,28,28,14,ground);
+   text(gx,gy,to_wstring(surface.step+1),16,studio::white);
    for(int i=0;i<surface.step;i++){
     auto a=surface.a.p[surface.a.playerAbove?i:3-i];
     box(x+w*a.x-8,y+h*viewY(a.y,playerView)-8,16,16,8,green);

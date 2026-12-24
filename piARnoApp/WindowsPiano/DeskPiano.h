@@ -143,7 +143,7 @@ struct Monitor {
  void end(){stop=true;if(output.joinable())output.join();}
  ~Monitor(){end();}
 };
-enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,PlaneFlip,ViewToggle,Report,RecordTrace,FollowSingle,TapMode,TestRest,TestStart,TestStop,TestClose,Skip,PlaneFit,SurfaceFit};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,PlaneFlip,ViewToggle,Report,RecordTrace,FollowSingle,TapMode,TestRest,TestStart,TestStop,TestClose,Skip,PlaneFit,SurfaceFit,CommandEnd};
 constexpr int KeyId=300;
 #include "DeskLab/DesktopTake.h"
 #include "DeskGuide.h"
@@ -208,9 +208,7 @@ struct Mode {
  void manual(bool pressed){
   if(editing){
    if(pressed&&surface.step>=0&&!background&&!pausedInput){
-    int result=surface.capture(clockMs());
-    fitStatus=result<0?-3:result==0?-2:surface.ready?2:0;
-    if(surface.ready)plane=surface.a;
+    sampleSurface(false);
    }
    return;
   }
@@ -331,7 +329,8 @@ struct Mode {
   if(palm.seen!=engine.now)return "NO_RIGHT";
   const auto& f=palm.tips[1];
   if(f.x<=0||f.x>=1||f.y<=0||f.y>=1)return "TIP_OUT";
-  int note=plane.hit(f.x,f.y);
+  auto xy=keyPosition(f.x,f.y);
+  int note=plane.hit(xy.x,xy.y);
   if(note<0)return "OUTSIDE";
   if(key)*key=engine.base+note;
   return "OK";
@@ -387,7 +386,7 @@ struct Mode {
  bool dual=false,reverse=false,started=false;
  int64_t retrySide=0;
  void stopSide(){
-  surface={};savedSurface={};
+  restorePending=true;surface={};savedSurface={};
   sideReturn.reset();side.end();second.shutdown();started=false;retrySide=0;
  }
  void observeSideTap(int64_t ms){
@@ -469,7 +468,7 @@ struct Mode {
   do{
    tracePath=folder/("taps-"+to_string(stamp++)+"-"+to_string(GetCurrentProcessId())+".log");
   }while(fs::exists(tracePath,err));
-  trace.clear();trace.open(tracePath,ios::app);
+  lastSurfaceState=-1;trace.clear();trace.open(tracePath,ios::app);
   if(!trace)return;
   pressId=0;spaceStatus.clear();
   trace<<"# SPACE ms key frame_ms edge id reason us\n# Manual ON/OFF append id us reason\n";
@@ -611,7 +610,9 @@ struct Mode {
    }
    if(editing){
     if(id==SurfaceFit&&sim.enabled){
-     surface.begin(playerView);fitStatus=0;corner=-1;return;
+     surface.begin(playerView);fitStatus=0;corner=-1;sampleAfter=clockMs()+600;
+     if(trace.is_open())trace<<"CALIB "<<clockMs()<<" START"<<endl;
+     return;
     }
     if(id==PlaneFit){
      vector<BYTE> pixels;int w=0,h=0;
@@ -629,11 +630,21 @@ struct Mode {
     if(id==PlaneReset){surface={};plane=Plane{};return;}
     if(id==PlaneSave){
      if(surface.step>=0)return;
-     ofstream file(root/profile);
+     if(surface.ready&&!pairedDevices()){fitStatus=-2;return;}
+     auto filePath=root/profile;
+     auto tmp=filePath;tmp+=L".tmp";
+     ofstream file(tmp);
+     file.precision(15);
      for(auto a:plane.p)file<<a.x<<' '<<a.y<<'\n';
      file<<plane.playerAbove<<'\n';
+     if(surface.ready){
+      file<<cameraPair()<<'\n';
+      for(auto a:surface.b.p)file<<a.x<<' '<<a.y<<'\n';
+     }
      file.close();
-     if(!file){MessageBoxW(host,L"无法保存琴区，请检查目录权限。",L"琴区",MB_OK);return;}
+     if(!file||!MoveFileExW(tmp.c_str(),filePath.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){MessageBoxW(host,L"无法保存琴区，请检查目录权限。",L"琴区",MB_OK);return;}
+     restorePending=false;
+     if(trace.is_open())trace<<"CALIB "<<clockMs()<<" SAVED "<<surface.ready<<endl;
     }else{plane=savedPlane;surface=savedSurface;}
     editing=false;corner=-1;clear();return;
    }
@@ -733,6 +744,7 @@ struct Mode {
   }
   if(tap.down()&&!sim.held){
    if(trace.is_open()&&tap.motion.forecast)trace<<"FORECAST "<<ms<<' '<<tap.stroke.down<<'\n';
+   if(surface.ready)surface.landed(ms);
    lastPaired=tap.paired;pairedAt=tap.paired?clockMs():-10000;
    if(trace.is_open())trace<<"CONTACT "<<ms<<' '<<tap.stroke.down<<' '
      <<(tap.paired?sideReturn.evidence:-1)<<' '<<tap.paired<<' '<<tap.speed<<'\n';
@@ -742,9 +754,16 @@ struct Mode {
  }
  void updateIndex(int64_t t){
   surfaceFrame(engine,false);
-  if(surface.ready&&cameraTap()){
+  if(editing&&surface.step>=0&&t>=sampleAfter&&pairedDevices()&&surface.dwell(plane,t))
+   sampleSurface(true);
+  if(surface.ready&&cameraTap()&&!editing){
    surface.check(t);
-   if(trace.is_open())trace<<"SURFACE "<<engine.now<<' '<<surface.checked<<' '<<surface.residual<<' '<<airborne(t)<<'\n';
+   if(trace.is_open())trace<<"SURFACE "<<engine.now<<' '<<surface.checked<<' '<<surface.residual<<' '<<airborne(t)<<' '<<surface.weight
+    <<' '<<surface.zones[0].samples<<' '<<surface.zones[1].samples<<' '<<surface.zones[2].samples<<'\n';
+  }
+  if(trace.is_open()&&cameraTap()&&lastSurfaceState!=surfaceState(t)){
+   lastSurfaceState=surfaceState(t);
+   trace<<"CALSTATE "<<t<<' '<<lastSurfaceState<<'\n';
   }
   int slot=indexSlot(engine);
   bool changed=engine.visible&&lastSlot>=0&&slot!=lastSlot;
@@ -761,7 +780,10 @@ struct Mode {
     <<(engine.visible&&engine.palms[slot].seen==engine.now?slot:-1)<<' '<<followSingle<<' '<<reason<<'\n';
   auto& tip=engine.palms[slot].tips[1];
   if(raw<0)selection.reset();
-  else selection.update(plane,engine.now,tip.x,tip.y,port.gate.down<0?-1:port.gate.down-engine.base);
+  else{
+   auto xy=keyPosition(tip.x,tip.y);
+   selection.update(plane,engine.now,xy.x,xy.y,port.gate.down<0?-1:port.gate.down-engine.base);
+  }
   int selected=visionKey(t);
   if(guide.running())guide.frame(engine.now,raw,selected,changed,trace);
   if(trace.is_open())trace<<"KEY "<<engine.now<<' '<<raw<<' '<<selected<<' '
@@ -793,6 +815,11 @@ struct Mode {
   if(port.enabled)loadPlane();
   live.fast=cameraTap()&&followSingle&&!editing;
   pollSide();
+  restoreSurface();
+  if(requestSurface&&pairedDevices()&&!guide.visible()){
+   requestSurface=false;
+   if(!surface.ready&&!editing){command(PlaneEdit);command(SurfaceFit);}
+  }
   {
    deque<Observation> frames;
    {lock_guard<mutex> guard(live.gate);frames.swap(live.queue);}
@@ -1031,6 +1058,7 @@ struct Mode {
    button(PlaneFlip,768,31,154,L"前后翻转");
    button(PlaneReset,936,31,120,L"恢复默认");
    button(PlaneUndo,1070,31,112,L"取消");
+   if(surface.step>=0)text(523,31,to_wstring(surface.step+1)+L" / 5",16,green);
    if(surface.step<0)button(PlaneSave,1196,31,210,L"保存琴区",false,true);
    preview(34,90,1372,H-122,camera,engine);
    for(auto& b:buttons)b.x+=dx;
@@ -1075,7 +1103,8 @@ struct Mode {
     text(x,95,(aux?L"副摄  ·  ":L"主摄  ·  ")+cam.deviceName,15,studio::white,0,w-86);
     text(x+w,95,to_wstring(tracker.fps.load())+L" FPS",14,green,1);
     preview(x,117,w,ph-76,cam,e);
-    text(x,79+ph-18,tracker.status==2?L"手部模型异常":indexStatus(now),14,rawIndexKey(now)>=0?green:0xffc364,0,300);
+    text(x,79+ph-18,tracker.status==2?L"手部模型异常":cameraTap()?surfaceLabel(now):indexStatus(now),14,
+     cameraTap()?(surfaceState(now)==4?green:0xffc364):(rawIndexKey(now)>=0?green:0xffc364),0,300);
    };
    feed(34,camera,engine,live,false);
    if(linked){

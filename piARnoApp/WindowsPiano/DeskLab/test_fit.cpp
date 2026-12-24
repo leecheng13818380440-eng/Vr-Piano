@@ -56,7 +56,23 @@ int main(){
    now+=125;s.push(false,now,x);s.push(true,now-10,y);s.check(now);
    assert(!s.above(now));
   }
-  y.y-=.12;
+  for(double k:{1.,7.,13.}){
+   auto u=Plane::Projection(a).project(k,.5);
+   auto v=Plane::Projection(b).project(k+.22,.5);
+   now+=150;s.landed(now);s.push(false,now,u);s.push(true,now,v);s.check(now);
+   auto pr=Plane::Projection(a).inverse(s.corrected(u,now));
+   assert(pr.x>k&&pr.x<k+.1);
+   assert(s.corrected(u,now+200).x==u.x);
+  }
+  for(auto z:s.zones)assert(z.samples==1);
+  DeskSurface autoFit;autoFit.begin(flip);
+  auto target=a.p[autoFit.corner()];
+  for(int j=0;j<6;j++){
+   now+=100;autoFit.push(false,now,target);autoFit.push(true,now,target);
+  }
+  assert(autoFit.dwell(a,now));assert(autoFit.capture(now)==1);
+  assert(!autoFit.dwell(a,now));
+  y=Plane::Projection(b).project(7,.28);
   for(int i=0;i<2;i++){
    now+=125;s.push(false,now,x);s.push(true,now-10,y);s.check(now);
    assert(s.above(now)==(i==1));
@@ -64,6 +80,10 @@ int main(){
   assert(!s.above(now+250));
   x.y+=.04;s.push(false,now+30,x);assert(!s.above(now+30));
   s.flush();assert(!s.above(now));
+  y=Plane::Projection(b).project(7,.15);
+  now+=240;s.push(false,now,x);s.push(true,now,y);s.check(now);
+  assert(s.above(now));
+  x.y-=.04;s.push(false,now+20,x);assert(!s.above(now+20));
  }
  puts("PASS paired plane, flipped view, bad center, raised finger, movement, stale side");
  puts("PASS desk edge, partial obstruction, blank frame, flips, 24 keys");
