@@ -10,7 +10,6 @@
 #include "FrontMotion.h"
 #include "AirAim.h"
 #include "StablePointer.h"
-#include "LiftGesture.h"
 #include "PinchClick.h"
 #include "VisionProbe.h"
 #include <deque>
@@ -617,7 +616,7 @@ struct Mode {
   if(guide.running())guide.suspend();
   finishTrigger("CANCEL",clockUs());
   palmOrder={};aim.reset();stablePointer={};sidePose={};freePointer={};aimNote=-1;aimSettings();
-   motion={};boneMotion={};pointer={};originalPointer={};bonePointer={};frontPair={};tracks[0]={};tracks[1]={};stereo={};stereoUsedFrames=0;stereoFallbackFrames=0;liftBaseZ=0;liftBaseReady=false;liftClickHeld=false;liftClickKey=-1;liftGesture={};pinchClick={};cursors[0]={};cursors[1]={};
+   motion={};boneMotion={};pointer={};originalPointer={};bonePointer={};frontPair={};tracks[0]={};tracks[1]={};stereo={};stereoUsedFrames=0;stereoFallbackFrames=0;pinchClick={};cursors[0]={};cursors[1]={};
   shadow.reset();surface.flush();timing={};handFrame={};selection.reset();jumpPrev=-1;jumpPrevMs=-1;jumpUntil=-1;lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
@@ -915,40 +914,14 @@ struct Mode {
     if(engine.visible==1&&tracks[0].accepted&&cursors[0].stamp==engine.now){
     auto ms=engine.now;
     originalPointer.update(ms,cursors[0].pos,pointerReverse,sim.held);
-     Plane::XY pointerInput=motion.euro.pos;
-     bool stereoAvailable=front&&surface.ready&&stereo.at==ms&&
-      tracks[1].accepted&&!tracks[1].outlier&&stereo.error<.36;
-     bool stereoUsed=false;
-     Plane::XY stereoScreen=pointerInput;
-     if(stereoAvailable){
-      // FrontStereo is already in the common desk plane. Project the fused
-      // point back to the main camera image before feeding the same pointer
-      // filter used by the single-camera path.
-      stereoScreen=Plane::Projection(surface.a).project(stereo.x,stereo.y);
-      double dx=stereoScreen.x-pointerInput.x,dy=stereoScreen.y-pointerInput.y;
-      double step=std::hypot(dx,dy);
-      if(stereoScreen.x>=0&&stereoScreen.x<=1&&stereoScreen.y>=0&&stereoScreen.y<=1&&step<=.22){
-       double confidence=std::clamp(1.-stereo.error/.36,0.,1.);
-       double gain=.30+.35*confidence;
-       pointerInput.x+=gain*dx;pointerInput.y+=gain*dy;
-       stereoUsed=true;
-      }
-     }
+      Plane::XY pointerInput=motion.euro.pos;
     if(!motion.blocked){
       pointer.follow(ms,pointerInput,pointerReverse,sim.held);
      freePointer.follow(ms,motion.euro.pos,pointerReverse,false);
     }
-     if(front&&surface.ready){
-      if(stereoUsed)++stereoUsedFrames;else ++stereoFallbackFrames;
-     }
     if(!boneMotion.blocked)bonePointer.follow(ms,boneMotion.euro.pos,pointerReverse,sim.held);
     if(trace.is_open())trace<<"MOTION "<<ms<<' '<<originalPointer.key<<' '<<pointer.key<<' '<<bonePointer.key
        <<' '<<motion.euro.pos.x<<' '<<motion.euro.pos.y<<' '<<boneMotion.bone.held<<' '<<boneMotion.blocked<<'\n';
-     if(trace.is_open()&&front&&surface.ready){
-      trace<<"STEREO_CURSOR "<<ms<<' '<<(stereo.at==ms)<<' '<<stereoUsed<<' '
-       <<stereo.x<<' '<<stereo.y<<' '<<stereo.z<<' '<<stereo.error<<' '
-       <<stereoScreen.x<<' '<<stereoScreen.y<<' '<<pointerInput.x<<' '<<pointerInput.y<<'\n';
-     }
    }
   }
   lastSlot=engine.visible?slot:-1;

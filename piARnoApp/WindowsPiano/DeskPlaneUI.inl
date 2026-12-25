@@ -6,10 +6,6 @@
  FrontStereo stereo;
  FrontPair frontPair;
  int stereoUsedFrames=0,stereoFallbackFrames=0;
- double liftBaseZ=0;
- bool liftBaseReady=false,liftClickHeld=false;
- int liftClickKey=-1;
- LiftGesture liftGesture;
  PinchClick pinchClick;
  void updatePinchClick(int64_t ms){
   if(!pointing()||!surface.ready||engine.visible!=1){if(pinchClick.down)triggerOutput(-1,"PINCH_RELEASE_LOST");pinchClick.reset();return;}
@@ -17,31 +13,6 @@
   if(pinchClick.down){if(pointer.key>=0)triggerOutput(engine.base+pointer.key,"PINCH_CLICK");}
   else triggerOutput(-1,"PINCH_RELEASE");
   if(trace.is_open())trace<<"PINCH "<<ms<<' '<<pinchClick.distance<<' '<<pinchClick.down<<' '<<pointer.key<<'\n';
- }
- void updateLiftClick(int64_t ms){
-  if(!pointing()||!surface.ready){
-   if(liftClickHeld){triggerOutput(-1,"LIFT_RELEASE_LOST");liftClickHeld=false;liftClickKey=-1;}
-   liftBaseReady=false;return;
-  }
-  if(stereo.at!=ms)return;
-  auto target=pointer.key>=0?LiftGesture::Aim{engine.base+pointer.key,pointer.pos}:LiftGesture::Aim{};
-  auto sample=LiftGesture::Sample::from(engine.palms[indexSlot(engine)],double(camera.w)/max(1,int(camera.h)));
-  liftGesture.step(ms,sample,target);
-  if(guide.running()&&guide.stage==DeskGuide::Sweep)return;
-  double z=stereo.z;
-  if(!liftBaseReady){liftBaseZ=z;liftBaseReady=true;}
-  double rise=z-liftBaseZ;
-  // Learn only the low, resting band.  The upper band is a relative stereo
-  // height, so the same gesture works at different desk positions.
-  if(!liftClickHeld&&rise<.28)liftBaseZ=.96*liftBaseZ+.04*z;
-  if(!liftClickHeld&&liftGesture.held&&pointer.key>=0){
-   liftClickHeld=true;liftClickKey=engine.base+pointer.key;
-   triggerOutput(liftClickKey,"LIFT_CLICK");
-  }else if(liftClickHeld&&!liftGesture.held){
-   triggerOutput(-1,"LIFT_RELEASE");liftClickHeld=false;liftClickKey=-1;
-  }
-  if(trace.is_open())trace<<"LIFT3D "<<ms<<' '<<stereo.x<<' '<<stereo.y<<' '<<z<<' '
-   <<liftBaseZ<<' '<<rise<<' '<<(liftClickHeld?liftClickKey:-1)<<'\n';
  }
  FrontTrack::Features posModel{4.958,-4.894,-3.567,-8.276,-1.291,-1.156};
  void trackCursor(Engine& e,bool aux){
