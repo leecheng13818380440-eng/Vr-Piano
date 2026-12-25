@@ -917,6 +917,10 @@ LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
    else if(msg==WM_LBUTTONDOWN)table.labelClick(lp);
    if(msg==WM_KEYDOWN||msg==WM_LBUTTONDOWN||msg==WM_COMMAND)return 0;
   }
+  if(table.front&&wp==VK_F10&&(msg==WM_KEYDOWN||msg==WM_SYSKEYDOWN||msg==WM_SYSKEYUP||msg==WM_KEYUP)){
+   if((msg==WM_KEYDOWN||msg==WM_SYSKEYDOWN)&&!(lp&(1L<<30)))table.reviewNext();
+   return 0;
+  }
   if(table.front&&msg==WM_KEYDOWN&&(wp==VK_F8||wp==VK_F9)){
    if(!(lp&(1L<<30)))table.requestLabel(wp==VK_F9);
    return 0;

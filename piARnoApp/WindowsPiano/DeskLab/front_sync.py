@@ -89,8 +89,11 @@ def locate(root,path=None):
     weights=model['weights']
     if len(weights)!=6 or not all(math.isfinite(x) and abs(x)<100 for x in weights):raise ValueError('position model')
     temp=root/'position.tmp'
-    temp.write_text(' '.join(map(str,weights)),encoding='ascii')
-    temp.replace(root/'position.txt')
+    dest=root/'position.txt'
+    content=' '.join(map(str,weights))
+    if not dest.exists() or dest.read_bytes()!=content.encode('ascii'):
+        temp.write_text(content,encoding='ascii')
+        temp.replace(dest)
     if path:path.rename(path.with_suffix('.sent'))
 
 _seen={}
@@ -126,7 +129,12 @@ if __name__=='__main__':
         try:locate(root)
         except Exception as e:(root/'front-sync-status.txt').write_text(str(e),encoding='utf8')
         proc=subprocess.Popen([root.parent/'PianoTable.exe','--desk-sim','--desk-front','--desk-trace'],cwd=root.parent)
+        next_check=time.monotonic()+30
         while proc.poll() is None:
             watch(root)
+            if time.monotonic()>=next_check:
+                try:locate(root)
+                except Exception as e:(root/'front-sync-status.txt').write_text(str(e),encoding='utf8')
+                next_check=time.monotonic()+30
             time.sleep(3)
     watch(root)

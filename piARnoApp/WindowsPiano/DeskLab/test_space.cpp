@@ -323,6 +323,27 @@ int wmain(int argc,wchar_t** argv){
   assert(m.frozen.empty()&&m.annotate<0);
  }
  puts("PASS independent F8/F9 frozen annotation and cancel");
+ auto weights=root/"DeskHands"/"position.txt";
+ auto old=m.posModel;
+ ofstream(weights)<<"1 2";m.nextModel=0;m.refreshPosition(false);assert(old==m.posModel);
+ ofstream(weights)<<"1 2 3 4 5 6";
+ m.sim.held=true;m.nextModel=0;m.refreshPosition(false);assert(old==m.posModel);
+ m.sim.held=false;m.editing=true;m.refreshPosition(false);assert(old==m.posModel);
+ m.editing=false;m.refreshPosition(false);assert(m.posModel[5]==6);
+ for(int i=0;i<5;i++){
+  auto& src=m.live;src.snapshotAt=10000+2000*i;src.sw=320;src.sh=240;
+  src.snapshot.assign(320*240*4,40+i);
+  desk::FrontTrack item;item.accepted=false;
+  m.candidate(item,0,src.snapshotAt-1);assert(!src.snapshot.empty());
+  m.candidate(item,0,src.snapshotAt);
+ }
+ assert(m.reviews.size()==3);
+ SendMessage(host,WM_SYSKEYDOWN,VK_F10,0);
+ assert(m.annotate==0&&m.frozen.front()==42&&m.reviews.size()==2);
+ m.renderPage();assert(glGetError()==GL_NO_ERROR);
+ SendMessage(host,WM_KEYDOWN,VK_ESCAPE,0);
+ assert(m.annotate==-1&&m.frozen.empty());
+ puts("PASS model validation and defer, candidate identity, capacity, F10 review and cancel");
  m.second.state=0;
  m.active=false;camera.state=0;
  puts("PASS Win32 short tap, PCM, repeat, lock, no hand, loss, focus, stale, same-key retrigger");

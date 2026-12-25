@@ -17,6 +17,7 @@
   auto& f=palm.tips[1];
   auto& cam=aux?second:camera;
   track.update(palm.joints.p,double(cam.w)/max(1,int(cam.h)),e.now,posModel);
+  candidate(track,aux,e.now);
   if(annotate==int(aux)&&frozen.empty()){
    auto& src=aux?side:live;
    lock_guard<mutex> guard(src.gate);

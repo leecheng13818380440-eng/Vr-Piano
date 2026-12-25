@@ -15,7 +15,7 @@ inline int64_t clockMs(){
 }
 struct Live {
  atomic<bool> quit{false},fast{false};
- atomic<bool> capture{false};
+ atomic<bool> capture{false},retain{false};
  int64_t snapshotAt=0;int sw=0,sh=0;
  vector<BYTE> snapshot;
  atomic<int> cost{0};
@@ -75,7 +75,7 @@ struct Live {
      {
       lock_guard<mutex> guard(gate);
       if(queue.size()==4)queue.pop_front();
-      if(capture&&data.count==1){
+      if((capture||retain)&&data.count==1){
        snapshot=frame;snapshotAt=stamp;sw=w;sh=h;
       }
       queue.push_back(data);
@@ -110,7 +110,7 @@ struct Live {
  }
  void end(){
   quit=true;if(worker.joinable())worker.join();
-  queue.clear();status=0;fps=0;
+  queue.clear();snapshot.clear();snapshotAt=0;capture=false;retain=false;status=0;fps=0;
  }
  ~Live(){end();if(resultReady)CloseHandle(resultReady);}
 };
@@ -597,20 +597,14 @@ struct Mode {
   setRun(false);studio::settings=false;studio::buttons.clear();
   restoreFront=camera.state!=0&&camera.state!=4;
   if(midi)midiInStop(midi);
-  if(front){
-   auto values=posModel;
-   ifstream in(root/"DeskHands"/"position.txt");
-   bool ok=true;
-   for(auto& v:values)if(!(in>>v)||!std::isfinite(v)||abs(v)>100)ok=false;
-   if(ok)posModel=values;
-   if(trace.is_open())trace<<"POSITION_MODEL "<<ok<<endl;
-  }
+  if(front)refreshPosition(true);
   active=true;background=false;startCamera();monitor.start();
   SetWindowTextW(host,L"piARno    /    十指桌面琴   ·   相机输入");
  }
  void leave(bool restore=true){
   if(!active)return;
   if(guide.running())endGuide();
+  cancelLabel();reviews.clear();
   guide={};
   editing=false;corner=-1;profile.clear();port.close();port.enabled=false;sim.enabled=false;
   take.cancel(L"");take.enabled=false;
@@ -875,6 +869,8 @@ struct Mode {
   if(cameraTap()&&guide.complete&&trace.is_open())endGuide();
  }
  void poll(){
+  live.retain=front&&!background&&!pausedInput&&annotate<0;side.retain=live.retain.load();
+  if(front)refreshPosition(false);
   if(annotate>=0){
    if(!frozen.empty())return;
    if(clockMs()>labelEnd)cancelLabel();
@@ -1206,7 +1202,12 @@ struct Mode {
     text(x+175,79+ph-24,tipState(e,clockMs())==4?L"食指已跟踪":L"请露出手掌和食指",15,studio::muted);
    };
    feed(34,camera,engine,live,false);feed(404,second,witness,side,true);
-   if(!guide.visible())text(394,79+ph-49,annotate>=0?L"等待单手入镜 · Esc 取消":L"定位标注   F8 主摄  /  F9 副摄",14,studio::white);
+   if(!guide.visible()){
+    wstring hint=L"F8 主摄   F9 副摄   F10 复核 "+to_wstring(reviews.size())+L" 帧";
+    if(clockMs()<updatedUntil)hint=L"已加载 GEIST 新定位模型";
+    if(annotate>=0)hint=L"等待单手入镜 · Esc 取消";
+    text(394,79+ph-49,hint,14,studio::white);
+   }
   }
   else if(sim.enabled&&!tuningOpen){
    bool linked=second.state==2;

@@ -251,3 +251,7 @@ WindowsPiano 下 python DeskLab/front_sync.py --launch 打开采集版和训练�
 ## 31. GEIST 前置定位模型
 
 定位与 TapNet 独立。加入食指关节约束、相对关节运动预测、双摄掌部一致性和相对视差。GEIST 已完成 4200 样本模拟训练，本机启动日志 POSITION_MODEL 1。自由模式 F8/F9 定格，在本机点真实指尖，数值标签触发重新训练，下一次启动加载。模拟验证错点放行 61/419、正常点拦截 15/781。还没验证真人精度和物理高度，下一步见 DeskLab/技术方案.md。
+
+## 32. 定位模型热更新和异常帧复核
+
+前置版自动暂存疑似错点，F10 复核，F8/F9 主动标注保留。仅点击后传数值特征，候选图像不落盘。GEIST 模型空闲时自动加载，已核对含 3 条真人标注的权重与实机 MODEL_APPLIED 一致。Win32 和隔离重训测试通过，下一步核对真人 TIP_CANDIDATE、TIPLABEL、MODEL_APPLIED 及同一动作下的跳点。详见 DeskLab/技术方案.md。
