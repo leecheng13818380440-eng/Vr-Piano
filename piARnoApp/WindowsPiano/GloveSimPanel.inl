@@ -3,7 +3,7 @@
   auto& g=port.gate;
   const wchar_t* names[]={L"正常敲击",L"快速连敲",L"轻敲",L"重敲",L"悬空弯指",L"手腕移动",L"传感器抖动",L"手动 · 空格"};
   text(798,105,front&&cameraTap()?L"前置双摄 · 右食指":cameraTap()?L"主摄敲桌   /   食指":followSingle?L"虚拟手套   /   食指   ·   100 Hz":L"虚拟手套   /   右食指   ·   100 Hz",18,studio::white,0);
-  button(TestStart,1112,105,139,front&&cameraTap()?(!surface.ready||!pairedDevices()?L"双摄贴桌":L"采集并同步"):L"引导测试",false,true);
+  button(TestStart,1060,105,191,front&&cameraTap()?(!surface.ready||!pairedDevices()?L"双摄贴桌（完成后引导）":L"引导测试 / 采集同步"):L"引导测试",false,true);
   text(1380,105,L"触发 "+to_wstring(g.hits)+L" 次",17,green,1);
   button(TapMode,798,147,183,L"摄像头敲桌",cameraTap());
   button(SimFirst+glove::Simulator::Manual,991,147,180,L"手动 · 空格",directMode()&&!cameraTap());
