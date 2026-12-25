@@ -216,3 +216,9 @@ MediaPipe、FrontTrack 和 One Euro 继续产生屏幕指针。AirAim 只改变�
 在 WindowsPiano 下用 MSVC C++17 编译 DeskLab/air_replay.cpp，传入带 FRONT、TIP 和 POINTER 的单份引导日志，stdout 保存为数值文本。python DeskLab/air_report.py 原日志 数值文本 输出 /air 报告。按同一 ON 帧匹配未取消连敲和换键，比较原键及四种候选。候选回跳统计未按住且帧间隔不超过 100 ms 时，进入 B 后 110 ms 内返回 A。它与 UI 的 TEST_BOUNCE 口径不同。误触仅看悬空候选，未发声仅看已有输入，所有方案共用原触发时刻。不能推断物理漏敲、真实声音延迟或旧滑动通过率。历史日志只做条件回放，不模拟改键后后续反馈。
 
 GEIST /air 仅收数值汇总，按日志摘要存档、保留最近八场，拒绝新增回跳和误改正确键的候选，同分优先简单方案。前置采集脚本在 --watch-pid 或 --launch 下重试 SSH，完成引导后 /air 及 /front 分开同步，后者仍走复核和标注训练。验证用 test_air.py、test_vision.py、test_front.py、test_position.py、test_space.cpp。
+
+### 前置单手指针掌序保护（2026-12-25）
+
+MCP 5 与 17 的水平差用于学习当前投影方向。连续 4 次确认后，短暂反转和近乎重叠的掌根不更新主摄光标，不允许从这些帧起音。持续反向 260 ms 可重新接管，间隔超过 350 ms 自动重学。只作用于单手指针，编辑、标注与副摄不处理。PALM_REJECT 记录被拒时间和带符号跨度。相邻且相差两个半音的白键增加常驻 0.065 键宽的交界余量。黑键沿用原入口。屏幕选键与触发继续共用相同 pointer。
+
+DeskLab/test_palm_order.cpp 在 MSVC C++17 下运行合成测试，追加日志路径可将 FRONT、CURSOR、INDEX、POINTER 输入回放。基准用 d9dc5b4 的 MotionPointer 和 FrontMotion、关闭掌序检查。只重放已有坐标和按住状态，不能评估新增跟踪丢失或真人触桌。警惕有效帧下降和长时间侧手，后续对照 PALM_REJECT 和实际取消次数。

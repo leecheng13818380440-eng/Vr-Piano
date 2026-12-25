@@ -1,6 +1,7 @@
  bool playerView=true,overlayFront=false,frontLocated=false;
  FrontFit frontFit;
  FrontCursor cursors[2];
+ PalmOrder palmOrder;
  FrontTrack tracks[2];
  FrontStereo stereo;
  FrontPair frontPair;
@@ -15,6 +16,14 @@
    return;
   }
   auto& palm=e.palms[e.palms[0].seen==e.now?0:1];
+  if(!aux&&pointing()&&followSingle&&annotate<0){
+   auto& joints=palm.joints.p;
+   double span=joints[5].x-joints[17].x;
+   if(!palmOrder.accept(e.now,span)){
+    if(trace.is_open())trace<<"PALM_REJECT "<<e.now<<' '<<span<<'\n';
+    track.accepted=false;c.suspect=true;return;
+   }
+  }
   auto& f=palm.tips[1];
   auto& cam=aux?second:camera;
   track.update(palm.joints.p,double(cam.w)/max(1,int(cam.h)),e.now,posModel);

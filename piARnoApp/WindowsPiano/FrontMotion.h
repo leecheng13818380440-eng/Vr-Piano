@@ -44,10 +44,42 @@ struct EuroCursor {
   return pos;
  }
 };
+// Compare the horizontal ordering of the index and little-finger roots.
+// Learn either orientation, then require a sustained reversal to switch.
+// A rejected pose must never drive the pointer or start a note.
+struct PalmOrder {
+ int sign=0,streak=0;
+ int64_t last=-1,opposite=-1;
+ bool accept(int64_t t,double span){
+  if(last>=0&&(t<=last||t-last>350))*this={};
+  last=t;
+  if(std::abs(span)<.035){opposite=-1;return !sign;}
+  int next=span>0?1:-1;
+  if(!sign||sign==next){
+   sign=next;streak=std::min(streak+1,4);opposite=-1;return true;
+  }
+  if(streak<4){sign=next;streak=1;return true;}
+  if(opposite<0)opposite=t;
+  if(t-opposite<260)return false;
+  sign=next;streak=1;opposite=-1;return true;
+ }
+};
 struct MotionPointer: PianoPointer {
  int64_t switched=-1000;
  void follow(int64_t t,Plane::XY p,bool reverse,bool locked){
   // Require a small move into the adjacent key when crossing a seam.
+  if(key>=0&&!locked&&stamp>=0&&t>stamp&&t-stamp<=160){
+   // White-to-white crossings must clear the seam even after a long dwell.
+   // Leave black-key entry unchanged.
+   double x=(p.x-.10)*17.5,y=(p.y-.34)/.50;
+   y=std::clamp(reverse?y:1-y,.04,.96);
+   int next=locate(float(x),y<Plane::depth);
+   if(next!=key&&std::abs(next-key)==2&&std::abs(x-std::round(x))<.065&&
+      locate(float(x+(key<next?-.065:.065)),y<Plane::depth)==key){
+    pos={std::round(x)+(key<next?-.005:.005),y};
+    stamp=t;pending=-1;return;
+   }
+  }
   if(t-switched<=125&&key>=0&&!locked&&stamp>=0&&t-stamp<=160){
    double x=(p.x-.10)*17.5,y=(p.y-.34)/.50;
    y=reverse?y:1-y;
