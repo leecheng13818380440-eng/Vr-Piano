@@ -474,7 +474,7 @@ struct Mode {
    if(take.busy())take.cancel(L"副摄断开，请重录");
   }
   if(!started&&camera.state==2&&clockMs()>=retrySide){
-   started=true;second.start(true,-1,camera.deviceId,L"",front);
+   started=true;second.start(true,-1,camera.deviceId,L"",front,true);
   }
   if(second.state==2&&!side.worker.joinable())side.start(second,&live);
   deque<Observation> frames;
