@@ -11,7 +11,7 @@
   auto& track=tracks[aux];
   if(tipState(e,e.now,true)!=4){
    track.accepted=false;c.suspect=true;
-   if(e.visible>1||e.now-c.stamp>160){c={};track={};}
+   if(e.visible>1||e.now-c.stamp>160){c={};track={};if(!aux){motion={};boneMotion={};}}
    return;
   }
   auto& palm=e.palms[e.palms[0].seen==e.now?0:1];
@@ -31,6 +31,11 @@
   if(trace.is_open())trace<<"TIP "<<e.now<<' '<<aux<<' '<<track.raw.x<<' '<<track.raw.y<<' '<<track.quality<<' '<<track.accepted<<' '<<track.outlier<<' '<<track.tip.x<<' '<<track.tip.y<<'\n';
   if(!track.accepted||track.outlier){track.accepted=false;c.suspect=true;return;}
   if(!editing){f.x=float(track.tip.x);f.y=float(track.tip.y);}
+  if(!aux&&pointing()){
+   bool bad=boneMotion.bone.reject(e.now,palm.joints.p,double(cam.w)/max(1,int(cam.h)));
+   motion.update(e.now,{f.x,f.y},false);
+   boneMotion.update(e.now,{f.x,f.y},bad);
+  }
   auto xy=c.update(e.now,{f.x,f.y});
   if(trace.is_open())trace<<"CURSOR "<<e.now<<' '<<aux<<' '<<f.x<<' '<<f.y<<' '<<xy.x<<' '<<xy.y<<' '<<c.suspect<<'\n';
   // Keep vertical lift timing independent of the slower display filter.

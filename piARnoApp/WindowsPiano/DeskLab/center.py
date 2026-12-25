@@ -180,6 +180,40 @@ def start(count=1,limit=100):
         threading.Thread(target=batch,args=(count,limit)).start()
         return True
 
+def vision_result(data):
+    import re,math
+    def check(ok):
+        if not ok:raise ValueError('invalid vision metrics')
+    def number(x):return type(x) in (float,int) and 0<=x<=1e8 and math.isfinite(x)
+    check(isinstance(data,dict) and set(data)=={'id','runs','timing'})
+    check(re.fullmatch('[0-9a-f]{16}',data['id']))
+    check(isinstance(data['timing'],dict))
+    for name,values in data['timing'].items():
+        check(re.fullmatch(r'(mp|rtm)_(CPU|GPU\.[0-9])',name))
+        check(type(values)==list and len(values)==4 and all(map(number,values)))
+    check(isinstance(data['runs'],dict) and 0<len(data['runs'])<=30)
+    picks={}
+    for name,row in data['runs'].items():
+        check(re.fullmatch('[1-9][0-9]?',name))
+        check(type(row)==list and len(row)==6 and all(map(number,row[:3])) and row[0]>=row[1]>=row[2])
+        for v in row[3:]:
+            check(type(v)==list and len(v)==10 and all(number(x) or (x is None and i in (1,2,7,8)) for i,x in enumerate(v)))
+        base=row[3]
+        # Pareto gate on missed transitions and response tails. Never install weights.
+        eligible=[0]
+        for i in range(1,3 if row[1] else 2):
+            v=row[3+i]
+            if all(v[j] is not None and base[j] is not None and v[j]<=base[j] for j in (1,3,4,6,8)):
+                eligible.append(i)
+        picks[name]=min(eligible,key=lambda i:tuple(row[i+3][j] for j in (4,6,3,1,8)))
+    result=dict(data,picks=picks)
+    with lock:
+        folder=HOME/'vision'
+        folder.mkdir(parents=True,exist_ok=True)
+        save(folder/(data['id']+'.json'),result)
+        save(HOME/'vision.json',result)
+    return result
+
 def snapshot():
     with lock:
         files=sorted(HOME.glob('*/run.json'),reverse=True)[:25]
@@ -187,7 +221,7 @@ def snapshot():
         for d in runs:
             if d['phase'] not in ('done','error') and not (active and d['id'] in running):
                 d['phase']='interrupted'
-        return pack(dict(batch=summary or load(HOME/"batch.json",{}),workers=len(running),active=active,stopping=active and cancel.is_set(),best=best(),runs=runs))
+        return pack(dict(vision=load(HOME/"vision.json"),batch=summary or load(HOME/"batch.json",{}),workers=len(running),active=active,stopping=active and cancel.is_set(),best=best(),runs=runs))
 
 def position_model(sample=None):
     folder=HOME/'position'
@@ -235,6 +269,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get('Host')!=HOST or self.headers.get('Origin')!=URL or self.headers.get('X-Center')!='1':
             return self.send_error(403)
+        if SERVER and self.path=='/vision':
+            try:
+                n=int(self.headers['Content-Length'])
+                if not 0<n<=32768:raise ValueError()
+                return self.send(pack(vision_result(json.loads(self.rfile.read(n)))))
+            except (ValueError,KeyError,TypeError,OverflowError,RecursionError):return self.send_error(400)
         if SERVER and self.path=='/position':
             try:
                 n=int(self.headers['Content-Length'])

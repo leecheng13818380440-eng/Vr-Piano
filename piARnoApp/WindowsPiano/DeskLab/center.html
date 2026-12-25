@@ -9,6 +9,12 @@
 <section><div class="tools"><h2>训练曲线</h2><small class="dot" id="legend">● 验证综合分</small><select class="end" id="history" aria-label="训练记录"></select></div>
 <svg id="chart" viewBox="0 0 690 190" role="img" aria-label="验证综合分随训练轮次变化"></svg>
 <div class="tools"><span id="info"></span><small id="time" class="end"></small></div><progress id="progress" value="0" max="100"></progress></section></div>
+<section id="visionPanel" hidden style="margin-top:16px">
+<h2>食指光标 · 同场回放</h2>
+<p>高亮为本场候选。抖动按归一化位移千分值统计，回跳指 180 ms 内返回原键。跟随时间从坐标跨键开始，不含相机和声音延迟。结果仅供复核。</p>
+<div id="motionRows" style="overflow:auto"></div>
+<h3>OpenVINO 双请求 · 合成输入</h3>
+<div id="benchRows"></div></section>
 <section id="posPanel" hidden style="margin-top:16px">
 <h2>前置指尖定位 · 独立训练</h2>
 <p id="posMetrics">正在连接定位模型…</p>
@@ -39,6 +45,13 @@ function chart(d){
 }
 function table(head,rows){return '<table><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr>'+rows.map(r=>'<tr class="'+(r[0]?'pick':'')+'">'+r.slice(1).map(t=>'<td>'+t+'</td>').join('')+'</tr>').join('')+'</table>'}
 function draw(){
+ const v=state.vision
+ $('visionPanel').hidden=!v
+ if(v){
+  $('motionRows').innerHTML=table(['场次','方案','抖动中位','抖动 P95','大步','回跳','未跟上','跟随 ms','P95 ms'],
+    Object.entries(v.runs).flatMap(([id,r])=>r.slice(3,r[1]?6:5).map((a,i)=>[v.picks[id]===i,id,['原版','One Euro','加骨骼'][i],a[1],a[2],a[3],a[4],a[6],a[7],a[8]])))
+  $('benchRows').innerHTML=table(['模型与设备','A 帧/秒','B 帧/秒','中位 ms','P95 ms'],Object.entries(v.timing).map(([n,a])=>[false,n,...a]))
+ }
  let s=state,b=s.best,r=s.runs[0],h=$('history')
  text('score',pct(b.score));text('best',b.top?'第 '+b.top+' 轮 · '+b.id:'原始 V2');text('path',b.path)
  let ids=s.runs.map(v=>v.id+v.phase+v.promoted+s.batch?.winner).join(',')

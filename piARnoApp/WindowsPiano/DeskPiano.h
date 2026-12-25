@@ -7,6 +7,8 @@
 #include "DeskMic.h"
 #include "FrontTrack.h"
 #include "DeskShadow.h"
+#include "FrontMotion.h"
+#include "VisionProbe.h"
 #include <deque>
 #include <string_view>
 namespace desk {
@@ -31,6 +33,7 @@ struct Live {
    auto& camera=source;
    ofstream info(root/"DeskHands"/(&source==&::camera?"tracker.log":"tracker2.log"));
    try{
+    VisionProbe probe(primary!=nullptr);
     Tracker tracker;tracker.open(root/"DeskHands");
     Tracker local;HandScan scan;
     bool tried=false,available=false,lowered=false;
@@ -87,6 +90,7 @@ struct Live {
      int prior=cost.load();
      cost=prior?(3*prior+int(t-begin)+2)/4:int(t-begin);
      data.inferStart=begin;data.inferEnd=t;
+     probe.offer(frame,w,h,data);
      {
       lock_guard<mutex> guard(gate);
       if(queue.size()==4)queue.pop_front();
@@ -175,7 +179,9 @@ struct Mode {
  bool lastPaired=false;
  int64_t pairedAt=-10000;
  bool front=false,pointerEnabled=true,pointerReverse=false;
- PianoPointer pointer;
+ MotionPointer pointer,bonePointer;
+ PianoPointer originalPointer;
+ FrontMotion motion,boneMotion;
  bool pointing()const{return front&&pointerEnabled&&cameraTap()&&!editing;}
  int frontFrames[2]{};
  void frontFrame(int view,const Observation& obs){
@@ -595,7 +601,7 @@ struct Mode {
  void clear(){
   if(guide.running())guide.suspend();
   finishTrigger("CANCEL",clockUs());
-  pointer={};frontPair={};tracks[0]={};tracks[1]={};stereo={};cursors[0]={};cursors[1]={};
+  motion={};boneMotion={};pointer={};originalPointer={};bonePointer={};frontPair={};tracks[0]={};tracks[1]={};stereo={};cursors[0]={};cursors[1]={};
   shadow.reset();surface.flush();timing={};handFrame={};selection.reset();jumpPrev=-1;jumpPrevMs=-1;jumpUntil=-1;lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
@@ -881,9 +887,15 @@ struct Mode {
    else port.gate.silence();
   }
   if(pointing()){
-   if(changed||engine.visible!=1)pointer={};
-   if(engine.visible==1&&tracks[0].accepted&&cursors[0].stamp==engine.now)
-    pointer.update(engine.now,cursors[0].pos,pointerReverse,sim.held);
+   if(changed||engine.visible!=1){pointer={};originalPointer={};bonePointer={};}
+   if(engine.visible==1&&tracks[0].accepted&&cursors[0].stamp==engine.now){
+    auto ms=engine.now;
+    originalPointer.update(ms,cursors[0].pos,pointerReverse,sim.held);
+    if(!motion.blocked)pointer.follow(ms,motion.euro.pos,pointerReverse,sim.held);
+    if(!boneMotion.blocked)bonePointer.follow(ms,boneMotion.euro.pos,pointerReverse,sim.held);
+    if(trace.is_open())trace<<"MOTION "<<ms<<' '<<originalPointer.key<<' '<<pointer.key<<' '<<bonePointer.key
+      <<' '<<motion.euro.pos.x<<' '<<motion.euro.pos.y<<' '<<boneMotion.bone.held<<' '<<boneMotion.blocked<<'\n';
+   }
   }
   lastSlot=engine.visible?slot:-1;
   int raw;auto reason=indexReason(t,&raw);

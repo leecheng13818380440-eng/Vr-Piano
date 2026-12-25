@@ -97,6 +97,17 @@ def locate(root,path=None):
     if path:path.rename(path.with_suffix('.sent'))
 
 _seen={}
+def sync_vision(root):
+    path=root.parent/'VisionLab'/'vision-pending.json'
+    if not path.is_file():return
+    try:
+        from vision_report import send
+        send(path)
+        if path.exists():path.replace(path.with_name('vision-sent.json'))
+        (root/'vision-sync-status.txt').write_text('OK',encoding='utf8')
+    except Exception as e:
+        (root/'vision-sync-status.txt').write_text(str(e),encoding='utf8')
+
 def watch(root):
     for path in root.glob('tip-*.label'):
         try:locate(root,path)
@@ -116,6 +127,20 @@ def watch(root):
 if __name__=='__main__':
     import sys,subprocess
     root=Path('D:/piARnoBuild/DeskHands')
+    if '--watch-pid' in sys.argv:
+        import ctypes
+        kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+        kernel.OpenProcess.restype=ctypes.c_void_p
+        handle=kernel.OpenProcess(0x100000,False,int(sys.argv[sys.argv.index('--watch-pid')+1]))
+        if not handle:sys.exit(1)
+        handle=ctypes.c_void_p(handle)
+        while kernel.WaitForSingleObject(handle,0)==258:
+            sync_vision(root)
+            watch(root)
+            try:locate(root)
+            except Exception as e:(root/'front-sync-status.txt').write_text(str(e),encoding='utf8')
+            if kernel.WaitForSingleObject(handle,30000)!=258:break
+        kernel.CloseHandle(handle)
     if '--launch' in sys.argv:
         import ctypes
         kernel=ctypes.WinDLL('kernel32',use_last_error=True)
@@ -133,6 +158,7 @@ if __name__=='__main__':
         while proc.poll() is None:
             watch(root)
             if time.monotonic()>=next_check:
+                sync_vision(root)
                 try:locate(root)
                 except Exception as e:(root/'front-sync-status.txt').write_text(str(e),encoding='utf8')
                 next_check=time.monotonic()+30
