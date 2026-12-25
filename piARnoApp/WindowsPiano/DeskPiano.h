@@ -14,7 +14,7 @@ inline int64_t clockMs(){
  return chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now().time_since_epoch()).count();
 }
 struct Live {
- atomic<bool> quit{false},fast{false};
+ atomic<bool> quit{false},fast{false},idle{false};
  atomic<bool> capture{false},retain{false};
  int64_t snapshotAt=0;int sw=0,sh=0;
  vector<BYTE> snapshot;
@@ -25,7 +25,7 @@ struct Live {
  deque<Observation> queue;
  HANDLE resultReady=CreateEventW(nullptr,FALSE,FALSE,nullptr);
  void start(Camera& source=camera,Live* primary=nullptr){
-  quit=false;status=0;fps=0;
+  quit=false;idle=false;cost=0;status=0;fps=0;
   if(resultReady)ResetEvent(resultReady);
   worker=thread([this,&source,primary]{
    auto& camera=source;
@@ -37,6 +37,10 @@ struct Live {
     info<<"model OK"<<endl;status=1;
     vector<BYTE> frame;int64_t last=0,epoch=0;int count=0;
     while(!quit){
+     if(idle.load()){
+      fps=0;epoch=0;count=0;scan={};cost=0;
+      Sleep(12);continue;
+     }
      bool priority=primary&&primary->fast.load();
      if(priority!=lowered){
       SetThreadPriority(GetCurrentThread(),priority?THREAD_PRIORITY_BELOW_NORMAL:THREAD_PRIORITY_NORMAL);
@@ -62,36 +66,42 @@ struct Live {
       else Sleep(3);
       continue;
      }
-     auto begin=clockMs();
-     Observation data;
-     if(focus&&available&&scan.local(stamp)){
-      try{data=local.infer(frame,w,h,stamp);data.singleGraph=true;}
-      catch(const exception& e){available=false;info<<"full fallback "<<e.what()<<endl;}
-     }
-     if(!data.singleGraph)data=tracker.infer(frame,w,h,stamp);
-     scan.observe(data);
-     int64_t t=clockMs();
-     cost=int(t-begin);
-     data.inferStart=begin;data.inferEnd=t;
-     {
-      lock_guard<mutex> guard(gate);
-      if(queue.size()==4)queue.pop_front();
-      if((capture||retain)&&data.count==1){
-       snapshot=frame;snapshotAt=stamp;sw=w;sh=h;
-      }
-      queue.push_back(data);
-     }
-     if(resultReady)SetEvent(resultReady);
-     // Metering and file I/O must not hold up this frame's note.
-     if(!last)info<<"camera "<<w<<" x "<<h<<" device "<<camera.deviceIndex<<endl;
-     last=stamp;
+     int samples=0,white=0;long long sum=0;
      if(count==0){
-      int samples=0,white=0;long long sum=0;
       for(int y=0;y<h;y+=6)for(int x=0;x<w;x+=6){
        auto px=frame.data()+4*(y*w+x);
        int lum=(px[0]+2*px[1]+px[2])/4;
        sum+=lum;samples++;white+=lum>=248;
       }
+     }
+     auto begin=clockMs();
+     Observation data;
+     if(focus&&available&&scan.local(stamp)){
+      try{data=local.infer(frame,w,h,stamp,scan.width(stamp));data.singleGraph=true;}
+      catch(const exception& e){available=false;info<<"full fallback "<<e.what()<<endl;}
+     }
+     if(!data.singleGraph)data=tracker.infer(frame,w,h,stamp);
+     scan.observe(data);
+     int64_t t=clockMs();
+     // Smooth the budget so an occasional full scan does not stall the other camera.
+     int prior=cost.load();
+     cost=prior?(3*prior+int(t-begin)+2)/4:int(t-begin);
+     data.inferStart=begin;data.inferEnd=t;
+     {
+      lock_guard<mutex> guard(gate);
+      if(queue.size()==4)queue.pop_front();
+      if((capture||retain)&&data.count==1){
+       // Swap the completed input into the review buffer after metering.
+       // The next acquisition reuses the previous allocation.
+       snapshot.swap(frame);snapshotAt=stamp;sw=w;sh=h;
+      }
+      queue.push_back(data);
+     }
+     if(resultReady)SetEvent(resultReady);
+     // Publish the observation before file I/O.
+     if(!last)info<<"camera "<<w<<" x "<<h<<" device "<<camera.deviceIndex<<endl;
+     last=stamp;
+     if(count==0){
       auto v=camera.tuning.snapshot()[0];
       wofstream meter(root/"DeskHands"/(&source==&::camera?"primary.txt":"secondary.txt"));
       meter<<camera.deviceName<<" mean "<<sum/max(1,samples)
@@ -455,6 +465,7 @@ struct Mode {
   {lock_guard<mutex> guard(side.gate);frames.swap(side.queue);}
   auto t=clockMs();
   for(auto& obs:frames)if(obs.ms>accept&&t-obs.ms<180){
+   if(front&&trace.is_open())trace<<"INFER "<<obs.ms<<" 1 "<<obs.inferenceWidth<<' '<<obs.singleGraph<<' '<<obs.inferEnd-obs.inferStart<<'\n';
    frontFrame(1,obs);take.observe(1,obs);
    witness.update(obs,mirror,turn);trackCursor(witness,true);if(front)frontPair.push(tracks[1]);traceIndex(witness,true);
    surfaceFrame(witness,true);
@@ -912,6 +923,7 @@ struct Mode {
   if(cameraTap()&&guide.complete&&trace.is_open())endGuide();
  }
  void poll(){
+  live.idle=side.idle=front&&(background||pausedInput||!frozen.empty());
   live.retain=front&&!background&&!pausedInput&&annotate<0;side.retain=live.retain.load();
   if(front)refreshPosition(false);
   if(annotate>=0){
@@ -960,6 +972,7 @@ struct Mode {
     int before=engine.lesson.target();
     timing.observe(obs.ms,t);
     if(trace.is_open()&&cameraTap())trace<<"TRACK "<<obs.ms<<' '<<obs.singleGraph<<' '<<timing.limit()<<'\n';
+    if(front&&trace.is_open())trace<<"INFER "<<obs.ms<<" 0 "<<obs.inferenceWidth<<' '<<obs.singleGraph<<' '<<obs.inferEnd-obs.inferStart<<'\n';
     frontFrame(0,obs);take.observe(0,obs);
     if(port.enabled)handFrame=obs;
     engine.update(obs,mirror,turn);trackCursor(engine,false);

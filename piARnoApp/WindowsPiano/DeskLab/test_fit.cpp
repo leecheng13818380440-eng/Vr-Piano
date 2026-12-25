@@ -1,4 +1,5 @@
 #include "../DeskKeys.h"
+#include "../DeskNV12.h"
 #include "../DeskSurface.h"
 #include "../FrontTrack.h"
 #include <cassert>
@@ -7,6 +8,28 @@
 #include <cstdio>
 using namespace desk;
 int main(int argc,char** argv){
+ {
+  HandScan scan;Observation obs;obs.ms=100;obs.count=1;obs.aspect=16.f/9;
+  for(auto& p:obs.hands[0].p)p={.2f,.4f,0};
+  obs.hands[0].p[8].x=.7f;scan.observe(obs);assert(scan.width(120)==448);
+  obs.hands[0].p[8].x=.6f;scan.observe(obs);assert(scan.width(120)==512);
+  obs.hands[0].p[8].x=.99f;scan.observe(obs);assert(scan.width(120)==640);
+  obs.count=2;scan.observe(obs);assert(!scan.local(120));
+  std::vector<unsigned char> src(1280*1080),dst(640*360*4);
+  unsigned seed=31;
+  for(auto& v:src)v=(seed=1664525u*seed+1013904223u)>>24;
+  convertDeskNV12(src.data(),dst.data());
+  for(int i=0;i<640*360;i++){
+   auto row=src.data()+i/640*2560+i%640*2;
+   auto uv=src.data()+1280*720+2*i;
+   int l=298*((row[0]+row[1]+row[1280]+row[1281]+2)/4-16);
+   int u=uv[0]-128,v=uv[1]-128;
+   int j=i*4;
+   for(int c:{l+516*u,l-100*u-208*v,l+409*v})assert(dst[j++]==std::clamp((c+128)>>8,0,255));
+   assert(dst[j]==255);
+  }
+  puts("PASS NV12 exact BGRA and adaptive single-hand inputs");
+ }
  {
   PianoPointer mouse;
   int64_t t=0;

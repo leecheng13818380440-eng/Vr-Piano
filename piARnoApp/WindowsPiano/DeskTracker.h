@@ -24,17 +24,35 @@ struct Observation {
  float aspect=1;
  int64_t inferStart=0,inferEnd=0;
  bool singleGraph=false;
+ int inferenceWidth=0;
 };
 // VIDEO can reuse the last hand region when its hand quota is full.
 // Periodically check the whole scene for another player/hand.
 struct HandScan {
  int64_t full=-1,last=-1;
  bool single=false;
+ int input=640;
+ // Downsample only large, established hands. Dimensions remain 16:9
+ // and all landmarks stay in original normalised camera coordinates.
+ int width(int64_t ms)const{return local(ms)?input:640;}
+ void sizeFor(const Observation& o){
+  input=640;
+  if(o.count!=1)return;
+  float l=1,r=0,t=1,b=0;
+  for(auto p:o.hands[0].p){
+   l=std::min(l,p.x);r=std::max(r,p.x);
+   t=std::min(t,p.y);b=std::max(b,p.y);
+  }
+  if(l<.025f||r>.975f||t<.025f||b>.975f)return;
+  float span=std::max((r-l)*o.aspect,b-t);
+  // Keep roughly the landmark network's input extent on the long axis.
+  input=span>=.78f?448:span>=.65f?512:640;
+ }
  bool local(int64_t ms)const{return single&&ms>last&&ms-last<=180&&ms-full<600;}
  void observe(const Observation& o){
   last=o.ms;
   if(!o.singleGraph)full=o.ms;
-  single=o.count==1;
+  single=o.count==1;sizeFor(o);
  }
 };
 class Tracker {
@@ -57,7 +75,7 @@ class Tracker {
  std::vector<char> model;
  std::vector<BYTE> rgb;
  std::vector<int> column;
- int inputWidth=0;
+ int inputWidth=0,outputWidth=0;
  template<class T> void bind(T& fn,const char* name){
   fn=reinterpret_cast<T>(GetProcAddress(lib,name));
   if(!fn)throw std::runtime_error(name);
@@ -88,17 +106,25 @@ public:
   Options options{{model.data(),unsigned(model.size()),nullptr,0},2,maxHands,.48f,.46f,.46f,nullptr};
   char* err=nullptr;int status=create(&options,&task,&err);check(status,err);
  }
- Observation infer(const std::vector<BYTE>& bgra,int width,int height,int64_t ms){
+ Observation infer(const std::vector<BYTE>& bgra,int width,int height,int64_t ms,int limit=704){
   // RGB, top row first. Normalized image z uses the same units as x.
-  int w=std::min(704,width)&~3,h=height*w/width;
+  int w=std::min(limit,width)&~3,h=height*w/width;
   // The resize grid is identical for all frames at this resolution.
-  if(inputWidth!=width){
+  if(inputWidth!=width||outputWidth!=w){
+   outputWidth=w;
    inputWidth=width;column.resize(w);
    for(int x=0;x<w;++x)column[x]=4*(x*width/w);
   }
   rgb.resize(w*h*3);
   for(int y=0;y<h;y++){
    auto row=bgra.data()+4*width*(y*height/h);
+   if(w==width){
+    auto dst=rgb.data()+3*y*w;
+    for(int x=0;x<w;x++,row+=4,dst+=3){
+     dst[0]=row[2];dst[1]=row[1];dst[2]=row[0];
+    }
+    continue;
+   }
    for(int x=0;x<w;x++){
     auto p=row+column[x];auto dst=&rgb[3*(y*w+x)];
     dst[0]=p[2];dst[1]=p[1];dst[2]=p[0];
@@ -108,7 +134,7 @@ public:
   int status=image(1,w,h,rgb.data(),int(rgb.size()),&frame,&err);check(status,err);
   Result r{};err=nullptr;status=detect(task,frame,nullptr,ms,&r,&err);
   drop(frame);check(status,err);
-  Observation out;out.ms=ms;out.aspect=float(width)/height;
+  Observation out;out.inferenceWidth=w;out.ms=ms;out.aspect=float(width)/height;
   for(unsigned i=0;i<std::min(2u,r.points.size);i++){
    auto& pts=r.points.data[i];if(pts.size!=21)continue;
    Hand hand;bool valid=true;

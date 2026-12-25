@@ -1,5 +1,6 @@
 #pragma once
 #include <mfapi.h>
+#include "DeskNV12.h"
 #include <mfidl.h>
 #include <mfreadwrite.h>
 #include <wrl/client.h>
@@ -283,19 +284,7 @@ struct Camera {
      if(len!=packed.size()){buf->Unlock();throw runtime_error("NV12 stride");}
      memcpy(packed.data(),data,len);buf->Unlock();
     }
-    // One UV pair per 2x2 luma block. Average before downsampling.
-    auto channel=[](int n){return BYTE(std::clamp((n+128)>>8,0,255));};
-    auto* dst=rgb.data();
-    auto* uv=packed.data()+4*width*height;
-    for(UINT j=0;j<height;j++){
-     auto* row=packed.data()+4*width*j;
-     for(UINT i=0;i<width;i++,row+=2,uv+=2){
-      int l=298*((row[0]+row[1]+row[2*width]+row[2*width+1]+2)/4-16);
-      int u=uv[0]-128,v=uv[1]-128;
-      *dst++=channel(l+516*u);*dst++=channel(l-100*u-208*v);
-      *dst++=channel(l+409*v);*dst++=255;
-     }
-    }
+    desk::convertDeskNV12(packed.data(),rgb.data());
    }else if(yuy){
     DWORD len=0;check(buf->Lock(&data,nullptr,&len));
     if(len<width*height*2||len%height){buf->Unlock();throw runtime_error("YUY2 stride");}
