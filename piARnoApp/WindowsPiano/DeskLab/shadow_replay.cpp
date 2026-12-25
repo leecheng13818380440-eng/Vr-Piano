@@ -2,9 +2,24 @@
 #include <iostream>
 #include <sstream>
 #include <vector>
+#include <map>
 using namespace std;
 struct Stage {
-    vector<long long> ref,proxy,full;
+    vector<long long> ref,proxy,full,v2;
+    map<long long,int> selected;
+    void offsets(const vector<long long>& hits)const{
+        size_t n=0;
+        vector<long long> delay;
+        for(auto t:ref){
+            while(n<hits.size()&&hits[n]<t-85)n++;
+            if(n<hits.size()&&hits[n]<=t+85)delay.push_back(hits[n++]-t);
+        }
+        sort(delay.begin(),delay.end());
+        size_t m=delay.size();
+        if(m)cout<<" delta_ms "<<(delay[(m-1)/2]+delay[m/2])*.5;
+        cout<<" notes";
+        for(auto t:hits)cout<<" "<<selected.at(t);
+    }
     int frames=0,net=0;
     int pairs(const vector<long long>& hits)const{
         size_t n=0;int count=0;
@@ -18,7 +33,11 @@ struct Stage {
 int main(int argc,char** argv){
     tapmodel::Shadow s;
     if(argc<3||!s.load(argv[1]))return 2;
-    for(int i=2;i<argc;i++){
+    tapmodel::Shadow candidate;
+    bool compare=argc>3&&string(argv[2])=="--v2";
+    if(compare&&(argc<5||!candidate.load(argv[3])||candidate.tag!="multiview-v2-001"))return 8;
+    for(int i=compare?4:2;i<argc;i++){
+        candidate.reset();
         ifstream file(argv[i]);
         if(!file)return 3;
         cout<<argv[i]<<" "<<s.tag<<endl;
@@ -69,7 +88,13 @@ int main(int argc,char** argv){
                 s.step(t,slot,reach);
                 if(abs(s.full.score-f)>1e-5f||abs(s.proxy.score-p)>1e-5f||
                    int(s.full.edge)!=e||int(s.proxy.edge)!=q||s.full.count!=count)return 7;
+                a.selected[t]=key;
                 if(key>=0&&s.full.edge)a.full.push_back(t);
+                if(compare){
+                    if(count==1)candidate.reset();
+                    candidate.step(t,slot,reach);
+                    if(key>=0&&candidate.full.edge)a.v2.push_back(t);
+                }
                 a.net++;
             }else if(!exact&&(name=="LIFT"||name=="PROBE")){
                 float y;
@@ -85,6 +110,8 @@ int main(int argc,char** argv){
             cout<<j<<" frames "<<a.frames<<" rule "<<a.ref.size()<<" proxy "<<a.proxy.size()
                 <<" paired "<<a.pairs(a.proxy);
             if(exact)cout<<" verified "<<a.net<<" full "<<a.full.size()<<" paired "<<a.pairs(a.full);
+            if(exact&&compare)cout<<" V2 "<<a.v2.size()<<" paired "<<a.pairs(a.v2);
+            if(exact&&compare){cout<<" V1";a.offsets(a.full);cout<<" V2";a.offsets(a.v2);}
             cout<<endl;
         }
     }
