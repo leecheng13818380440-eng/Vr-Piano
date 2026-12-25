@@ -6,14 +6,6 @@
  FrontStereo stereo;
  FrontPair frontPair;
  int stereoUsedFrames=0,stereoFallbackFrames=0;
- PinchClick pinchClick;
- void updatePinchClick(int64_t ms){
-  if(!pointing()||!surface.ready||engine.visible!=1){if(pinchClick.down)triggerOutput(-1,"PINCH_RELEASE_LOST");pinchClick.reset();return;}
-  if(!pinchClick.update(engine.palms[indexSlot(engine)]))return;
-  if(pinchClick.down){if(pointer.key>=0)triggerOutput(engine.base+pointer.key,"PINCH_CLICK");}
-  else triggerOutput(-1,"PINCH_RELEASE");
-  if(trace.is_open())trace<<"PINCH "<<ms<<' '<<pinchClick.distance<<' '<<pinchClick.down<<' '<<pointer.key<<'\n';
- }
  FrontTrack::Features posModel{4.958,-4.894,-3.567,-8.276,-1.291,-1.156};
  void trackCursor(Engine& e,bool aux){
   if(!front)return;

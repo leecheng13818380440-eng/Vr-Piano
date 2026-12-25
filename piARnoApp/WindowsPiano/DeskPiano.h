@@ -10,7 +10,6 @@
 #include "FrontMotion.h"
 #include "AirAim.h"
 #include "StablePointer.h"
-#include "PinchClick.h"
 #include "VisionProbe.h"
 #include <deque>
 #include <string_view>
@@ -616,7 +615,7 @@ struct Mode {
   if(guide.running())guide.suspend();
   finishTrigger("CANCEL",clockUs());
   palmOrder={};aim.reset();stablePointer={};sidePose={};freePointer={};aimNote=-1;aimSettings();
-   motion={};boneMotion={};pointer={};originalPointer={};bonePointer={};frontPair={};tracks[0]={};tracks[1]={};stereo={};stereoUsedFrames=0;stereoFallbackFrames=0;pinchClick={};cursors[0]={};cursors[1]={};
+   motion={};boneMotion={};pointer={};originalPointer={};bonePointer={};frontPair={};tracks[0]={};tracks[1]={};stereo={};stereoUsedFrames=0;stereoFallbackFrames=0;cursors[0]={};cursors[1]={};
   shadow.reset();surface.flush();timing={};handFrame={};selection.reset();jumpPrev=-1;jumpPrevMs=-1;jumpUntil=-1;lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
@@ -969,7 +968,7 @@ struct Mode {
    jumpPrev=raw;jumpPrevMs=engine.now;
   }
    bool pointerMode=pointing()&&surface.ready;
-   if(pointerMode && (!guide.running() || guide.stage!=DeskGuide::Sweep))updatePinchClick(engine.now);
+   if(pointerMode && (!guide.running() || guide.stage!=DeskGuide::Sweep))updateTap(slot,raw,selected,reason);
    else updateTap(slot,raw,selected,reason);
  }
  void dispatchFrame(int64_t t){
