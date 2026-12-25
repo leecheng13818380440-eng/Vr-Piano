@@ -12,6 +12,7 @@
 #pragma comment(lib,"mfuuid")
 using Microsoft::WRL::ComPtr;
 #include "CameraTuning.h"
+#include "CameraTiming.h"
 struct Camera {
  CameraTuning tuning;
  using Grid=array<float,44*21*2>;
@@ -64,6 +65,12 @@ struct Camera {
  wstring deviceName,deviceId,excludeId,preferredName;
  int64_t frameTime=0;
  atomic<int> captureFps{0};
+ // A synchronized stereo module is one device whose frame holds both views.
+ // The right half is published here with the same time as the left half.
+ Camera* twin=nullptr;
+ atomic<bool> stereo{false};
+ // Deliver native 720p from an ordinary webcam instead of the 2x2 average.
+ bool nativeHD=false;
  // Auto-reset notification. No backlog when inference is slower than video.
  HANDLE frameReady=CreateEventW(nullptr,FALSE,FALSE,nullptr);
  // Derive a neutral point from the white fronts, never from the entire room.
@@ -166,7 +173,18 @@ struct Camera {
   if(ok)grid=coords;
   return ok;
  }
+  // Right view of a stereo module, called on the capture thread of the left.
+  void receive(vector<unsigned char>& image,UINT width,UINT height,int64_t time,int fps){
+   {
+    lock_guard<mutex> guard(lock);
+    w=width;h=height;pixels.swap(image);dirty=true;frameTime=time;
+   }
+   captureFps=fps;state=2;
+   if(frameReady)SetEvent(frameReady);
+  }
   void stream(bool highRate,bool preferHD=false){
+  // Never leave the partner view looking alive after this device stops.
+  struct Unpair{Camera* c;~Unpair(){if(c->stereo.exchange(false)&&c->twin)c->twin->state=0;}} unpair{this};
   auto check=[](HRESULT hr){if(FAILED(hr))throw runtime_error("camera");};
   ComPtr<IMFAttributes> attrs;
   check(MFCreateAttributes(&attrs,2));
@@ -209,12 +227,13 @@ struct Camera {
   ComPtr<IMFMediaType> fmt;check(MFCreateMediaType(&fmt));fmt->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video);
   fmt->SetGUID(MF_MT_SUBTYPE,MFVideoFormat_RGB32);
   HRESULT result=E_FAIL;
-  bool yuy=false,nv=false;
+  bool yuy=false,nv=false,wide=false,full=false;
   if(raw){
    // Prefer native 30+ Hz YUY2. Asking the RGB converter for 30 Hz can
    // silently select a webcam's slow 720p mode even when VGA is faster.
    ComPtr<IMFMediaType> best,fastType;
-   int score=-1;
+   ComPtr<IMFMediaType> pairType,hdType;
+   int score=-1,pairScore=-1,hdScore=-1;
    for(DWORD i=0;i<256;i++){
     ComPtr<IMFMediaType> native;
     if(FAILED(rd->GetNativeMediaType(video,i,&native)))break;
@@ -222,6 +241,15 @@ struct Camera {
     UINT32 x=0,y=0,num=0,den=1;
     MFGetAttributeSize(native.Get(),MF_MT_FRAME_SIZE,&x,&y);
     MFGetAttributeRatio(native.Get(),MF_MT_FRAME_RATE,&num,&den);
+    bool compressed=subtype==MFVideoFormat_MJPG;
+    if(highRate&&twin&&den){
+     int rank=desk::stereoRank(x,y,num/double(den),compressed);
+     if(rank>pairScore){pairScore=rank;pairType=native;}
+    }
+    if(highRate&&nativeHD&&den&&x==1280&&y==720&&num>=29*den){
+     int rank=10*min(60,int(num/den))-(compressed?1:0);
+     if(rank>hdScore){hdScore=rank;hdType=native;}
+    }
     if(highRate&&subtype==MFVideoFormat_NV12&&x==1280&&y==720&&den&&num/double(den)>=59&&num/double(den)<=61)fastType=native;
      if(subtype!=MFVideoFormat_YUY2||x<640||x>1280||x%2||y<360||y>720||!den||num<29*den)continue;
      if(preferHD&&!(x==1280&&y==720))continue;
@@ -229,10 +257,21 @@ struct Camera {
        10000*min(60,int(num/den))-abs(int(x)-640)-abs(int(y)-360);
     if(rank>score){score=rank;best=native;}
    }
-   if(fastType)nv=SUCCEEDED(result=rd->SetCurrentMediaType(video,nullptr,fastType.Get()));
-   if(!nv&&best)yuy=SUCCEEDED(result=rd->SetCurrentMediaType(video,nullptr,best.Get()));
+   // Pin the device mode, then let Media Foundation decode it to RGB32.
+   auto decoded=[&](IMFMediaType* native){
+    ComPtr<IMFSourceReaderEx> ex;DWORD changed=0;
+    if(!native||FAILED(rd.As(&ex))||FAILED(ex->SetNativeMediaType(video,native,&changed)))return false;
+    UINT32 x=0,y=0;MFGetAttributeSize(native,MF_MT_FRAME_SIZE,&x,&y);
+    MFSetAttributeSize(fmt.Get(),MF_MT_FRAME_SIZE,x,y);
+    return SUCCEEDED(result=rd->SetCurrentMediaType(video,nullptr,fmt.Get()));
+   };
+   wide=decoded(pairType.Get());
+   if(!wide)full=decoded(hdType.Get());
+   if(wide||full){}
+   else if(fastType)nv=SUCCEEDED(result=rd->SetCurrentMediaType(video,nullptr,fastType.Get()));
+   if(!wide&&!full&&!nv&&best)yuy=SUCCEEDED(result=rd->SetCurrentMediaType(video,nullptr,best.Get()));
   }
-  if(raw&&!yuy&&!nv){
+  if(raw&&!yuy&&!nv&&!wide&&!full){
    MFSetAttributeRatio(fmt.Get(),MF_MT_FRAME_RATE,30,1);
     auto sizes=preferHD?std::array<SIZE,4>{SIZE{1280,720},SIZE{640,360},SIZE{640,480},SIZE{0,0}}:
       std::array<SIZE,4>{SIZE{640,360},SIZE{640,480},SIZE{1280,720},SIZE{0,0}};
@@ -255,7 +294,9 @@ struct Camera {
    packed.resize(width*height*3/2);width/=2;height/=2;
   }
   ULONGLONG meterStart=0;int delivered=0;
-  vector<unsigned char> rgb(width*height*4),gray(640*360);
+  if(wide&&!desk::sideBySide(width,height))throw runtime_error("stereo size");
+  vector<unsigned char> rgb(width*height*4),gray(640*360),left,right;
+  desk::SampleClock clock;
   KeyImage correction;
   int frames=0;Grid previous{};bool pending=false;
   ComPtr<IAMCameraControl> exposure;
@@ -267,6 +308,12 @@ struct Camera {
    tuning.init(balance.Get(),1,VideoProcAmp_WhiteBalance);
    tuning.load(root,deviceName);
   }
+  if(wide){
+   // Distinct identities keep a saved calibration bound to this module.
+   lock_guard<mutex> guard(twin->lock);
+   twin->deviceName=deviceName;twin->deviceId=deviceId+L"#right";twin->deviceIndex=deviceIndex;
+   twin->frameTime=0;stereo=true;
+  }
   while(!stop){
    if(raw){
     auto now=GetTickCount64();bool poll=now>=refreshAt;
@@ -275,9 +322,13 @@ struct Camera {
     tuning.update(balance.Get(),1,VideoProcAmp_WhiteBalance,poll);
    }
    DWORD flags=0;ComPtr<IMFSample> sample;
-   check(rd->ReadSample(video,0,nullptr,&flags,nullptr,&sample));
+   LONGLONG sampleTime=-1;
+   check(rd->ReadSample(video,0,nullptr,&flags,&sampleTime,&sample));
    if(flags&(MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_ENDOFSTREAM|MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED))throw runtime_error("stream");
    if(!sample)continue;
+   // Stamp before conversion, on the camera's own sampling cadence.
+   const int64_t sampled=raw?clock.map(sampleTime,chrono::duration_cast<chrono::milliseconds>(
+     chrono::steady_clock::now().time_since_epoch()).count()):0;
    ComPtr<IMFMediaBuffer> buf;check(sample->ConvertToContiguousBuffer(&buf));
    ComPtr<IMF2DBuffer> flat;BYTE* data;LONG pitch;
    if(nv){
@@ -317,6 +368,8 @@ struct Camera {
     for(UINT j=0;j<height;j++)memcpy(rgb.data()+j*width*4,data+(stride<0?height-1-j:j)*width*4,width*4);
     buf->Unlock();
    }
+   // Decoders may leave the unused fourth byte at zero, which previews as clear.
+   if(wide||full)for(size_t i=3;i<rgb.size();i+=4)rgb[i]=255;
    bool acquired=false;
    if(state==1)state=2;
    if(!raw&&state==2&&++frames%12==0){
@@ -333,9 +386,14 @@ struct Camera {
    }
    if(acquired||state==3)correction.process(rgb,width,height,grid);
    {
-    lock_guard<mutex> guard(lock);w=width;h=height;pixels.swap(rgb);dirty=true;
-    if(raw)frameTime=chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now().time_since_epoch()).count();
+    if(wide){
+     left.resize(rgb.size()/2);right.resize(rgb.size()/2);
+     desk::splitStereo(rgb.data(),width,height,left.data(),right.data());
+    }
+    lock_guard<mutex> guard(lock);w=wide?width/2:width;h=height;pixels.swap(wide?left:rgb);dirty=true;
+    if(raw)frameTime=sampled;
    }
+   if(wide)twin->receive(right,width/2,height,sampled,captureFps);
    if(raw){
     if(frameReady)SetEvent(frameReady);
     auto now=GetTickCount64();

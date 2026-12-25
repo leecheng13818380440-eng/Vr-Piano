@@ -125,6 +125,13 @@ public:
     }
     continue;
    }
+   if(width==2*w&&height>=2*h){
+    // Average each block. Skipping pixels makes thin fingertips shimmer.
+    auto below=row+4*width;auto dst=rgb.data()+3*y*w;
+    for(int x=0;x<w;x++,row+=8,below+=8,dst+=3)for(int c=0;c<3;c++)
+     dst[c]=BYTE((row[2-c]+row[6-c]+below[2-c]+below[6-c]+2)>>2);
+    continue;
+   }
    for(int x=0;x<w;x++){
     auto p=row+column[x];auto dst=&rgb[3*(y*w+x)];
     dst[0]=p[2];dst[1]=p[1];dst[2]=p[0];

@@ -6,6 +6,42 @@
  FrontStereo stereo;
  FrontPair frontPair;
  int stereoUsedFrames=0,stereoFallbackFrames=0;
+ // Metric stereo. By default it is measured and logged next to the current
+ // pointer. --desk-metric lets it choose keys and veto raised fingertips.
+ DeskMetric metric;
+ bool metricLive=false,nativeHD=false;
+ double metricFov=67.2; // horizontal degrees, OBSBOT Meet 2
+ static constexpr double raisedLimit=1.2; // key widths, not yet field tested
+ EuroCursor deskEuro;
+ MotionPointer deskPointer;
+ bool metricOn()const{return metricLive&&pointing()&&surface.ready&&metric.valid;}
+ void metricSettings(){
+  double fov;
+  if(ifstream(root/"DeskHands"/"stereo-fov.txt")>>fov&&fov>20&&fov<150)metricFov=fov;
+ }
+ void measure(bool aux,int64_t ms,Plane::XY tip){
+  if(!surface.ready||editing)return;
+  auto aspect=[](const Camera& c){return double(c.w)/max(1,int(c.h));};
+  bool before=metric.tried;
+  auto old=metric.planes[0];
+  metric.configure(surface.a,surface.b,aspect(camera),aspect(second),metricFov);
+  if(trace.is_open()&&(!before||DeskSurface::distance(old.p[0],metric.planes[0].p[0])>0)){
+   trace<<"METRICCAL "<<ms<<' '<<metric.valid<<' '<<metricLive<<' '<<metricFov<<' '<<metric.depth<<' '<<metric.baseline;
+   for(auto& c:metric.cam)trace<<' '<<c.x<<' '<<c.y<<' '<<c.height<<' '<<c.depth<<' '<<c.skew;
+   trace<<'\n';
+  }
+  if(metric.push(aux,ms,tip)&&trace.is_open())
+   trace<<"METRIC "<<metric.at<<' '<<metric.height<<' '<<metric.residual<<'\n';
+ }
+ // Map the calibrated desk area to the coordinates MotionPointer expects,
+ // so its smoothing and seam handling stay identical for both sources.
+ bool deskInput(int64_t ms,Plane::XY& out)const{
+  if(!surface.ready||!metric.valid)return false;
+  auto k=metric.keyboard(deskEuro.pos,ms);
+  double v=surface.a.playerAbove?1-k.y:k.y;
+  out={.10+k.x/17.5,.34+.50*(1-v)};
+  return k.x>-.6&&k.x<14.6&&v>-.35&&v<1.35;
+ }
  FrontTrack::Features posModel{4.958,-4.894,-3.567,-8.276,-1.291,-1.156};
  void trackCursor(Engine& e,bool aux){
   if(!front)return;
@@ -41,6 +77,8 @@
   if(trace.is_open())trace<<"TIP "<<e.now<<' '<<aux<<' '<<track.raw.x<<' '<<track.raw.y<<' '<<track.quality<<' '<<track.accepted<<' '<<track.outlier<<' '<<track.tip.x<<' '<<track.tip.y<<'\n';
   if(!track.accepted||track.outlier){track.accepted=false;c.suspect=true;return;}
   if(!editing){f.x=float(track.tip.x);f.y=float(track.tip.y);}
+  if(!aux)deskEuro.update(e.now,track.tip);
+  measure(aux,e.now,track.tip);
   Plane::XY tipXY{f.x,f.y};
   if(!aux&&pointing())tipXY=stablePointer.update(e.now,tipXY,palm.joints);
   if(!aux&&pointing()){
@@ -117,7 +155,9 @@
  string cameraPair()const{
   string key="v1";
   for(const Camera* c:std::array<const Camera*,2>{&::camera,&second}){
-   key+="_"+to_string(c->w)+"x"+to_string(c->h);
+   // Corners are normalized, so native 720p and its 2x2 average share them.
+   int scale=c->w==1280&&c->h==720?2:1;
+   key+="_"+to_string(c->w/scale)+"x"+to_string(c->h/scale);
    for(auto ch:(camera.deviceName==second.deviceName&&!c->deviceId.empty()?c->deviceId:c->deviceName))key+="."+to_string(unsigned(ch));
   }
   return key;
@@ -170,6 +210,7 @@
  }
  bool airborne(int64_t t)const{
   if(!cameraTap()||editing||sim.held||!pairedDevices())return false;
+  if(metricOn()&&metric.fresh(engine.now))return metric.raised(engine.now,raisedLimit);
   if(front&&stereo.at>=0&&t-stereo.at<100&&tracks[0].accepted&&tracks[1].accepted
      &&stereo.at>=tracks[0].stamp&&surface.ready)
    return stereo.z>.85||surface.above(t);

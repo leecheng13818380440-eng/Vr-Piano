@@ -1666,6 +1666,8 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   }
   desk::mode.front=wcsstr(cmd,L"--desk-front")!=nullptr;
   if(desk::mode.front)desk::mode.playerView=false;
+  desk::mode.metricLive=wcsstr(cmd,L"--desk-metric")!=nullptr;
+  desk::mode.nativeHD=wcsstr(cmd,L"--desk-hd")!=nullptr;
   if(wcsstr(cmd,L"--desk-trace"))desk::mode.startTrace();
   if(wcsstr(cmd,L"--desk"))desk::mode.enter();
   if(desk::mode.port.enabled)SetWindowTextW(host,desk::mode.front?L"piARno · 前置双摄桌面琴":desk::mode.sim.enabled?L"piARno · 虚拟手套模拟器":L"piARno · 右手食指手套联调");

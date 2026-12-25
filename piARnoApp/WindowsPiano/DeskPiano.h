@@ -10,6 +10,7 @@
 #include "FrontMotion.h"
 #include "AirAim.h"
 #include "StablePointer.h"
+#include "DeskMetric.h"
 #include "VisionProbe.h"
 #include <deque>
 #include <string_view>
@@ -81,11 +82,13 @@ struct Live {
      }
      auto begin=clockMs();
      Observation data;
+     // Average native 720p down unless full resolution was requested.
+     int limit=w>640?(camera.nativeHD?1280:640):0;
      if(focus&&available&&scan.local(stamp)){
-      try{data=local.infer(frame,w,h,stamp,scan.width(stamp));data.singleGraph=true;}
+      try{data=local.infer(frame,w,h,stamp,limit?limit:scan.width(stamp));data.singleGraph=true;}
       catch(const exception& e){available=false;info<<"full fallback "<<e.what()<<endl;}
      }
-     if(!data.singleGraph)data=tracker.infer(frame,w,h,stamp);
+     if(!data.singleGraph)data=tracker.infer(frame,w,h,stamp,limit?limit:704);
      scan.observe(data);
      int64_t t=clockMs();
      // Smooth the budget so an occasional full scan does not stall the other camera.
@@ -447,7 +450,7 @@ struct Mode {
  bool dual=false,reverse=false,started=false;
  int64_t retrySide=0,nextRate=0;
  void stopSide(){
-  restorePending=true;surface={};savedSurface={};
+  restorePending=true;surface={};savedSurface={};metric={};
   frontPair={};sideReturn.reset();side.end();second.shutdown();started=false;retrySide=0;
  }
  void observeSideTap(int64_t ms){
@@ -474,7 +477,9 @@ struct Mode {
    if(take.busy())take.cancel(L"副摄断开，请重录");
   }
   if(!started&&camera.state==2&&clockMs()>=retrySide){
-   started=true;second.start(true,-1,camera.deviceId,L"",front,true);
+   started=true;
+   // One synchronized module already delivers the second view.
+   if(!camera.stereo)second.start(true,-1,camera.deviceId,L"",front,true);
   }
   if(second.state==2&&!side.worker.joinable())side.start(second,&live);
   deque<Observation> frames;
@@ -546,6 +551,8 @@ struct Mode {
   trace<<"# SIDEPOSE frame_ms slot y z return_ms\n# CONTACT frame_ms key secondary_ms paired return_speed\n";
   traceEnd=clockMs()+600000;
   trace<<"# INDEX frame_ms hands slot single_follow state\n";
+  trace<<"# METRICCAL ms valid live fov depth baseline camera[2](x y height depth skew)\n# METRIC pair_ms height residual\n"
+       <<"# DESKKEY frame_ms live used_key desk_key white_key_x depth height\n";
   if(pointing())trace<<"# POINTER frame_ms white_key_x depth key held\n";
   trace<<"# KEY frame_ms raw selected candidate held\n";
   trace<<"# F frame_ms age_ms visible ready sensitivity fusion exposure wb autoExp autoWB audioError fixed queueEmptyTotal\n"
@@ -616,6 +623,7 @@ struct Mode {
   finishTrigger("CANCEL",clockUs());
   palmOrder={};aim.reset();stablePointer={};sidePose={};freePointer={};aimNote=-1;aimSettings();
    motion={};boneMotion={};pointer={};originalPointer={};bonePointer={};frontPair={};tracks[0]={};tracks[1]={};stereo={};stereoUsedFrames=0;stereoFallbackFrames=0;cursors[0]={};cursors[1]={};
+  metric.clear();deskEuro={};deskPointer={};
   shadow.reset();surface.flush();timing={};handFrame={};selection.reset();jumpPrev=-1;jumpPrevMs=-1;jumpUntil=-1;lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
@@ -631,7 +639,9 @@ struct Mode {
  void calibrate(){clear();engine.reset();witness.reset();witness.auxiliary=true;witness.fixed=true;witness.sensitivity=2;pausedInput=false;}
  void startCamera(){
   if(!trace.is_open())shadow.load(root/"DeskHands"/"tapnet-v1.txt");
-  calibrate();stopSide();live.end();camera.start(true,index,L"",sim.enabled?L"obsbot":L"",front);live.start();
+  calibrate();stopSide();live.end();camera.shutdown();metricSettings();
+  camera.twin=front?&second:nullptr;camera.nativeHD=second.nativeHD=front&&nativeHD;
+  camera.start(true,index,L"",sim.enabled?L"obsbot":L"",front);live.start();
  }
  void enter(){
   if(active)return;
@@ -649,7 +659,7 @@ struct Mode {
   guide={};
   editing=false;corner=-1;profile.clear();port.close();port.enabled=false;sim.enabled=false;
   take.cancel(L"");take.enabled=false;
-  clear();mic.close();stopSide();live.end();camera.shutdown();monitor.end();active=false;
+  clear();mic.close();stopSide();live.end();camera.shutdown();camera.twin=nullptr;camera.nativeHD=false;monitor.end();active=false;
   engine.fixed=engine.requireSound=false;
   studio::buttons.clear();studio::hovered=0;
   if(restore){
@@ -909,15 +919,22 @@ struct Mode {
    else port.gate.silence();
   }
   if(pointing()){
-   if(changed||engine.visible!=1){aim.reset();stablePointer={};freePointer={};pointer={};originalPointer={};bonePointer={};}
+   if(changed||engine.visible!=1){aim.reset();stablePointer={};freePointer={};pointer={};originalPointer={};bonePointer={};deskPointer={};}
     if(engine.visible==1&&tracks[0].accepted&&cursors[0].stamp==engine.now){
     auto ms=engine.now;
     originalPointer.update(ms,cursors[0].pos,pointerReverse,sim.held);
-      Plane::XY pointerInput=motion.euro.pos;
-    if(!motion.blocked){
-      pointer.follow(ms,pointerInput,pointerReverse,sim.held);
-     freePointer.follow(ms,motion.euro.pos,pointerReverse,false);
+    Plane::XY pointerInput=motion.euro.pos,deskXY;
+    bool inside=deskInput(ms,deskXY),byDesk=metricOn();
+    if(byDesk)pointerInput=deskXY;
+    // Outside the calibrated area there is no key, not the nearest edge key.
+    if(!motion.blocked&&(!byDesk||inside)){
+     pointer.follow(ms,pointerInput,pointerReverse,sim.held);
+     freePointer.follow(ms,pointerInput,pointerReverse,false);
     }
+    if(!motion.blocked&&inside)deskPointer.follow(ms,deskXY,pointerReverse,sim.held);
+    if(trace.is_open()&&surface.ready&&metric.valid)trace<<"DESKKEY "<<ms<<' '<<byDesk<<' '<<pointer.key<<' '
+      <<(deskPointer.stamp==ms?deskPointer.key:-1)<<' '<<deskPointer.pos.x<<' '<<deskPointer.pos.y<<' '
+      <<(metric.fresh(ms)?metric.height:-9.)<<'\n';
     if(!boneMotion.blocked)bonePointer.follow(ms,boneMotion.euro.pos,pointerReverse,sim.held);
     if(trace.is_open())trace<<"MOTION "<<ms<<' '<<originalPointer.key<<' '<<pointer.key<<' '<<bonePointer.key
        <<' '<<motion.euro.pos.x<<' '<<motion.euro.pos.y<<' '<<boneMotion.bone.held<<' '<<boneMotion.blocked<<'\n';
@@ -944,7 +961,8 @@ struct Mode {
    auto pose=raw>=0&&handFrame.count==1&&handFrame.ms==engine.now?
     AirAim::Pose::read(engine.now,handFrame.hands[0],tracks[0].quality):AirAim::Pose{};
    aim.step(pose,sidePose,pointer.pos.x,pointer.pos.y,raw,sim.held);
-   aimNote=aim.choose(raw,aimMask);
+   // The seam latch reasons in image-mapped units. Desk units do not need it.
+   aimNote=metricOn()?raw:aim.choose(raw,aimMask);
    if(trace.is_open()&&raw>=0){
     auto full=aim.choose(raw,AirAim::All);
     trace<<"AIM "<<engine.now<<' '<<raw<<' '<<full<<' '<<aim.paired<<' '<<aim.predicted<<' '<<aim.movement;
