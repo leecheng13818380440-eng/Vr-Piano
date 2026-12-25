@@ -18,8 +18,8 @@
    int key=visionKey(clockMs());
    text(798,198,front&&!pointing()&&!frontLocated?L"正在寻找两路画面中的桌沿":pointing()&&!sim.held?L"移动蓝点，敲桌弹奏":tapHint(),23,green,0,580);
    wstring pointerHint=front&&!pointing()&&!frontLocated?L"请抬高镜头并向下倾斜，露出桌沿和完整桌面":
-    pointing()&&surface.ready?(L"三维 Z "+to_wstring(stereo.z)+
-      (liftClickHeld?L"  ·  抬指点击中":L"  ·  抬指点击待机")):
+    pointing()&&surface.ready?(L"三维鼠标 Z "+to_wstring(stereo.z)+
+      (pinchClick.down?L"  ·  捏合点击中":L"  ·  拇指食指捏合点击")):
     key<0?indexStatus(clockMs()):L"当前选键   "+wide(pitch(key))+L"     ·     只抬食指，手掌保持放松";
    text(798,237,pointerHint,16,studio::white,0,580);
    if(bottom>375){

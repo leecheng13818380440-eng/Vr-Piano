@@ -9,25 +9,35 @@
  double liftBaseZ=0;
  bool liftBaseReady=false,liftClickHeld=false;
  int liftClickKey=-1;
+ LiftGesture liftGesture;
+ PinchClick pinchClick;
+ void updatePinchClick(int64_t ms){
+  if(!pointing()||!surface.ready||engine.visible!=1){if(pinchClick.down)triggerOutput(-1,"PINCH_RELEASE_LOST");pinchClick.reset();return;}
+  if(!pinchClick.update(engine.palms[indexSlot(engine)]))return;
+  if(pinchClick.down){if(pointer.key>=0)triggerOutput(engine.base+pointer.key,"PINCH_CLICK");}
+  else triggerOutput(-1,"PINCH_RELEASE");
+  if(trace.is_open())trace<<"PINCH "<<ms<<' '<<pinchClick.distance<<' '<<pinchClick.down<<' '<<pointer.key<<'\n';
+ }
  void updateLiftClick(int64_t ms){
   if(!pointing()||!surface.ready){
    if(liftClickHeld){triggerOutput(-1,"LIFT_RELEASE_LOST");liftClickHeld=false;liftClickKey=-1;}
    liftBaseReady=false;return;
   }
-  if(stereo.at!=ms){
-   if(liftClickHeld){triggerOutput(-1,"LIFT_RELEASE_PAIR_LOST");liftClickHeld=false;liftClickKey=-1;}
-   return;
-  }
+  if(stereo.at!=ms)return;
+  auto target=pointer.key>=0?LiftGesture::Aim{engine.base+pointer.key,pointer.pos}:LiftGesture::Aim{};
+  auto sample=LiftGesture::Sample::from(engine.palms[indexSlot(engine)],double(camera.w)/max(1,int(camera.h)));
+  liftGesture.step(ms,sample,target);
+  if(guide.running()&&guide.stage==DeskGuide::Sweep)return;
   double z=stereo.z;
   if(!liftBaseReady){liftBaseZ=z;liftBaseReady=true;}
   double rise=z-liftBaseZ;
   // Learn only the low, resting band.  The upper band is a relative stereo
   // height, so the same gesture works at different desk positions.
   if(!liftClickHeld&&rise<.28)liftBaseZ=.96*liftBaseZ+.04*z;
-  if(!liftClickHeld&&rise>.70&&pointer.key>=0){
+  if(!liftClickHeld&&liftGesture.held&&pointer.key>=0){
    liftClickHeld=true;liftClickKey=engine.base+pointer.key;
    triggerOutput(liftClickKey,"LIFT_CLICK");
-  }else if(liftClickHeld&&rise<.25){
+  }else if(liftClickHeld&&!liftGesture.held){
    triggerOutput(-1,"LIFT_RELEASE");liftClickHeld=false;liftClickKey=-1;
   }
   if(trace.is_open())trace<<"LIFT3D "<<ms<<' '<<stereo.x<<' '<<stereo.y<<' '<<z<<' '
