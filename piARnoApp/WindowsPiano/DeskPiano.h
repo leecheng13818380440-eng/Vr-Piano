@@ -628,7 +628,7 @@ struct Mode {
   if(guide.visible()){
    if(id==TestRest&&guide.running()&&cameraTap()){clear();return;}
    if(id==TestStop&&guide.running()){endGuide();return;}
-   if(id==TestClose&&!guide.running()){guide={};if(front)startTrace();return;}
+   if(id==TestClose&&!guide.running()){guide={};clear();if(front)startTrace();return;}
    if(id!=Back&&!(id==Report&&!guide.running())&&!(id==Pause&&guide.running()))return;
   }
   if(id==TapMode&&sim.enabled&&!editing){

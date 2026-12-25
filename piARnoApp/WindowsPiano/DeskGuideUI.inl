@@ -49,7 +49,7 @@
    row(268,delay,green,16);
    if(bottom>385)row(299,cameraTap()?L"仅统计已识别的敲击    中断重做 "+n(g.cancelled)+L" 次":L"跟踪阶段按空格 "+n(g.unplanned)+L" 次      中断重做 "+n(g.cancelled)+L" 次",muted,14);
    row(bottom-42,front&&cameraTap()?L"主 / 副 "+n(frontFrames[0])+L" / "+n(frontFrames[1])+L" 帧 · 在 GEIST 训练中心复核配对片段":tracePath.filename().wstring(),muted,14);
-   button(TestClose,798,bottom,136,L"返回模拟器");
+   button(TestClose,798,bottom,220,L"结束并保存，返回琴键");
    button(Report,976,bottom,168,L"全部输入统计",true);
    button(TestStart,1218,bottom,162,L"重新测试",false,true);
    return;
