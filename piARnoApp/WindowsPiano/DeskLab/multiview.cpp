@@ -164,8 +164,11 @@ void compare(string group,const vector<Work>& data,const TapNet& v1,const TapNet
  cout<<"duration "<<group<<" "<<seconds<<endl;
  r.show(group,"Finger");a.show(group,"V1");b.show(group,"V2");
 }
+#include "CenterRun.h"
 int main(int argc,char** argv){
- if(argc!=3)return 2;
+ bool center=argc==7;
+ if(argc!=3&&!center)return 2;
+ unsigned seed=center?stoul(argv[4]):0;
  tapmodel::Shadow ref;
  if(!ref.load(argv[1])||ref.tag!="da078fd9e2bdfc56")return 3;
  TapNet v1,v2;static_cast<tapmodel::Kernel&>(v1)=ref.model;
@@ -183,9 +186,10 @@ int main(int argc,char** argv){
   else for(int j:{0,1})train.push_back(capture(id,n,2,j));
  }
  if(test[0].size()!=6||train.size()!=28||valid.size()!=1)return 4;
- for(int i=0;i<360;i++)train.push_back(deskCase(1000+i,i%6,2));
+ for(int i=0;i<360;i++)train.push_back(deskCase(center?int(10000+seed%1000000*400+i):1000+i,i%6,2));
  for(int i=0;i<60;i++)valid.push_back(deskCase(3000+i,i%6,2));
  for(int i=0;i<120;i++)(i%6<3?taps:hover).push_back(deskCase(5000+i,i%6,2));
+ if(center)return trainCenter(train,valid,test,taps,hover,v1,argv);
  cout<<"start fit"<<endl;
  v2.fit(train,2);
  vector<Scores> val;

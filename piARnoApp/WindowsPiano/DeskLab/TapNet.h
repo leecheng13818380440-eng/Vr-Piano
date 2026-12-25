@@ -1,14 +1,18 @@
 // Causal, shared across fingers. Only the supervised training path sees labels.
 #include "../TapKernel.h"
+#include <functional>
 struct TapNet : tapmodel::Kernel {
     static constexpr int epochs=12;
     struct Example { X x; float target; };
     vector<double> losses;
+    int limit=epochs;
+    unsigned seed=32971;
+    std::function<bool(int,size_t)> afterEpoch;
     void train(vector<Example>& rows,mt19937& rng){
         normal_distribution<float> init(0,.16f);
         for(auto& layer:weight)for(float& a:layer)a=init(rng);
         for(float& a:out)a=init(rng);
-        for(int epoch=0;epoch<epochs;epoch++){
+        for(int epoch=0;epoch<limit;epoch++){
             shuffle(rows.begin(),rows.end(),rng);
             double loss=0;
             float lr=.009f/(1+epoch*.36f);
@@ -24,6 +28,7 @@ struct TapNet : tapmodel::Kernel {
                 }
             }
             losses.push_back(loss/rows.size());
+            if(afterEpoch&&!afterEpoch(epoch+1,rows.size()))break;
         }
     }
     template<class Emit>
@@ -48,7 +53,7 @@ struct TapNet : tapmodel::Kernel {
     }
     void fit(const vector<Work>& all,int step){
         vector<Example> rows;
-        mt19937 rng(32971);
+        mt19937 rng(seed);
         int pos=0;
         for(auto& w:all)if(!w.held){
             array<vector<int>,10> times;
@@ -64,6 +69,7 @@ struct TapNet : tapmodel::Kernel {
         }
         if(!pos||pos==int(rows.size()))throw runtime_error("training labels");
         train(rows,rng);
+        if(afterEpoch)return;
         cout<<"N "<<pos<<" "<<rows.size()<<" "<<epochs;
         for(auto loss:losses)cout<<" "<<loss;
         cout.precision(9);

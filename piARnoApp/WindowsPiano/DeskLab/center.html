@@ -1,0 +1,62 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>piARno · AI 训练中心</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f6;color:#172f3b;font:14px/1.55 "Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}main{max-width:1320px;padding:0 4% 40px;margin:auto}header,.row,nav,.tools{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{padding:20px 0;border-bottom:1px solid #dce5e6}header b{font-size:23px;display:flex;gap:9px;align-items:center}header span{border-left:1px solid #cfdada;padding-left:18px}.end{margin-left:auto}small,.muted{color:#657a85;font-size:13px}h1,h2,p{margin:0}h1{font-size:26px}h2{font-size:17px}.row{margin:23px 0 16px}button,select{font:inherit;border:1px solid #dae3e6;border-radius:9px;background:white;padding:8px 12px;color:inherit;cursor:pointer}button:hover,select:hover{border-color:#009981}button:disabled{opacity:.55;cursor:default}#go{background:#007964;color:white;padding:9px 22px;font-weight:600;border:none}#go.stop{background:#aa5221}.grid{display:grid;grid-template-columns:1fr 2.1fr;gap:16px}section,aside{background:white;border-radius:16px;padding:21px 24px;border:1px solid #e0e7e9;min-width:0}aside{background:#10383d;color:white;border:none;display:flex;flex-direction:column;justify-content:space-between;gap:12px}aside small{color:#b2d5d3}#score{font-size:45px;line-height:1.2;letter-spacing:-1px;font-weight:600;color:#76f0ce}#chart{width:100%;display:block;height:191px;margin:8px 0}.tag{padding:5px 12px;border-radius:16px;background:#d9f3e9;color:#006f58;font-weight:600}.nums{display:flex;justify-content:space-between;border-top:1px solid #3a5b5e;padding-top:12px}.nums b{font-size:19px;display:block}#path{font-size:12px;color:#bde5e0;overflow-wrap:anywhere}progress{width:100%;accent-color:#00967d;height:6px}article{margin-top:16px}nav{gap:4px;background:#f1f4f6;border-radius:10px;padding:4px}nav button{font-size:13px;background:none;padding:5px 12px;border:0;color:#526b78}nav .on{background:white;color:#007c69;box-shadow:0 1px 4px #1331341a;font-weight:600}table{border-collapse:collapse;width:100%;white-space:nowrap;text-align:right}td,th{padding:10px 14px;border-bottom:1px solid #ebeff0}th{font-weight:500;font-size:13px;color:#627a84}td:first-child,th:first-child{text-align:left}tr.pick{color:#006951;background:#eaf9f4;font-weight:600}.pad{margin-top:14px;overflow:auto}.dot{color:#008a75}#alert{margin:12px 0 0;color:#a1551d}#history{max-width:290px}footer{margin-top:14px}details{margin-top:12px}summary{cursor:pointer}#status{font-size:13px}@media(max-width:880px){.grid{grid-template-columns:1fr}.end{margin-left:0}section,aside{padding:15px}main{padding:0 12px 25px}.tools{gap:6px}}
+</style>
+<main><header><b><svg width="34" height="35" stroke="#008772" stroke-width="4" stroke-linecap="round"><path d="M3 13v9 M10 7v21 M17 3v29 M24 8v19 M31 14v7"/></svg>piARno</b><span>AI 训练中心</span><small class="end" id="live">连接本机中</small></header>
+<div class="row"><h1>TapNet V2</h1><span id="status" class="tag">准备就绪</span>
+<div class="tools end"><select id="count" aria-label="训练批次"><option value="1">训练 1 组</option><option value="3">连续 3 组</option><option value="10">连续 10 组</option><option value="50">连续 50 组</option></select><select id="limit" aria-label="每组上限"><option value="100">每组最多 100 轮</option><option value="50">每组最多 50 轮</option><option value="12">每组最多 12 轮</option></select><button id="go" disabled>开始训练</button></div></div>
+<div class="grid"><aside><div><small>历史最佳 · 验证综合分</small><div id="score">—</div><div id="best"></div></div><div id="path"></div><div class="nums" id="stats"></div></aside>
+<section><div class="tools"><h2>训练曲线</h2><small class="dot" id="legend">● 验证综合分</small><select class="end" id="history" aria-label="训练记录"></select></div>
+<svg id="chart" viewBox="0 0 690 190" role="img" aria-label="验证综合分随训练轮次变化"></svg>
+<div class="tools"><span id="info"></span><small id="time" class="end"></small></div><progress id="progress" value="0" max="100"></progress></section></div>
+<article><section><div class="tools"><h2>独立测试</h2><nav class="end" id="tabs"><button data-key="desk" class="on">桌面敲击</button><button data-key="silent">悬空与滑动</button><button data-key="capture30">曲目 30 Hz</button><button data-key="stress15">压力 15 Hz</button></nav></div>
+<div class="pad" id="metrics"></div><div id="alert"></div><p class="muted" id="note"></p>
+<details><summary>查看每轮验证分数与训练损失</summary><div class="pad" id="epochs"></div></details></section></article>
+<footer class="muted">选优时，曲目和模拟桌面验证 F1 各占 50%。连续 8 轮无提升自动早停。只保存到本机训练库，不改变钢琴发声。<br>匹配时差取同一手指 ±85 ms 内的事件，负数表示提前。结果不含相机采集和音频播放耗时。</footer></main>
+<script>
+const $=id=>document.getElementById(id),pct=x=>x==null?'—':(100*x).toFixed(2)+'%',text=(k,v)=>$(k).textContent=v
+let state,tab='desk',choice='',busy=false
+function chart(d){
+ let a=d.epochs,b=$('chart')
+ if(!a.length){b.innerHTML='<text x="345" y="94" text-anchor="middle" fill="#68808b">等待首轮验证</text>';return}
+ let scores=a.map(x=>x[2]),lo=Math.min(...scores)-.002,hi=Math.max(...scores)+.002
+ let x=i=>58+590*i/Math.max(1,a.length-1),y=v=>151-128*(v-lo)/(hi-lo)
+ let points=scores.map((v,i)=>x(i)+','+y(v)).join(' '),i=d.top-1
+ let svg='<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#10ab90" stop-opacity=".18"/><stop offset="1" stop-color="#10ab90" stop-opacity=".01"/></linearGradient></defs>'
+ for(let n=0;n<=4;n++){let v=lo+(hi-lo)*n/4;svg+='<path stroke="#e1e9ec" d="M58 '+y(v)+'h590"/><text x="0" y="'+(y(v)+4)+'" fill="#5b747f" font-size="12">'+pct(v)+'</text>'}
+ svg+='<polygon fill="url(#g)" points="58,152 '+points+' '+x(a.length-1)+',152"/><polyline stroke="#00967e" stroke-width="2.8" fill="none" points="'+points+'"/>'
+ scores.forEach((v,j)=>{svg+='<circle cx="'+x(j)+'" cy="'+y(v)+'" r="'+(j==i?6:3)+'" stroke="white" fill="'+(j==i?'#ed9b37':'#008975')+'"><title>第 '+(j+1)+' 轮 · '+pct(v)+'</title></circle>';if(j%Math.ceil(a.length/15)==0)svg+='<text x="'+x(j)+'" y="178" font-size="12" fill="#5b747f" text-anchor="middle">'+(j+1)+'</text>'})
+ b.innerHTML=svg
+}
+function table(head,rows){return '<table><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr>'+rows.map(r=>'<tr class="'+(r[0]?'pick':'')+'">'+r.slice(1).map(t=>'<td>'+t+'</td>').join('')+'</tr>').join('')+'</table>'}
+function draw(){
+ let s=state,b=s.best,r=s.runs[0],h=$('history')
+ text('score',pct(b.score));text('best',b.top?'第 '+b.top+' 轮 · '+b.id:'原始 V2');text('path',b.path)
+ let ids=s.runs.map(v=>v.id).join(',')
+ if(h.dataset.ids!==ids){h.dataset.ids=ids;h.replaceChildren(...s.runs.map((v,i)=>new Option((i?'':'最新 · ')+v.id.slice(4,6)+'/'+v.id.slice(6,8)+' '+v.id.slice(9,15).match(/../g).join(':')+' · '+(v.promoted?'已选优':'训练记录'),v.id)));choice=''}
+ let d=s.runs.find(v=>v.id===choice)||r
+ $('go').disabled=busy||s.stopping;text('go',s.active?(s.stopping?'正在收尾':'停止训练'):'开始训练');$('go').className=s.active?'stop':''
+ $('limit').disabled=$('count').disabled=s.active
+ const labels={training:'训练中',testing:'独立测试中',error:'运行失败',done:'已完成',preparing:'生成样本中',interrupted:'训练中断'}
+ text('status',s.active?'第 '+(r?.index||1)+' / '+(r?.total||1)+' 组 · '+(labels[r?.phase]||'启动中'):labels[r?.phase]||'待训练')
+ if(!d)return
+ let a=d.epochs,last=a.at(-1),best=a[d.top-1]
+ chart(d)
+ $('stats').innerHTML=[['本组窗口',d.rows?.toLocaleString()||'—'],['本组最佳',pct(best?.[2])],['触发阈值',best?.[3].toFixed(2)||'—']].map(([k,v])=>'<div><small>'+k+'</small><b>'+v+'</b></div>').join('')
+ text('info',d.error||('第 '+a.length+' / '+d.limit+' 轮'+(best?' · 最佳在第 '+d.top+' 轮':'')+(d.reason=='early'?' · 自动早停':d.reason=='stopped'?' · 手动停止':d.promoted?' · 已保存':'')))
+ text('time',Math.max(0,Math.round((d.end||Date.now()/1000)-d.start))+' 秒')
+ $('progress').max=d.limit;$('progress').value=a.length
+ let m=d.tests[tab],silent=tab==='silent'
+ $('metrics').innerHTML=m?.Previous?table(['方法','命中','误报','漏报','F1','中位时差','P95 时差'],Object.entries({Finger:'十指规则',V1:'TapNet V1',Previous:'训练前最佳',V2:'本组最佳'}).map(([k,v])=>{let [hit,fp,fn,f,t,p]=m[k];return [k==='V2',v,hit,fp,fn,silent?'—':pct(f),t==null?'—':t+' ms',p==null?'—':p+' ms']})):'训练完成后将自动测试本组最佳模型。'
+ let warn=[]
+ for(let [k,n] of Object.entries({desk:'桌面',silent:'悬空与滑动',capture30:'曲目',stress15:'压力'})){let t=d.tests[k];if(t?.Previous&&t.V2[1]>t.Previous[1])warn.push(n+'多报 '+(t.V2[1]-t.Previous[1])+' 次')}
+ text('alert',warn.length?'与训练前相比，'+warn.join('，')+'。':'')
+ text('note',silent?'约 387 秒无敲击，所有触发均计作误报。':tab=='desk'?'800 次模拟敲击，包含单指、双指和邻指联动。':'6 组留出曲目，共 4,485 个带指法标记的起音。')
+ $('epochs').innerHTML=table(['轮次','损失','综合分','曲目 F1','桌面 F1','阈值'],a.map(v=>[v[0]==d.top,v[0],v[1].toFixed(5),pct(v[2]),pct(v[4]),pct(v[5]),v[3].toFixed(2)]))
+}
+async function refresh(){try{let s=await fetch('/state');state=await s.json();draw();text('live','●  本机已连接')}catch(e){text('live','连接中断 · 正在重试');$('go').disabled=true}}
+$('history').onchange=e=>{choice=e.target.value;draw()}
+$('tabs').onclick=e=>{if(e.target.dataset.key){tab=e.target.dataset.key;for(let v of $('tabs').children)v.classList.toggle('on',v===e.target);draw()}}
+$('go').onclick=async()=>{busy=true;$('go').disabled=true;try{await fetch(state.active?'/stop':'/start',{method:'POST',headers:{'X-Center':'1'},body:JSON.stringify({count:$('count').value,limit:$('limit').value})})}finally{busy=false;refresh()}}
+refresh();setInterval(refresh,1600)
+</script></html>
