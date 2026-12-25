@@ -1652,9 +1652,10 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    m.sim.select(m.port.gate,wcsstr(cmd,L"--desk-space")?glove::Simulator::Manual:glove::Simulator::CameraTap);
   }
   desk::mode.front=wcsstr(cmd,L"--desk-front")!=nullptr;
+  if(desk::mode.front)desk::mode.playerView=false;
   if(wcsstr(cmd,L"--desk-trace"))desk::mode.startTrace();
   if(wcsstr(cmd,L"--desk"))desk::mode.enter();
-  if(desk::mode.port.enabled)SetWindowTextW(host,desk::mode.sim.enabled?L"piARno · 虚拟手套模拟器":L"piARno · 右手食指手套联调");
+  if(desk::mode.port.enabled)SetWindowTextW(host,desk::mode.front?L"piARno · 前置双摄桌面琴":desk::mode.sim.enabled?L"piARno · 虚拟手套模拟器":L"piARno · 右手食指手套联调");
   if(wcsstr(cmd,L"--desk-learn"))desk::mode.engine.lesson.step=0;
   if(wcsstr(cmd,L"--tune"))desk::mode.tuningOpen=true;
   auto last=chrono::steady_clock::now();bool run=true;

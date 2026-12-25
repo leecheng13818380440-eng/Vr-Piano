@@ -49,6 +49,16 @@ int main(int argc,char** argv){
    auto p=q.p[top?i:3-i];
    assert(std::abs(p.y-(c-.16*(p.x-.5)+(top?.025:-.025)))<.025);
   }
+  if(top){
+   Plane f;assert(frontDesk(f,frame,w,h,fx,fy));
+   FrontFit lock;
+   assert(!lock.add(f,f)&&!lock.add(f,f)&&lock.add(f,f));
+   auto shifted=f;shifted.p[1].y+=.08;
+   assert(!lock.add(f,shifted));
+   std::vector<unsigned char> rail(w*h*4,0);
+   std::fill(rail.begin()+w*4*210,rail.begin()+w*4*221,180);
+   assert(!frontDesk(f,rail,w,h,fx,fy));
+  }
   Plane::Projection pr(q);
   for(int i=0;i<14;i++){
    auto a=q.keyPoint(pr,i+.5,.8);

@@ -333,6 +333,7 @@ struct Mode {
  const char* indexReason(int64_t t,int* key=nullptr)const{
   if(key)*key=-1;
   if(editing)return "EDIT";
+  if(front&&!frontLocated)return "NO_DESK";
   if(background)return "BACKGROUND";
   if(pausedInput)return "PAUSED";
   if(camera.state!=2||live.status!=1)return "NOT_READY";
@@ -351,6 +352,7 @@ struct Mode {
  const wchar_t* indexStatus(int64_t t)const{
   if(airborne(t))return L"双摄 · 指尖悬空";
   string_view why=indexReason(t);
+  if(why=="NO_DESK")return L"请露出桌面，或点调整琴区";
   if(why=="NOT_READY")return L"主摄或模型未就绪";
   if(why=="STALE")return L"主摄画面延迟";
   if(why=="NO_HAND")return L"未检测到手 · 请露出手掌和手指";
@@ -602,7 +604,12 @@ struct Mode {
   }
  }
  void command(int id){
-  if(sim.enabled&&id==TestStart&&!editing){startGuide();return;}
+  if(sim.enabled&&id==TestStart&&!editing){
+   if(front&&cameraTap()&&(!frontLocated||!pairedDevices()||!surface.ready)){
+    command(PlaneEdit);if(editing&&pairedDevices())command(SurfaceFit);return;
+   }
+   startGuide();return;
+  }
   if(guide.visible()){
    if(id==TestRest&&guide.running()&&cameraTap()){clear();return;}
    if(id==TestStop&&guide.running()){endGuide();return;}
@@ -621,13 +628,13 @@ struct Mode {
   if(id==Report){if(sim.held)finishTrigger("CANCEL",clockUs());report();return;}
   if(port.enabled){
    auto& g=port.gate;
-   if(id==ViewToggle){playerView=!playerView;return;}
+   if(id==ViewToggle){if(front)overlayFront=!overlayFront;else playerView=!playerView;return;}
    if(id==PlaneEdit&&camera.state==2){
     clear();loadPlane();savedPlane=plane;savedSurface=surface;fitStatus=0;editing=true;tuningOpen=false;corner=-1;pwImage=0;return;
    }
    if(editing){
     if(id==SurfaceFit&&sim.enabled){
-     surface.begin(playerView);fitStatus=0;corner=-1;sampleAfter=clockMs()+600;
+     surface.begin(front?plane.playerAbove:playerView);fitStatus=0;corner=-1;sampleAfter=clockMs()+600;
      if(trace.is_open())trace<<"CALIB "<<clockMs()<<" START"<<endl;
      return;
     }
@@ -638,13 +645,13 @@ struct Mode {
        pixels=camera.pixels;w=camera.w;h=camera.h;
       }
      }
-     fitStatus=fitDesk(plane,pixels,w,h,mirror!=turn,turn)?1:-1;
+     fitStatus=(front?frontDesk:fitDesk)(plane,pixels,w,h,mirror!=turn,turn)?1:-1;
      if(fitStatus>0)surface={};
      return;
     }
     fitStatus=0;
     if(id==PlaneFlip){plane.playerAbove=!plane.playerAbove;return;}
-    if(id==PlaneReset){surface={};plane=Plane{};return;}
+    if(id==PlaneReset){surface={};plane=front?frontSeed():Plane{};return;}
     if(id==PlaneSave){
      if(surface.step>=0)return;
      if(surface.ready&&!pairedDevices()){fitStatus=-2;return;}
@@ -660,7 +667,7 @@ struct Mode {
      }
      file.close();
      if(!file||!MoveFileExW(tmp.c_str(),filePath.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH)){MessageBoxW(host,L"无法保存琴区，请检查目录权限。",L"琴区",MB_OK);return;}
-     restorePending=false;
+     restorePending=false;if(front)frontLocated=true;
      if(trace.is_open())trace<<"CALIB "<<clockMs()<<" SAVED "<<surface.ready<<endl;
     }else{plane=savedPlane;surface=savedSurface;}
     editing=false;corner=-1;clear();return;
@@ -863,6 +870,7 @@ struct Mode {
   live.fast=cameraTap()&&followSingle&&!editing;
   pollSide();
   restoreSurface();
+  findFrontDesk(clockMs());
   if(requestSurface&&pairedDevices()&&!guide.visible()){
    requestSurface=false;
    if(!surface.ready&&!editing){command(PlaneEdit);command(SurfaceFit);}
@@ -927,8 +935,8 @@ struct Mode {
   glTexCoord2f(u,v);glVertex2f(x,y);glTexCoord2f(1-u,v);glVertex2f(x+width,y);
   glTexCoord2f(1-u,1-v);glVertex2f(x+width,y+height);glTexCoord2f(u,1-v);glVertex2f(x,y+height);
   glEnd();glDisable(GL_TEXTURE_2D);
-  if(port.enabled && &camera==&second&&surface.ready)drawSideSurface(x,y,width,height);
-  if(port.enabled){if(&camera==&::camera){drawPlane(x,y,width,height);if(!editing)restoreHands(x,y,width,height);else if(!sim.enabled)return;}}
+  if(port.enabled && &camera==&second&&surface.ready&&(!front||editing||overlayFront))drawSideSurface(x,y,width,height);
+  if(port.enabled){if(&camera==&::camera&&(!front||editing||(frontLocated&&overlayFront))){drawPlane(x,y,width,height);if(!editing)restoreHands(x,y,width,height);else if(!sim.enabled)return;}}
   else if(engine.ready&&!engine.fixed){
    for(int i=0;i<=14;i++){
     float pos=engine.left+i*engine.span/14;if(pos<0||pos>1)continue;
@@ -1099,7 +1107,7 @@ struct Mode {
   box(0,0,1440,62,0,ground);box(0,61,1440,1,0,0x263950);
   for(int i=0;i<5;i++){float len=25-abs(2-i)*8.f;box(34+i*5,31-len*.5f,3,len,1.5f,green);}
   text(68,30,L"piARno",21,studio::white,0);
-  text(180,30,take.enabled?L"桌面采集":L"十指桌面琴",19,studio::white,0);
+  text(180,30,front?L"前置双摄":take.enabled?L"桌面采集":L"十指桌面琴",19,studio::white,0);
   if(editing){
    if(sim.enabled)button(SurfaceFit,316,31,138,surface.step>=0?L"重新采点":L"双摄贴桌");
    if(!sim.enabled)text(720,76,fitStatus==2?L"双摄验证通过 · 请保存琴区":surface.step>=0?surfaceHint().c_str():fitStatus>0?L"已贴合桌沿 · 确认后保存":fitStatus<0?L"桌沿不清晰 · 请露出桌沿再试":L"适配桌面请移开手 · 双摄贴桌请用一根食指",16,fitStatus<0?0xffc364:green,.5f);
@@ -1128,7 +1136,7 @@ struct Mode {
   if(!port.enabled)tab(Visual,378,31,104,L"纯视觉",!engine.fixed&&!engine.requireSound);
   if(!port.enabled&&!take.enabled)tab(Fusion,483,31,131,L"视觉＋声音",engine.requireSound);
   if(!port.enabled&&!take.enabled)tab(Fixed,615,31,108,L"固定十指",engine.fixed);
-  if(port.enabled)button(ViewToggle,743,31,144,playerView?L"演奏者视角":L"相机视角",playerView);
+  if(port.enabled)button(ViewToggle,743,31,144,front?L"显示琴区":playerView?L"演奏者视角":L"相机视角",front?overlayFront:playerView);
   else text(887,31,source,14,studio::muted,1,145);
   button(Switch,902,31,92,liveVideo&&camera.deviceCount>1?L"换摄像头":L"重连相机");
   button(Mirror,1003,31,86,L"左右镜像",mirror);
@@ -1144,6 +1152,17 @@ struct Mode {
   const float videoBottom=79+ph-(split?59.f:0.f);
   const float videoHeight=videoBottom-videoTop;
   if(tuningOpen&&tuneAux&&dual)preview(34,videoTop,pw,videoHeight,second,witness);
+  else if(front&&sim.enabled&&!tuningOpen){
+   auto feed=[&](float x,Camera& cam,Engine& e,Live& tracker,bool aux){
+    bool online=cam.state==2&&tracker.status==1;
+    box(x,79,350,ph,12,0x101f32);
+    text(x+14,102,aux?L"副摄":L"主摄",16,studio::white,0);
+    text(x+336,102,online?to_wstring(tracker.fps.load())+L" FPS":L"等待连接",14,online?green:0xffc364,1);
+    preview(x+4,126,342,ph-96,cam,e);
+    text(x+175,79+ph-24,tipState(e,clockMs())==4?L"食指已跟踪":L"请露出手掌和食指",15,studio::muted);
+   };
+   feed(34,camera,engine,live,false);feed(404,second,witness,side,true);
+  }
   else if(sim.enabled&&!tuningOpen){
    bool linked=second.state==2;
    float w=720.f;

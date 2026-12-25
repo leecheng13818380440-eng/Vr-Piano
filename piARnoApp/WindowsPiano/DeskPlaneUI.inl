@@ -1,4 +1,33 @@
- bool playerView=true;
+ bool playerView=true,overlayFront=false,frontLocated=false;
+ FrontFit frontFit;
+ int64_t nextFit=0,fitStamp[2]{};
+ void findFrontDesk(int64_t now){
+  if(!front||frontLocated||editing||guide.visible()||tuningOpen||!pairedDevices()||now<nextFit)return;
+  nextFit=now+450;
+  Plane result[2];
+  for(int i=0;i<2;i++){
+   auto& cam=i?second:camera;
+   vector<BYTE> pixels;int w,h;
+   {
+    lock_guard<mutex> guard(cam.lock);
+    if(cam.frameTime==fitStamp[i]||now-cam.frameTime>350){frontFit.count=0;return;}
+    fitStamp[i]=cam.frameTime;pixels=cam.pixels;w=cam.w;h=cam.h;
+   }
+   if(!frontDesk(result[i],pixels,w,h,mirror!=turn,turn)){
+    frontFit.count=0;
+    if(trace.is_open())trace<<"DESK "<<now<<" REJECT "<<i<<endl;
+    return;
+   }
+  }
+  if(!frontFit.add(result[0],result[1]))return;
+  plane=result[0];frontLocated=true;selection.reset();
+  if(trace.is_open()){
+   trace<<"DESK "<<now<<" ESTIMATE";
+   for(auto a:plane.p)trace<<' '<<a.x<<' '<<a.y;
+   trace<<endl;
+  }
+ }
+
  Observation handFrame{};
  // Paint the camera texture back through a landmark-based hand silhouette.
  void restoreHands(float x,float y,float w,float h){
@@ -170,13 +199,14 @@
   if(camera.state!=2)return;
   wstring name=camera.deviceName;
   for(auto& c:name)if(!iswalnum(c))c=L'_';
-  name=L"DeskPlane_"+name+(mirror?L"_M":L"_N")+(turn?L"_180":L"_0")+L".txt";
+  name=(front?L"FrontPlane_":L"DeskPlane_")+name+(mirror?L"_M":L"_N")+(turn?L"_180":L"_0")+L".txt";
   if(name==profile)return;
   profile=name;restorePending=true;surface={};savedSurface={};plane=Plane{};
+  if(front){frontLocated=false;frontFit={};plane=frontSeed();}
   ifstream file(root/profile);Plane candidate;
   for(auto& a:candidate.p)if(!(file>>a.x>>a.y))return;
   int above=1;if(file>>above)candidate.playerAbove=above!=0;
-  if(candidate.valid())plane=candidate;
+  if(candidate.valid()){plane=candidate;frontLocated=front;}
  }
  bool moveCorner(LPARAM lp,bool start){
   using namespace studio;

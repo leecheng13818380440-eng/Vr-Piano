@@ -3,22 +3,22 @@
   auto& g=port.gate;
   const wchar_t* names[]={L"正常敲击",L"快速连敲",L"轻敲",L"重敲",L"悬空弯指",L"手腕移动",L"传感器抖动",L"手动 · 空格"};
   text(798,105,front&&cameraTap()?L"前置双摄 · 右食指":cameraTap()?L"主摄敲桌   /   食指":followSingle?L"虚拟手套   /   食指   ·   100 Hz":L"虚拟手套   /   右食指   ·   100 Hz",18,studio::white,0);
-  button(TestStart,1112,105,139,front&&cameraTap()?L"采集并同步":L"引导测试",false,true);
+  button(TestStart,1112,105,139,front&&cameraTap()?(!surface.ready||!pairedDevices()?L"双摄贴桌":L"采集并同步"):L"引导测试",false,true);
   text(1380,105,L"触发 "+to_wstring(g.hits)+L" 次",17,green,1);
   button(TapMode,798,147,183,L"摄像头敲桌",cameraTap());
   button(SimFirst+glove::Simulator::Manual,991,147,180,L"手动 · 空格",directMode()&&!cameraTap());
   if(cameraTap()){
    button(SimFirst,1181,147,198,L"模拟信号");
    int key=visionKey(clockMs());
-   text(798,198,tapHint(),23,green,0,580);
-   text(798,237,key<0?indexStatus(clockMs()):L"当前选键   "+wide(pitch(key))+L"     ·     只抬食指，手掌保持放松",16,studio::white,0,580);
+   text(798,198,front&&!frontLocated?L"正在寻找两路画面中的桌沿":tapHint(),23,green,0,580);
+   text(798,237,front&&!frontLocated?L"请抬高镜头并向下倾斜，露出桌沿和完整桌面":key<0?indexStatus(clockMs()):L"当前选键   "+wide(pitch(key))+L"     ·     只抬食指，手掌保持放松",16,studio::white,0,580);
    if(bottom>375){
     box(798,266,580,8,4,ground);
     float lift=std::clamp(tap.level,0.f,1.f);
     if(lift>0)box(798,266,580*lift,8,4,green);
    }
    bool paired=clockMs()-pairedAt<1200;
-   text(798,bottom-57,paired?L"本次敲击有副摄动作佐证":sideReturn.count>=3?
+   text(798,bottom-57,front&&!surface.ready?(frontLocated?L"琴区已定位 · 点双摄贴桌校准触桌高度":L"也可点调整琴区，手动标出桌面范围"):paired?L"本次敲击有副摄动作佐证":sideReturn.count>=3?
         L"副摄辅助中    ·    主摄选键，敲桌发声":L"主摄独立识别    ·    敲桌发声，抬起停音",15,paired?green:muted,0,580);
    button(SimReset,798,bottom,146,L"重新学触桌");
   }else{

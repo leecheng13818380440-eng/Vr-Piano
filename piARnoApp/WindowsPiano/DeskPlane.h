@@ -116,6 +116,46 @@ inline bool fitDesk(Plane& plane,const std::vector<unsigned char>& frame,int w,i
  plane=result;return true;
 }
 
+// Front cameras see the player beyond the table. Reject narrow rails,
+// dark occlusion and textured background in the proposed playing area.
+inline Plane frontSeed(){
+ Plane p;p.p={{{.16,.54},{.84,.54},{.94,.89},{.06,.89}}};return p;
+}
+inline bool frontDesk(Plane& out,const std::vector<unsigned char>& frame,int w,int h,bool fx,bool fy){
+ Plane p=frontSeed();
+ if(!fitDesk(p,frame,w,h,fx,fy))return false;
+ Plane::Projection pr(p);
+ auto gray=[&](double u,double v){
+  auto a=pr.project(u,v);
+  int x=std::clamp(int(a.x*w),0,w-1),y=std::clamp(int(a.y*h),0,h-1);
+  auto q=frame.data()+4*((fy?h-1-y:y)*w+(fx?w-1-x:x));
+  return (q[0]+2*q[1]+q[2])/4;
+ };
+ for(int j=0;j<3;j++){
+  int good=0;
+  for(int i=0;i<30;i++){
+   double u=.5+i*13./29,v=.1+j*.29;
+   int a=gray(u,v),b=gray(u,v+.18);
+   if(a>24&&a<247&&std::abs(a-b)<30&&std::abs(a-gray(u+.23,v))<24)++good;
+  }
+  if(good<22)return false;
+ }
+ out=p;return true;
+}
+struct FrontFit{
+ Plane prior[2];int count=0;
+ bool add(const Plane& main,const Plane& side){
+  bool steady=count>0;
+  for(int k=0;k<2;k++){
+   const Plane& p=k?side:main;
+   for(int i=0;i<4;i++)if(std::abs(prior[k].p[i].y-p.p[i].y)>.024)steady=false;
+   prior[k]=p;
+  }
+  count=steady?count+1:1;
+  return count>=3;
+ }
+};
+
 // Unit coordinates: one white-key width horizontally, full key depth vertically.
 struct IndexSelection {
  int stable=-1,pending=-1;
