@@ -166,7 +166,7 @@ struct Camera {
   if(ok)grid=coords;
   return ok;
  }
- void stream(bool highRate){
+  void stream(bool highRate,bool preferHD=false){
   auto check=[](HRESULT hr){if(FAILED(hr))throw runtime_error("camera");};
   ComPtr<IMFAttributes> attrs;
   check(MFCreateAttributes(&attrs,2));
@@ -223,8 +223,10 @@ struct Camera {
     MFGetAttributeSize(native.Get(),MF_MT_FRAME_SIZE,&x,&y);
     MFGetAttributeRatio(native.Get(),MF_MT_FRAME_RATE,&num,&den);
     if(highRate&&subtype==MFVideoFormat_NV12&&x==1280&&y==720&&den&&num/double(den)>=59&&num/double(den)<=61)fastType=native;
-    if(subtype!=MFVideoFormat_YUY2||x<640||x>1280||x%2||y<360||y>720||!den||num<29*den)continue;
-    int rank=10000*min(60,int(num/den)) - abs(int(x)-640) - abs(int(y)-360);
+     if(subtype!=MFVideoFormat_YUY2||x<640||x>1280||x%2||y<360||y>720||!den||num<29*den)continue;
+     if(preferHD&&!(x==1280&&y==720))continue;
+     int rank=preferHD?100000*int(x)+min(60,int(num/den)):
+       10000*min(60,int(num/den))-abs(int(x)-640)-abs(int(y)-360);
     if(rank>score){score=rank;best=native;}
    }
    if(fastType)nv=SUCCEEDED(result=rd->SetCurrentMediaType(video,nullptr,fastType.Get()));
@@ -232,7 +234,9 @@ struct Camera {
   }
   if(raw&&!yuy&&!nv){
    MFSetAttributeRatio(fmt.Get(),MF_MT_FRAME_RATE,30,1);
-   for(auto size:{SIZE{640,360},SIZE{640,480},SIZE{1280,720},SIZE{0,0}}){
+    auto sizes=preferHD?std::array<SIZE,4>{SIZE{1280,720},SIZE{640,360},SIZE{640,480},SIZE{0,0}}:
+      std::array<SIZE,4>{SIZE{640,360},SIZE{640,480},SIZE{1280,720},SIZE{0,0}};
+    for(auto size:sizes){
     if(size.cx)MFSetAttributeSize(fmt.Get(),MF_MT_FRAME_SIZE,size.cx,size.cy);
     else{fmt->DeleteItem(MF_MT_FRAME_SIZE);fmt->DeleteItem(MF_MT_FRAME_RATE);}
     result=rd->SetCurrentMediaType(video,nullptr,fmt.Get());if(SUCCEEDED(result))break;
@@ -347,14 +351,14 @@ struct Camera {
  }
  void shutdown(){stop=true;if(worker.joinable())worker.join();state=0;}
  ~Camera(){shutdown();if(frameReady)CloseHandle(frameReady);}
- void start(bool desktop=false,int index=-1,wstring exclude=L"",wstring preferred=L"",bool highRate=false){
+  void start(bool desktop=false,int index=-1,wstring exclude=L"",wstring preferred=L"",bool highRate=false,bool preferHD=false){
   shutdown();preferredName=preferred;excludeId=exclude;deviceId.clear();tuning.reset();stop=false;raw=desktop;selected=index;deviceIndex=-1;
   deviceName.clear();deviceCount=0;frameTime=0;captureFps=0;dirty=false;pixels.clear();w=h=0;state=1;
-  worker=thread([this,highRate]{
+   worker=thread([this,highRate,preferHD]{
    CoInitializeEx(nullptr,COINIT_MULTITHREADED);MFStartup(MF_VERSION);
-   try{stream(highRate);}catch(...){
+    try{stream(highRate,preferHD);}catch(...){
     if(highRate&&!stop&&state==1){
-     try{stream(false);}catch(...){state=4;}
+      try{stream(false,preferHD);}catch(...){state=4;}
     }else state=4;
    }
    MFShutdown();CoUninitialize();
