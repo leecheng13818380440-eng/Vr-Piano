@@ -2,10 +2,19 @@
 import os, json, sys, time, hashlib, threading, subprocess, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from lab import ASSETS, DATA, ROOT, HERE, works, HELD, pack
+SERVER='--v3' in sys.argv
+if SERVER:
+    HERE=ROOT=Path(__file__).resolve().parent
+    DATA=ROOT/'LabData'
+    ASSETS=ROOT/'assets'
+    def pack(obj):
+        return json.dumps(obj,ensure_ascii=False,separators=(',',':')).encode()
+else:
+    from lab import ASSETS, DATA, ROOT, HERE, works, HELD, pack
 
-HOME = DATA/'TrainingCenter'
-HOST = '127.0.0.1:18765'
+HOME = DATA/('TrainingCenterV3' if SERVER else 'TrainingCenter')
+PORT=18766 if SERVER else 18765
+HOST = f'127.0.0.1:{PORT}'
 URL = 'http://'+HOST
 lock = threading.RLock()
 cancel = threading.Event()
@@ -30,6 +39,7 @@ def record(d, line):
     tag,*v=line.split()
     if tag=='prior':
         d['prior']=float(v[0])
+        d['baseline']=v[2] if len(v)>2 else 'V2'
         d['phase']='training'
     elif tag=='epoch':
         n,rows,loss,score,cut,cap,desk,top=v
@@ -70,7 +80,11 @@ def run_one(index,total,limit):
         if 'sha' in prev and digest(Path(prev['path']))!=prev['sha']:
             raise ValueError('Stored model checksum mismatch')
         args=[ROOT/'center.exe',ROOT/'DeskHands/tapnet-v1.txt',folder,prev['path'],str(seed),str(limit),'8']
-        manifest=''.join(f'{k} {n} {int(k in HELD)}\n' for k,(_,n,_) in works.items())
+        if SERVER:
+            args.append('--v3')
+            manifest=''.join(f'{k} {n} {h}\n' for k,n,h in json.loads((ROOT/'manifest.json').read_bytes()))
+        else:
+            manifest=''.join(f'{k} {n} {int(k in HELD)}\n' for k,(_,n,_) in works.items())
         with (folder/'source.txt').open('w') as f:
             f.write(manifest)
         with (folder/'source.txt').open() as src, (folder/'training.log').open('w',encoding='utf8') as log:
@@ -140,7 +154,13 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
     def do_GET(self):
         if self.headers.get('Host')!=HOST:return self.send_error(403)
-        if self.path=='/':return self.send((HERE/'center.html').read_bytes(),'text/html')
+        if self.path=='/':
+            page=(HERE/'center.html').read_text(encoding='utf-8-sig')
+            if SERVER:
+                page=page.replace('TapNet V2','TapNet V3 · GEIST CPU').replace('本机已连接','GEIST 已连接').replace('本机训练库','GEIST 训练库').replace('连接本机中','连接 GEIST 中').replace('piARno · AI 训练中心','piARno · GEIST 训练中心')
+                page=page.replace("V2:'本组最佳'","V3:'本组最佳'").replace('t.V2[','t.V3[').replace("k==='V2'","k==='V3'").replace("Previous:'训练前最佳'","Previous:'训练前最佳 '+(d.baseline||'V2')")
+                page=page.replace("if(!d)return","if(!d)return; if(!b.top&&d.prior)text('score',pct(d.prior))")
+            return self.send(page.encode(),'text/html')
         if self.path=='/state':return self.send(snapshot())
         self.send_error(404)
     def do_POST(self):
@@ -165,12 +185,13 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__=='__main__':
     HOME.mkdir(parents=True,exist_ok=True)
+    if SERVER and not (ROOT/'center.exe').exists():raise FileNotFoundError('center.exe')
     if not (ROOT/'center.exe').exists():
         subprocess.run(['cmd.exe','/c','build_center.cmd'],cwd=HERE,check=True,
                        env=dict(os.environ,OUT=str(ROOT)),creationflags=subprocess.CREATE_NO_WINDOW)
     ThreadingHTTPServer.allow_reuse_address=False
     try:
-        server=ThreadingHTTPServer(('127.0.0.1',18765),Handler)
+        server=ThreadingHTTPServer(('127.0.0.1',PORT),Handler)
     except OSError:
         if 'runs' not in json.load(urllib.request.urlopen(URL+'/state',timeout=3)):raise
         server=None

@@ -225,3 +225,9 @@
 ## 25. 本地训练中心
 
 DeskLab/center.py 启动自动训练、验证、早停、留出测试和本地归档，详见 DeskLab/TapNetV2.md。首组验证 75.08%，桌面 F1 90.19%，停止于第 12 轮，保存第 4 轮。无敲击组误报增加到 180，正式软件保持不变。后续重点验证新机位悬空负样本和真机触桌时刻。
+
+## 26. GEIST CPU 训练中心
+
+本机 18765 保留 V2，桌面 piARno GEIST 训练中心由 DeskLab/open_server.py 使用现有 geist-windows 配置转发 18766。远端仅监听回环，piARnoCPU 计划任务随该用户登录启动，需保持登录和唤醒。断线后重新打开快捷方式，关闭面板不结束训练。只启用 CPU，当前单组串行。服务用 Python 标准库，训练用 build_center.cmd 编译的 center.exe。package_cpu.py 生成 cpu-data.zip，解压至远端用户目录 piARnoCPU，配套放入 center.exe、center.html、center.py，在该目录运行 pythonw center.py --v3 --serve。权重及训练数据不进 Git。
+
+TapNet3.h 使用 12 帧历史，8 个共享的三帧卷积核，步幅 3，32 单元隐藏层。首组种子 467200，178209 窗口，17.1 秒，第 13 轮早停，第 5 轮阈值 0.80，回读验证后保存于 LabData/TrainingCenterV3。对比本机最佳 V2，验证 75.55% 到 77.86%，800 次模拟敲击误报 57 到 123、漏报 103 到 63，P95 33 到 34 ms。无敲击误报 162 到 107，曲目 30 Hz F1 40.91% 到 39.32%，15 Hz 压力 F1 37.69% 到 29.28%。最佳模型已备份至本机 piARnoBuild/GEIST 下的同名批次目录，校验一致。未替换实机。下一步用独立的前置机位实采核验重复触发和低帧率漏触。

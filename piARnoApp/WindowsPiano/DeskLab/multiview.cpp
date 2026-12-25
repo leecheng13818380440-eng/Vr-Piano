@@ -152,7 +152,7 @@ struct Stats {
   cout<<endl;
  }
 };
-void compare(string group,const vector<Work>& data,const TapNet& v1,const TapNet& v2,float cut){
+template<class Net> void compare(string group,const vector<Work>& data,const TapNet& v1,const Net& v2,float cut,const char* label="V2"){
  Stats r,a,b;double seconds=0;
  for(auto& w:data){
   seconds+=w.samples.back().t*.001;
@@ -162,11 +162,12 @@ void compare(string group,const vector<Work>& data,const TapNet& v1,const TapNet
   b.add(run(w,{},true,&y,cut));
  }
  cout<<"duration "<<group<<" "<<seconds<<endl;
- r.show(group,"Finger");a.show(group,"V1");b.show(group,"V2");
+ r.show(group,"Finger");a.show(group,"V1");b.show(group,label);
 }
 #include "CenterRun.h"
 int main(int argc,char** argv){
- bool center=argc==7;
+ bool v3=argc==8&&string(argv[7])=="--v3";
+ bool center=argc==7||v3;
  if(argc!=3&&!center)return 2;
  unsigned seed=center?stoul(argv[4]):0;
  tapmodel::Shadow ref;
@@ -189,7 +190,8 @@ int main(int argc,char** argv){
  for(int i=0;i<360;i++)train.push_back(deskCase(center?int(10000+seed%1000000*400+i):1000+i,i%6,2));
  for(int i=0;i<60;i++)valid.push_back(deskCase(3000+i,i%6,2));
  for(int i=0;i<120;i++)(i%6<3?taps:hover).push_back(deskCase(5000+i,i%6,2));
- if(center)return trainCenter(train,valid,test,taps,hover,v1,argv);
+ if(v3)return trainCenter<TapNet3>(train,valid,test,taps,hover,v1,argv);
+ if(center)return trainCenter<TapNet>(train,valid,test,taps,hover,v1,argv);
  cout<<"start fit"<<endl;
  v2.fit(train,2);
  vector<Scores> val;

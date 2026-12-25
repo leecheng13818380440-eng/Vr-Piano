@@ -1,11 +1,12 @@
 #pragma once
+#include "TapNet3.h"
 // Center mode is optional. Keep the original V2 experiment available.
 struct Validation {
  double score=-1;
  float cut=0;
  double capture=0,desk=0;
 };
-Validation validateCenter(const TapNet& net,const vector<Work>& data,float fixed=0){
+template<class Net> Validation validateCenter(const Net& net,const vector<Work>& data,float fixed=0){
  vector<Scores> cache;
  for(auto& w:data)cache.push_back(net.predict(w.samples));
  Validation best;
@@ -35,15 +36,24 @@ void checkpoint(const TapNet& model,float cut,const filesystem::path& path){
    throw runtime_error("weight mismatch");
  }
 }
-int trainCenter(vector<Work>& train,vector<Work>& valid,vector<Work>* test,
+void checkpoint(TapNet3& net,float cut,const filesystem::path& path){net.save(path,cut);}
+template<class Net> int trainCenter(vector<Work>& train,vector<Work>& valid,vector<Work>* test,
                 vector<Work>& taps,vector<Work>& hover,TapNet& v1,char** args){
  filesystem::path dir=args[2];
- tapmodel::Shadow prev;
- if(!prev.load(args[3])||prev.tag!="multiview-v2-001")return 8;
- TapNet current,net;
- static_cast<tapmodel::Kernel&>(current)=prev.model;
- auto prior=validateCenter(current,valid,prev.cut);
- cout<<setprecision(12)<<"prior "<<prior.score<<" "<<prior.cut<<endl;
+ constexpr bool v3=is_same_v<Net,TapNet3>;
+ TapNet current;
+ TapNet3 prior3;
+ Net net;
+ float previousCut=0;
+ bool from3=v3&&prior3.load(args[3],previousCut);
+ if(!from3){
+  tapmodel::Shadow prev;
+  if(!prev.load(args[3])||prev.tag!="multiview-v2-001")return 8;
+  static_cast<tapmodel::Kernel&>(current)=prev.model;
+  previousCut=prev.cut;
+ }
+ auto prior=from3?validateCenter(prior3,valid,previousCut):validateCenter(current,valid,previousCut);
+ cout<<setprecision(12)<<"prior "<<prior.score<<" "<<prior.cut<<" "<<(from3?"V3":"V2")<<endl;
  int patience=stoi(args[6]),top=0;
  net.limit=stoi(args[5]);net.seed=stoul(args[4]);
  Validation best;
@@ -60,17 +70,24 @@ int trainCenter(vector<Work>& train,vector<Work>& valid,vector<Work>* test,
   return true;
  };
  net.fit(train,2);
- tapmodel::Shadow saved;
- if(!top||!saved.load(dir/("epoch-"+to_string(top)+".txt")))return 9;
- static_cast<tapmodel::Kernel&>(net)=saved.model;
- if(validateCenter(net,valid,saved.cut).score!=best.score)return 10;
+ auto path=dir/("epoch-"+to_string(top)+".txt");
+ if(!top)return 9;
+ if constexpr(v3){
+  float cut;
+  if(!net.load(path,cut)||cut!=best.cut)return 9;
+ }else{
+  tapmodel::Shadow saved;
+  if(!saved.load(path)||saved.cut!=best.cut)return 9;
+  static_cast<tapmodel::Kernel&>(net)=saved.model;
+ }
+ if(validateCenter(net,valid,best.cut).score!=best.score)return 10;
  cout<<"testing "<<top<<endl;
  auto report=[&](string group,const vector<Work>& data){
-  compare(group,data,v1,net,best.cut);
+  compare(group,data,v1,net,best.cut,v3?"V3":"V2");
   Stats old;
   for(auto& w:data){
-   auto scores=current.predict(w.samples);
-   old.add(run(w,{},true,&scores,prev.cut));
+   auto scores=from3?prior3.predict(w.samples):current.predict(w.samples);
+   old.add(run(w,{},true,&scores,previousCut));
   }
   old.show(group,"Previous");
  };
