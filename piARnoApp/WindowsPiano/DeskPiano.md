@@ -206,3 +206,13 @@ NV12 使用 SSE2 同步缩放及转换，复核图像交换缓冲区。大手单
 DeskLab/vision_report.py 传 VisionLab 路径生成数值报告，--send 发送给 GEIST。连续帧间隔不超过 125 ms，连续五点 x、y 各自跨度低于 .018 算低运动窗口。抖动是相邻点加权距离 hypot(dx,.65dy) 乘 1000。大步阈值 .10，限幅本身会降低计数。180 ms 内 A-B-A 记回跳。原始跨键后稳定 150 ms 的片段测首次跟上时间，未跟上单列。均为代理量。每场统计依次为样本量、骨骼量、异常量及三组指标。每组为低运动样本、中位、P95、大步、回跳、跟上、未跟上、跟随中位和 P95、跳过帧。V3 /vision 保存历史和各场候选，抖动中位、大步、回跳、未跟上、跟随 P95 均不退步才入选，结果不参与 TapNet 选优。
 
 D 盘独立 Python 3.11 环境使用 openvino 2025.4.0、numpy 1.26.4、opencv-python-headless 4.10.0.84。VisionLab 需放本机 MediaPipe task 提取的 hand_landmarks_detector.tflite 和 OpenMMLab rtmpose-m_simcc-hand5_pt-aic-coco_210e-256x256-74fb594_20230320 的 end2end.onnx（命名 rtm.onnx）。商用前复核授权。运行 DeskLab/vision_bench.py D:/piARnoBuild/VisionLab，双请求随机输入仅计模型推理，timings.json 每项为两路吞吐和中位、P95 毫秒。加 --live 42 在原程序退出后启动 PianoTable，用本地临时共享内存每路最多 4 Hz 取手框，同帧 RTMPose 仅记录时间、视角、推理毫秒、相对 MediaPipe 像素差、峰值置信。不写图像，结束后停采。实测主副各 12/10 帧，差异中位 19.6/14.8 像素，没有人工真值。下一步用独立场次和人工标注验证。
+
+## 2026-12-25 手指鼠标落键试验
+
+MediaPipe、FrontTrack 和 One Euro 继续产生屏幕指针。AirAim 只改变已判定下压的音高，不生成按下和松开。最近 180 ms 内检查同一键至少三帧且跨 65 ms、近键缝和纵深变化。常速度 Kalman 预测横向 25 ms，以手掌 MCP 位移、指尖偏移和不超过 50 ms 的副摄掌部运动作否决。相机坐标只比较位移量，不能据此声称三维定位。一次跨缝只作一次决策，最多保留 120 ms。按住后发声锁定，freePointer 仍独立跟踪，供滑动测试。丢手、切手、过期、释放后重新积累。目标键不参与算法。桌面校准和标注保持原入口。
+
+实验开关在构建目录 DeskHands/aim-mask.txt，清空状态时读十进制掩码。默认 15，8 启用落键锁定，1 预测，2 骨骼，4 在骨骼门控中使用副摄，0 回退原指针。AIM 字段依次为帧时间、原键、完整候选、该帧是否用副摄仲裁、预测 x、掌部位移、仅锁键、加预测、加骨骼、独立移动键、实际掩码。AIM_LOCK 记录触发时改键。旧指针与全量候选在新会话共享已发生的锁键历史。RTMPose、OpenVINO 仍为独立图像评测，TapNet 为影子判断，未覆盖模型。
+
+在 WindowsPiano 下用 MSVC C++17 编译 DeskLab/air_replay.cpp，传入带 FRONT、TIP 和 POINTER 的单份引导日志，stdout 保存为数值文本。python DeskLab/air_report.py 原日志 数值文本 输出 /air 报告。按同一 ON 帧匹配未取消连敲和换键，比较原键及四种候选。候选回跳统计未按住且帧间隔不超过 100 ms 时，进入 B 后 110 ms 内返回 A。它与 UI 的 TEST_BOUNCE 口径不同。误触仅看悬空候选，未发声仅看已有输入，所有方案共用原触发时刻。不能推断物理漏敲、真实声音延迟或旧滑动通过率。历史日志只做条件回放，不模拟改键后后续反馈。
+
+GEIST /air 仅收数值汇总，按日志摘要存档、保留最近八场，拒绝新增回跳和误改正确键的候选，同分优先简单方案。前置采集脚本在 --watch-pid 或 --launch 下重试 SSH，完成引导后 /air 及 /front 分开同步，后者仍走复核和标注训练。验证用 test_air.py、test_vision.py、test_front.py、test_position.py、test_space.cpp。

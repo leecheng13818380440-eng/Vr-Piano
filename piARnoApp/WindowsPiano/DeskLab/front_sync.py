@@ -71,7 +71,7 @@ def sync(path):
     rows=windows(raw.decode('utf8','replace').splitlines())
     payload=json.dumps(dict(id=hashlib.sha256(raw).hexdigest()[:20],frames=rows),allow_nan=False).encode()
     req=urllib.request.Request(URL+'front',data=payload,headers={'Origin':URL.rstrip('/'),'X-Center':'1'})
-    with urllib.request.urlopen(req,timeout=15) as response:
+    with urllib.request.urlopen(req,timeout=60) as response:
         result=json.load(response)
     path.with_suffix('.front.json').write_text(json.dumps(result))
     return True
@@ -116,13 +116,34 @@ def watch(root):
             break
     # Retry completed, explicitly opted-in sessions if the tunnel reconnects.
     for path in sorted(root.glob('taps-*.log'),key=lambda f:f.stat().st_mtime,reverse=True)[:30]:
-        if path.with_suffix('.front.json').exists():continue
+        if path.with_suffix('.front.json').exists() and path.with_suffix('.air.json').exists():continue
         if time.time()-path.stat().st_mtime>86400:continue
         try:
             stamp=path.stat().st_mtime_ns
             if _seen.get(path)==stamp:continue
-            if not sync(path):_seen[path]=stamp
+            if not path.with_suffix('.air.json').exists():
+                from air_report import report,send
+                raw=path.read_bytes()
+                if b'\nFRONT_END ' in raw and b'\nFRONT_BEGIN 1' in raw and b'\nAIM ' in raw:
+                    data=report(raw)
+                    if data:
+                        send(URL,data)
+                        path.with_suffix('.air.json').write_text(json.dumps(data))
+            if path.with_suffix('.front.json').exists() or not sync(path):_seen[path]=stamp
         except Exception as e:(root/'front-sync-status.txt').write_text(str(e),encoding='utf8')
+
+def keep_link():
+    # Never replace a tunnel opened by another client.
+    import socket,subprocess
+    proc=getattr(keep_link,'proc',None)
+    if proc and proc.poll() is None:return
+    try:
+        with socket.create_connection(('127.0.0.1',18766),timeout=1):return
+    except OSError:pass
+    keep_link.proc=subprocess.Popen(['ssh.exe','-N','-T','-o','BatchMode=yes',
+        '-o','ConnectTimeout=30','-o','ExitOnForwardFailure=yes','-o','ServerAliveInterval=30',
+        '-o','ServerAliveCountMax=8','-L','127.0.0.1:18766:127.0.0.1:18766','geist-windows'],
+        creationflags=subprocess.CREATE_NO_WINDOW,stdin=subprocess.DEVNULL)
 
 if __name__=='__main__':
     import sys,subprocess
@@ -135,11 +156,12 @@ if __name__=='__main__':
         if not handle:sys.exit(1)
         handle=ctypes.c_void_p(handle)
         while kernel.WaitForSingleObject(handle,0)==258:
+            keep_link()
             sync_vision(root)
             watch(root)
             try:locate(root)
             except Exception as e:(root/'front-sync-status.txt').write_text(str(e),encoding='utf8')
-            if kernel.WaitForSingleObject(handle,30000)!=258:break
+            if kernel.WaitForSingleObject(handle,12000)!=258:break
         kernel.CloseHandle(handle)
     if '--launch' in sys.argv:
         import ctypes
@@ -158,6 +180,7 @@ if __name__=='__main__':
         while proc.poll() is None:
             watch(root)
             if time.monotonic()>=next_check:
+                keep_link()
                 sync_vision(root)
                 try:locate(root)
                 except Exception as e:(root/'front-sync-status.txt').write_text(str(e),encoding='utf8')

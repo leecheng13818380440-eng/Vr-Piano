@@ -44,7 +44,7 @@ struct DeskGuide {
   }
   if(stage==Sweep){++frames;if(selected>=0)++valid;}
   if(trial.active){
-   if(stage==Slide&&trial.sound>=0&&!trial.stopped&&ms>trial.us/1000&&raw>=trial.key+2)
+   if(stage==Slide&&trial.sound>=0&&!trial.stopped&&ms>trial.us/1000&&raw>=0&&raw>=trial.key+2)
     ++trial.motion;
    if(trial.sound>=0&&!trial.stopped&&selected>=0&&selected!=trial.sound)trial.changed=true;
    return;

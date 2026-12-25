@@ -214,6 +214,31 @@ def vision_result(data):
         save(HOME/'vision.json',result)
     return result
 
+def air_result(data):
+    import re
+    if not isinstance(data,dict) or set(data)!={'id','live','totals','models'}:raise ValueError()
+    if not re.fullmatch('[0-9a-f]{20}',data['id']) or type(data['live'])!=int or data['live'] not in (0,1):raise ValueError()
+    def counts(a,n):
+        if type(a)!=list or len(a)!=n or not all(type(x)==int and 0<=x<=100000000 for x in a):raise ValueError()
+    counts(data['totals'],10)
+    rows=data['models']
+    if type(rows)!=list or len(rows)!=5:raise ValueError()
+    for a in rows:
+        counts(a,7)
+        if a[0]>a[1] or a[2]>a[3] or a[1:4:2]!=rows[0][1:4:2]:raise ValueError()
+    # Compare matched onsets only. A tie stays on the simpler policy.
+    allowed=[i for i,a in enumerate(rows) if not a[6] and a[4]<=rows[0][4]]
+    if not allowed:raise ValueError()
+    pick=max(allowed,key=lambda i:rows[i][0]+rows[i][2])
+    item=dict(data,pick=pick)
+    with lock:
+        folder=HOME/'air'
+        folder.mkdir(parents=True,exist_ok=True)
+        save(folder/(data['id']+'.json'),item)
+        recent=load(HOME/'air.json',[])
+        save(HOME/'air.json',[item]+[r for r in recent if r['id']!=data['id']][:7])
+    return item
+
 def snapshot():
     with lock:
         files=sorted(HOME.glob('*/run.json'),reverse=True)[:25]
@@ -221,7 +246,7 @@ def snapshot():
         for d in runs:
             if d['phase'] not in ('done','error') and not (active and d['id'] in running):
                 d['phase']='interrupted'
-        return pack(dict(vision=load(HOME/"vision.json"),batch=summary or load(HOME/"batch.json",{}),workers=len(running),active=active,stopping=active and cancel.is_set(),best=best(),runs=runs))
+        return pack(dict(air=load(HOME/"air.json",[]),vision=load(HOME/"vision.json"),batch=summary or load(HOME/"batch.json",{}),workers=len(running),active=active,stopping=active and cancel.is_set(),best=best(),runs=runs))
 
 def position_model(sample=None):
     folder=HOME/'position'
@@ -269,11 +294,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get('Host')!=HOST or self.headers.get('Origin')!=URL or self.headers.get('X-Center')!='1':
             return self.send_error(403)
-        if SERVER and self.path=='/vision':
+        if SERVER and self.path in ('/vision','/air'):
             try:
                 n=int(self.headers['Content-Length'])
                 if not 0<n<=32768:raise ValueError()
-                return self.send(pack(vision_result(json.loads(self.rfile.read(n)))))
+                body=json.loads(self.rfile.read(n))
+                return self.send(pack(air_result(body) if self.path=='/air' else vision_result(body)))
             except (ValueError,KeyError,TypeError,OverflowError,RecursionError):return self.send_error(400)
         if SERVER and self.path=='/position':
             try:

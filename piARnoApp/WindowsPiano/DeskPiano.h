@@ -8,6 +8,7 @@
 #include "FrontTrack.h"
 #include "DeskShadow.h"
 #include "FrontMotion.h"
+#include "AirAim.h"
 #include "VisionProbe.h"
 #include <deque>
 #include <string_view>
@@ -179,7 +180,14 @@ struct Mode {
  bool lastPaired=false;
  int64_t pairedAt=-10000;
  bool front=false,pointerEnabled=true,pointerReverse=false;
- MotionPointer pointer,bonePointer;
+ MotionPointer pointer,bonePointer,freePointer;
+ AirAim aim;
+ AirAim::Pose sidePose;
+ int aimMask=AirAim::All,aimNote=-1;
+ void aimSettings(){
+  int config;
+  if(ifstream(root/"DeskHands"/"aim-mask.txt")>>config&&config>=0&&config<=15)aimMask=config;
+ }
  PianoPointer originalPointer;
  FrontMotion motion,boneMotion;
  bool pointing()const{return front&&pointerEnabled&&cameraTap()&&!editing;}
@@ -473,7 +481,10 @@ struct Mode {
   for(auto& obs:frames)if(obs.ms>accept&&t-obs.ms<180){
    if(front&&trace.is_open())trace<<"INFER "<<obs.ms<<" 1 "<<obs.inferenceWidth<<' '<<obs.singleGraph<<' '<<obs.inferEnd-obs.inferStart<<'\n';
    frontFrame(1,obs);take.observe(1,obs);
-   witness.update(obs,mirror,turn);trackCursor(witness,true);if(front)frontPair.push(tracks[1]);traceIndex(witness,true);
+   witness.update(obs,mirror,turn);trackCursor(witness,true);
+   if(front)sidePose=obs.count==1&&tracks[1].accepted&&!tracks[1].outlier?
+    AirAim::Pose::read(obs.ms,obs.hands[0],tracks[1].quality):AirAim::Pose{};
+   if(front)frontPair.push(tracks[1]);traceIndex(witness,true);
    surfaceFrame(witness,true);
    if(cameraTap()&&(!front||tracks[1].accepted))observeSideTap(obs.ms);
    else if(front)sideReturn.reset();
@@ -601,6 +612,7 @@ struct Mode {
  void clear(){
   if(guide.running())guide.suspend();
   finishTrigger("CANCEL",clockUs());
+  aim.reset();sidePose={};freePointer={};aimNote=-1;aimSettings();
   motion={};boneMotion={};pointer={};originalPointer={};bonePointer={};frontPair={};tracks[0]={};tracks[1]={};stereo={};cursors[0]={};cursors[1]={};
   shadow.reset();surface.flush();timing={};handFrame={};selection.reset();jumpPrev=-1;jumpPrevMs=-1;jumpUntil=-1;lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
@@ -806,6 +818,14 @@ struct Mode {
                           surface,fused,matched,airborne(clockMs()));
   if(pointing()&&decision.onset){
    if(selected<0){detector.interrupt();return;}
+   if(!probe&&aimNote>=0&&aimNote!=selected){
+    if(trace.is_open())trace<<"AIM_LOCK "<<ms<<' '<<selected<<' '<<aimNote<<'\n';
+    selected=aimNote;
+    pointer.key=selected-engine.base;
+    pointer.pending=-1;
+    for(auto it=aim.samples.rbegin();it!=aim.samples.rend();++it)
+     if(it->key==selected){pointer.pos={it->x,it->y};break;}
+   }
    detector.stroke.down=decision.note=selected;
    if(detector.motion.held)detector.motion.locked=selected;
   }
@@ -887,11 +907,14 @@ struct Mode {
    else port.gate.silence();
   }
   if(pointing()){
-   if(changed||engine.visible!=1){pointer={};originalPointer={};bonePointer={};}
+   if(changed||engine.visible!=1){aim.reset();freePointer={};pointer={};originalPointer={};bonePointer={};}
    if(engine.visible==1&&tracks[0].accepted&&cursors[0].stamp==engine.now){
     auto ms=engine.now;
     originalPointer.update(ms,cursors[0].pos,pointerReverse,sim.held);
-    if(!motion.blocked)pointer.follow(ms,motion.euro.pos,pointerReverse,sim.held);
+    if(!motion.blocked){
+     pointer.follow(ms,motion.euro.pos,pointerReverse,sim.held);
+     freePointer.follow(ms,motion.euro.pos,pointerReverse,false);
+    }
     if(!boneMotion.blocked)bonePointer.follow(ms,boneMotion.euro.pos,pointerReverse,sim.held);
     if(trace.is_open())trace<<"MOTION "<<ms<<' '<<originalPointer.key<<' '<<pointer.key<<' '<<bonePointer.key
       <<' '<<motion.euro.pos.x<<' '<<motion.euro.pos.y<<' '<<boneMotion.bone.held<<' '<<boneMotion.blocked<<'\n';
@@ -911,7 +934,22 @@ struct Mode {
     if(trace.is_open())trace<<"POINTER "<<engine.now<<' '<<pointer.pos.x<<' '<<pointer.pos.y<<' '<<raw<<' '<<sim.held<<'\n';
    }
   }else selected=location.track(selection,plane,engine.base,engine.now,port.gate.down,airborne(t),front);
-  if(guide.running())guide.frame(engine.now,raw,selected,changed,trace);
+  int travel=raw;
+  aimNote=raw;
+  if(pointing()){
+   travel=freePointer.stamp==engine.now&&freePointer.key>=0?engine.base+freePointer.key:-1;
+   auto pose=raw>=0&&handFrame.count==1&&handFrame.ms==engine.now?
+    AirAim::Pose::read(engine.now,handFrame.hands[0],tracks[0].quality):AirAim::Pose{};
+   aim.step(pose,sidePose,pointer.pos.x,pointer.pos.y,raw,sim.held);
+   aimNote=aim.choose(raw,aimMask);
+   if(trace.is_open()&&raw>=0){
+    auto full=aim.choose(raw,AirAim::All);
+    trace<<"AIM "<<engine.now<<' '<<raw<<' '<<full<<' '<<aim.paired<<' '<<aim.predicted<<' '<<aim.movement;
+    for(int mask:{8,9,11})trace<<' '<<aim.choose(raw,mask);
+    trace<<' '<<travel<<' '<<aimMask<<'\n';
+   }
+  }
+  if(guide.running())guide.frame(engine.now,travel,selected,changed,trace);
   if(trace.is_open())trace<<"KEY "<<engine.now<<' '<<raw<<' '<<selected<<' '
     <<(selection.pending<0?-1:engine.base+selection.pending)<<' '<<port.gate.down<<'\n';
   if(trace.is_open()&&jumpUntil>=0&&engine.now>jumpUntil){

@@ -9,6 +9,12 @@
 <section><div class="tools"><h2>训练曲线</h2><small class="dot" id="legend">● 验证综合分</small><select class="end" id="history" aria-label="训练记录"></select></div>
 <svg id="chart" viewBox="0 0 690 190" role="img" aria-label="验证综合分随训练轮次变化"></svg>
 <div class="tools"><span id="info"></span><small id="time" class="end"></small></div><progress id="progress" value="0" max="100"></progress></section></div>
+<section id="airPanel" hidden style="margin-top:16px">
+<h2>手指鼠标 · 落键对照</h2>
+<p>同一批触发帧逐项加入锁键、预测、手掌和双摄。高亮为未增加回跳且未改错原有正确音的候选。回跳按候选键 110 ms 内返回统计。</p>
+<div id="airRows" style="overflow:auto"></div>
+<p>悬空为候选起音次数。缺音只统计已识别但未发声的敲击。延迟从触发帧算到软件起音，各方案共用原始时刻。</p>
+</section>
 <section id="visionPanel" hidden style="margin-top:16px">
 <h2>食指光标 · 同场回放</h2>
 <p>高亮为本场候选。抖动按归一化位移千分值统计，回跳指 180 ms 内返回原键。跟随时间从坐标跨键开始，不含相机和声音延迟。结果仅供复核。</p>
@@ -45,6 +51,10 @@ function chart(d){
 }
 function table(head,rows){return '<table><tr>'+head.map(h=>'<th>'+h+'</th>').join('')+'</tr>'+rows.map(r=>'<tr class="'+(r[0]?'pick':'')+'">'+r.slice(1).map(t=>'<td>'+t+'</td>').join('')+'</tr>').join('')+'</table>'}
 function draw(){
+ const air=state.air||[]
+ $('airPanel').hidden=!air.length
+ if(air.length)$('airRows').innerHTML=table(['场次','策略','连敲','换键','回跳','修正','改错','悬空','缺音','中位 / P95 ms'],air.flatMap(r=>
+   r.models.map((a,i)=>[r.pick===i,(r.live?'实测 ':'回放 ')+r.id.slice(0,6),['原指针','锁键','加预测','加手掌','加双摄'][i],a[0]+'/'+a[1],a[2]+'/'+a[3],a[4],a[5],a[6],r.totals[6],r.totals[1],r.totals.slice(3,5).map(x=>(x/1000).toFixed(1)).join(' / ')])))
  const v=state.vision
  $('visionPanel').hidden=!v
  if(v){
