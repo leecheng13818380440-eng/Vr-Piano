@@ -71,12 +71,25 @@ struct FrontTrack {
 // In desk coordinates, parallel camera baselines produce locally parallel
 // displacement lines. Reconstruct signed relative depth along their direction.
 // X and Y are desk coordinates, Z is disparity, not metric distance.
+struct FrontPair {
+ FrontTrack recent[3]{};
+ void push(const FrontTrack& s){
+  if(!s.accepted||s.outlier){*this={};return;}
+  recent[2]=recent[1];recent[1]=recent[0];recent[0]=s;
+ }
+ const FrontTrack* nearest(int64_t t)const{
+  const FrontTrack* best=nullptr;
+  for(auto& s:recent)if(s.accepted&&std::abs(t-s.stamp)<=35&&
+    (!best||std::abs(t-s.stamp)<std::abs(t-best->stamp)))best=&s;
+  return best;
+ }
+};
 struct FrontStereo {
  double x=0,y=0,z=0,error=0;
  int64_t at=-1;
  bool solve(const FrontTrack& l,const FrontTrack& r,const Plane& a,const Plane& b){
   at=-1;
-  if(!l.accepted||!r.accepted||std::abs(l.stamp-r.stamp)>35)return false;
+  if(l.outlier||r.outlier||!l.accepted||!r.accepted||std::abs(l.stamp-r.stamp)>35)return false;
   Plane::Projection A(a),B(b);
   using XY=Plane::XY;
   auto delta=[&](XY p,XY q){

@@ -21,9 +21,9 @@ struct DeskLocation {
   return {xy,k<0?-1:base+k};
  }
  int track(IndexSelection& selection,const Plane& plane,int base,int64_t t,
-           int locked,bool air)const{
+           int locked,bool air,bool front=false)const{
   if(raw<0){selection.reset();return -1;}
-  selection.update(plane,t,xy.x,xy.y,locked<0?-1:locked-base);
+  selection.update(plane,t,xy.x,xy.y,locked<0?-1:locked-base,front);
   if(air)return -1;
   return locked>=0?locked:selection.stable<0?-1:base+selection.stable;
  }

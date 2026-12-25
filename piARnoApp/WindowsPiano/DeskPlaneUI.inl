@@ -3,13 +3,14 @@
  FrontCursor cursors[2];
  FrontTrack tracks[2];
  FrontStereo stereo;
+ FrontPair frontPair;
  FrontTrack::Features posModel{4.958,-4.894,-3.567,-8.276,-1.291,-1.156};
  void trackCursor(Engine& e,bool aux){
   if(!front)return;
   auto& c=cursors[aux];
   auto& track=tracks[aux];
   if(tipState(e,e.now,true)!=4){
-   track.accepted=false;
+   track.accepted=false;c.suspect=true;
    if(e.visible>1||e.now-c.stamp>160){c={};track={};}
    return;
   }
@@ -28,14 +29,16 @@
    }
   }
   if(trace.is_open())trace<<"TIP "<<e.now<<' '<<aux<<' '<<track.raw.x<<' '<<track.raw.y<<' '<<track.quality<<' '<<track.accepted<<' '<<track.outlier<<' '<<track.tip.x<<' '<<track.tip.y<<'\n';
-  if(!track.accepted||track.outlier){c.suspect=true;return;}
+  if(!track.accepted||track.outlier){track.accepted=false;c.suspect=true;return;}
   if(!editing){f.x=float(track.tip.x);f.y=float(track.tip.y);}
   auto xy=c.update(e.now,{f.x,f.y});
   if(trace.is_open())trace<<"CURSOR "<<e.now<<' '<<aux<<' '<<f.x<<' '<<f.y<<' '<<xy.x<<' '<<xy.y<<' '<<c.suspect<<'\n';
+  // Keep vertical lift timing independent of the slower display filter.
+  if(!editing&&c.suspect&&std::abs(f.x-xy.x)>.038)track.accepted=false;
  }
  int64_t nextFit=0,nextRefit=0,fitStamp[2]{};
  void findFrontDesk(int64_t now){
-  if(!front||editing||guide.visible()||tuningOpen||!pairedDevices()||now<nextFit)return;
+  if(!front||surface.ready||engine.visible||sim.held||editing||guide.visible()||tuningOpen||!pairedDevices()||now<nextFit)return;
   if(frontLocated&&now<nextRefit)return;
   nextFit=now+450; nextRefit=now+900;
   Plane result[2];
@@ -151,7 +154,7 @@
  bool airborne(int64_t t)const{
   if(!cameraTap()||editing||sim.held||!pairedDevices())return false;
   if(front&&stereo.at>=0&&t-stereo.at<100&&tracks[0].accepted&&tracks[1].accepted
-     &&stereo.at==std::max(tracks[0].stamp,tracks[1].stamp)&&surface.ready)
+     &&stereo.at>=tracks[0].stamp&&surface.ready)
    return stereo.z>.85||surface.above(t);
   return surface.above(t);
  }

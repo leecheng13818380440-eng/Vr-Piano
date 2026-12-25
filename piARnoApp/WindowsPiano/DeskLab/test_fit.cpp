@@ -36,8 +36,24 @@ int main(int argc,char** argv){
   assert(c.update(40,{.7,.4}).x==.4&&c.suspect);
   assert(c.update(80,{.4,.3}).x==.4&&!c.suspect);
   c.update(120,{.6,.3});
-  assert(c.update(160,{.61,.3}).x>.58);
-  assert(c.update(500,{.2,.4}).x==.2);
+  auto x=c.update(160,{.61,.3}).x;
+  assert(x>.4&&x<=.467);
+  for(int t=200;t<=320;t+=40)c.update(t,{.61,.3});
+  assert(c.pos.x>.58&&c.visible(450)&&!c.visible(481));
+  FrontPair history;
+  FrontTrack q;q.accepted=true;q.stamp=100;history.push(q);
+  q.stamp=155;history.push(q);
+  assert(history.nearest(120)->stamp==100&&!history.nearest(200));
+  q.outlier=true;history.push(q);assert(!history.nearest(155));
+  Plane plane=frontSeed();Plane::Projection pr(plane);
+  IndexSelection sel;
+  for(int i=0;i<5;i++){
+   auto pt=pr.project(i==0?7.5:8.5,.1);
+   sel.update(plane,i*33,pt.x,pt.y,-1,true);
+   if(i<3)assert(sel.stable==12);
+  }
+  assert(sel.stable==14);
+  assert(c.update(600,{.2,.4}).x==.2);
   DeskSurface r;r.robust=true;
   Plane::XY v;
   for(int i=0;i<=8;i++)r.push(false,i*60,{i==4?.75:.5,.5});
@@ -49,6 +65,27 @@ int main(int argc,char** argv){
   assert(!r.stable(r.main,480,v));
  }
  if(argc==2){
+  std::ifstream input(argv[1]);std::string line;
+  FrontCursor cursor;Plane::XY old{},now{};
+  int64_t last=-1;int before=0,after=0,n=0,out=0;
+  while(std::getline(input,line)){
+   std::istringstream row(line);std::string tag;int64_t t;int aux;
+   if(!(row>>tag>>t>>aux)||aux)continue;
+   if(tag=="TIP"){
+    double x,y,quality;int accepted,bad;
+    if(row>>x>>y>>quality>>accepted>>bad)out=bad;
+   }
+   if(tag!="CURSOR")continue;
+   Plane::XY p,shown;
+   if(!(row>>p.x>>p.y>>shown.x>>shown.y))continue;
+   auto next=out?cursor.pos:cursor.update(t,p);
+   if(last>=0&&t-last<=60){
+    ++n;before+=DeskSurface::distance(old,shown)>.10;
+    after+=DeskSurface::distance(now,next)>.10;
+   }
+   last=t;old=shown;now=next;
+  }
+  printf("main <=60ms samples %d steps >0.10 recorded %d replay %d\n",n,before,after);
   for(auto tag:{"R2P","R2S"}){
    std::ifstream log(argv[1]);std::string line;
    FrontCursor c;Plane::XY prev{},shown{};

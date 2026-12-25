@@ -8,13 +8,14 @@ namespace desk {
 struct FrontCursor {
  using XY=Plane::XY;
  XY pos{},last{};
- int64_t stamp=-1;
+ int64_t stamp=-1,trusted=-1;
+ bool visible(int64_t now)const{return trusted>=0&&now>=trusted&&now-trusted<=160;}
  bool suspect=false;
  XY update(int64_t t,XY p){
   auto dist=[](XY a,XY b){return std::hypot(a.x-b.x,.65*(a.y-b.y));};
   auto dt=t-stamp;
   if(stamp<0||dt>200||dt<=0){
-   stamp=t;last=pos=p;suspect=false;return pos;
+   stamp=trusted=t;last=pos=p;suspect=false;return pos;
   }
   stamp=t;
   double d=dist(p,pos);
@@ -25,6 +26,9 @@ struct FrontCursor {
   if(!suspect){
    double fast=consistent?std::clamp((d-.008)/.035,0.,1.):0;
    double alpha=1-std::exp(-dt/(145.-130.*fast));
+   trusted=t;
+   // Bound catch-up after a rejected sample, including a sustained fast move.
+   alpha=std::min(alpha,std::clamp(.00165*dt,.025,.105)/std::max(d,1e-8));
    pos.x+=alpha*(p.x-pos.x);pos.y+=alpha*(p.y-pos.y);
   }
   return pos;

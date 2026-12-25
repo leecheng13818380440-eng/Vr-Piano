@@ -159,11 +159,11 @@ struct FrontFit{
 
 // Unit coordinates: one white-key width horizontally, full key depth vertically.
 struct IndexSelection {
- int stable=-1,pending=-1;
+ int stable=-1,pending=-1,votes=0;
  int64_t stamp=-1;
  double x=0,y=0;
  void reset(){*this=IndexSelection{};}
- void update(const Plane& plane,int64_t ms,double sx,double sy,int held){
+ void update(const Plane& plane,int64_t ms,double sx,double sy,int held,bool front=false){
   if(stamp>=ms)return;
   if(plane.hit(sx,sy)<0){reset();return;}
   auto pos=Plane::Projection(plane).inverse({sx,sy});
@@ -186,8 +186,8 @@ struct IndexSelection {
   if(candidate==stable||candidate!=key(u,v)){pending=-1;return;}
   for(double dx:{-.045,0.,.045})for(double dy:{-.018,0.,.018})
    if(key(x+dx,y+dy)==stable){pending=-1;return;}
-  if(candidate==pending){stable=candidate;pending=-1;}
-  else pending=candidate;
+  if(candidate!=pending){pending=candidate;votes=1;}
+  else if(++votes>=(front?3:2)){stable=candidate;pending=-1;}
  }
 };
 }

@@ -343,7 +343,7 @@ struct Mode {
   if(editing)return "EDIT";
   if(annotate>=0)return "LABEL";
   if(front&&!frontLocated)return "NO_DESK";
-  if(front&&engine.visible==1&&!tracks[0].accepted)return "UNSURE";
+  if(front&&(engine.visible>1||(engine.visible==1&&!tracks[0].accepted)))return "UNSURE";
   if(background)return "BACKGROUND";
   if(pausedInput)return "PAUSED";
   if(camera.state!=2||live.status!=1)return "NOT_READY";
@@ -414,7 +414,7 @@ struct Mode {
  int64_t retrySide=0;
  void stopSide(){
   restorePending=true;surface={};savedSurface={};
-  sideReturn.reset();side.end();second.shutdown();started=false;retrySide=0;
+  frontPair={};sideReturn.reset();side.end();second.shutdown();started=false;retrySide=0;
  }
  void observeSideTap(int64_t ms){
   int id=indexSlot(witness);
@@ -448,7 +448,7 @@ struct Mode {
   auto t=clockMs();
   for(auto& obs:frames)if(obs.ms>accept&&t-obs.ms<180){
    frontFrame(1,obs);take.observe(1,obs);
-   witness.update(obs,mirror,turn);trackCursor(witness,true);traceIndex(witness,true);
+   witness.update(obs,mirror,turn);trackCursor(witness,true);if(front)frontPair.push(tracks[1]);traceIndex(witness,true);
    surfaceFrame(witness,true);
    if(cameraTap()&&(!front||tracks[1].accepted))observeSideTap(obs.ms);
    else if(front)sideReturn.reset();
@@ -575,7 +575,7 @@ struct Mode {
  void clear(){
   if(guide.running())guide.suspend();
   finishTrigger("CANCEL",clockUs());
-  tracks[0]={};tracks[1]={};stereo={};cursors[0]={};cursors[1]={};
+  frontPair={};tracks[0]={};tracks[1]={};stereo={};cursors[0]={};cursors[1]={};
   shadow.reset();surface.flush();timing={};handFrame={};selection.reset();jumpPrev=-1;jumpPrevMs=-1;jumpUntil=-1;lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
@@ -774,7 +774,7 @@ struct Mode {
   const auto& tip=palm.tips[1];
   bool fused=surface.ready&&pairedDevices()&&engine.visible==1;
   IndexObservation f{ms,tip.x,tip.y,palm.indexPose};
-  auto decision=recognize(detector,f,raw,selected,selection.pending<0?-1:engine.base+selection.pending,
+  auto decision=recognize(detector,f,raw,selected,front||selection.pending<0?-1:engine.base+selection.pending,
                           surface,fused,matched,airborne(clockMs()));
   if(shadow.ready){
    shadow.step(ms,slot,palm.reach);
@@ -830,7 +830,9 @@ struct Mode {
   }
   if(surface.ready&&cameraTap()&&!editing){
    surface.check(t);
-   if(front&&pairedDevices()&&stereo.solve(tracks[0],tracks[1],surface.a,surface.b)){
+   auto pair=frontPair.nearest(engine.now);
+   if(front&&pairedDevices()&&pair&&tracks[0].stamp==engine.now&&stereo.solve(tracks[0],*pair,surface.a,surface.b)){
+    if(trace.is_open())trace<<"PAIR_MS "<<engine.now<<' '<<pair->stamp<<'\n';
     if(trace.is_open())trace<<"STEREO "<<stereo.at<<' '<<stereo.x<<' '<<stereo.y<<' '<<stereo.z<<' '<<stereo.error<<'\n';
    }else stereo.at=-1;
    if(trace.is_open())trace<<"HEIGHT "<<engine.now<<' '<<surface.checked<<' '<<surface.interpolated
@@ -857,10 +859,13 @@ struct Mode {
     <<(engine.visible&&engine.palms[slot].seen==engine.now?slot:-1)<<' '<<followSingle<<' '<<reason<<'\n';
   auto& tip=engine.palms[slot].tips[1];
   DeskLocation location{keyPosition(tip.x,tip.y),raw};
-  int selected=location.track(selection,plane,engine.base,engine.now,port.gate.down,airborne(t));
+  int selected=location.track(selection,plane,engine.base,engine.now,port.gate.down,airborne(t),front);
   if(guide.running())guide.frame(engine.now,raw,selected,changed,trace);
   if(trace.is_open())trace<<"KEY "<<engine.now<<' '<<raw<<' '<<selected<<' '
     <<(selection.pending<0?-1:engine.base+selection.pending)<<' '<<port.gate.down<<'\n';
+  if(trace.is_open()&&jumpUntil>=0&&engine.now>jumpUntil){
+   trace<<"JUMP_END "<<engine.now<<'\n';jumpUntil=-1;
+  }
   if(trace.is_open()&&raw>=0){
    auto dt=jumpPrevMs<0?9999:engine.now-jumpPrevMs;
    if(jumpPrev>=0&&raw!=jumpPrev&&dt<=90){
@@ -869,7 +874,7 @@ struct Mode {
     jumpUntil=engine.now+500;
    }
    jumpPrev=raw;jumpPrevMs=engine.now;
-  }else if(trace.is_open()&&jumpUntil>=0&&engine.now>jumpUntil){trace<<"JUMP_END "<<engine.now<<'\n';jumpUntil=-1;jumpPrev=-1;jumpPrevMs=-1;}
+  }
   updateTap(slot,raw,selected,reason);
  }
  void dispatchFrame(int64_t t){
@@ -987,8 +992,7 @@ struct Mode {
   }
   if(front&&port.enabled){
    auto& c=cursors[&camera==&second];
-   auto age=clockMs()-c.stamp;
-   bool fresh=c.stamp>=0&&age<=220;
+   bool fresh=c.visible(clockMs());
    if(fresh){
     float cx=x+c.pos.x*width,cy=y+viewY(c.pos.y,playerView)*height;
     bool uncertain=c.suspect||c.stamp!=engine.now;
@@ -1158,7 +1162,7 @@ struct Mode {
   for(int i=0;i<5;i++){float len=25-abs(2-i)*8.f;box(34+i*5,31-len*.5f,3,len,1.5f,green);}
   text(68,30,L"piARno",21,studio::white,0);
   text(180,30,front?L"前置双摄":take.enabled?L"桌面采集":L"十指桌面琴",19,studio::white,0);
-  if(front&&port.enabled&&frontLocated)text(360,30,L"自动透视已锁定",15,green,0);
+
   if(editing){
    if(sim.enabled)button(SurfaceFit,316,31,138,surface.step>=0?L"重新采点":L"双摄贴桌");
    if(!sim.enabled)text(720,76,fitStatus==2?L"双摄验证通过 · 请保存琴区":surface.step>=0?surfaceHint().c_str():fitStatus>0?L"已贴合桌沿 · 确认后保存":fitStatus<0?L"桌沿不清晰 · 请露出桌沿再试":L"适配桌面请移开手 · 双摄贴桌请用一根食指",16,fitStatus<0?0xffc364:green,.5f);
