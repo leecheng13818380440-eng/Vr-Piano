@@ -68,6 +68,9 @@ int main(int argc,char** argv){
   assert(st.solve(m,s,a,a)&&std::abs(st.z)<1e-6);
   m.tip=pr.project(7,.7);s.tip=pr.project(8,.7);
   assert(st.solve(m,s,a,a)&&std::abs(st.z-1)<1e-6);
+  assert(std::abs(st.mainX-7)<1e-6&&std::abs(st.sideX-8)<1e-6);
+  assert(std::abs(st.x-7.5)<1e-6&&std::abs(st.y-.7)<1e-6);
+  assert(st.at==m.stamp);
   s.stamp+=55;assert(!st.solve(m,s,a,a));
   s.stamp=m.stamp;s.tip=pr.project(7,.3);assert(!st.solve(m,s,a,a));
   puts("PASS joints, motion, outlier, disparity, asynchronous and inconsistent pairing");

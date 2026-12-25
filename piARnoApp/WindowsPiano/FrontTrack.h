@@ -85,7 +85,13 @@ struct FrontPair {
  }
 };
 struct FrontStereo {
+ // x/y are the fused position on the calibrated desk plane.  mainX/mainY
+ // and sideX/sideY retain the two independent plane intersections for
+ // diagnostics.  z is a signed relative-depth proxy along the local stereo
+ // baseline.  It is deliberately not reported as millimetres.
  double x=0,y=0,z=0,error=0;
+ double mainX=0,mainY=0,sideX=0,sideY=0;
+ double correctionX=0,correctionY=0;
  int64_t at=-1;
  bool solve(const FrontTrack& l,const FrontTrack& r,const Plane& a,const Plane& b){
   at=-1;
@@ -104,10 +110,22 @@ struct FrontStereo {
   double len=FrontTrack::norm(sum);
   if(n<3||len<.9*n)return false;
   XY axis{sum.x/len,sum.y/len};
-  auto d=delta(l.tip,r.tip),p=A.inverse(l.tip);
+   auto d=delta(l.tip,r.tip),p=A.inverse(l.tip),q=B.inverse(r.tip);
+   if(!(q.x>=-.25&&q.x<14.25&&q.y>-.35&&q.y<1.35))return false;
   error=std::abs(Plane::cross(axis,d));z=d.x*axis.x+d.y*axis.y;
   if(!(error<.36&&z>-.4&&z<5&&p.x>=0&&p.x<14&&p.y>-.25&&p.y<1.25))return false;
-  x=p.x;y=p.y;at=std::max(l.stamp,r.stamp);return true;
+   mainX=p.x;mainY=p.y;sideX=q.x;sideY=q.y;
+   // For a point above the desk, each calibrated view gives a different
+   // desk-plane intersection.  Their midpoint is the first-order
+   // triangulated desk position for a locally parallel baseline.  Keep the
+   // blend symmetric so either camera can be the fresher one.  The caller
+   // applies an additional temporal/step gate before using this point.
+   x=.5*(p.x+q.x);y=.5*(p.y+q.y);
+   correctionX=x-p.x;correctionY=y-p.y;
+   // The fused point is aligned to the current main-camera sample.  The
+   // secondary timestamp is still available through the accepted time gap.
+   at=l.stamp;
+   return true;
  }
 };
 }

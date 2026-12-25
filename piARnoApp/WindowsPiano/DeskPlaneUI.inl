@@ -5,6 +5,7 @@
  FrontTrack tracks[2];
  FrontStereo stereo;
  FrontPair frontPair;
+ int stereoUsedFrames=0,stereoFallbackFrames=0;
  FrontTrack::Features posModel{4.958,-4.894,-3.567,-8.276,-1.291,-1.156};
  void trackCursor(Engine& e,bool aux){
   if(!front)return;
