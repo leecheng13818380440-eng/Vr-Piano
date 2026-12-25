@@ -56,7 +56,7 @@
   if(!frontFit.add(result[0],result[1]))return;
   plane=result[0];frontLocated=true;selection.reset();
   if(trace.is_open()){
-   trace<<"DESK "<<now<<" ESTIMATE";
+   trace<<"DESK "<<now<<" AUTO_PERSPECTIVE "<<frontFit.confidence()<<" ESTIMATE";
    for(auto a:plane.p)trace<<' '<<a.x<<' '<<a.y;
    trace<<endl;
   }

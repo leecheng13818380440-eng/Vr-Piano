@@ -1148,6 +1148,7 @@ struct Mode {
   for(int i=0;i<5;i++){float len=25-abs(2-i)*8.f;box(34+i*5,31-len*.5f,3,len,1.5f,green);}
   text(68,30,L"piARno",21,studio::white,0);
   text(180,30,front?L"前置双摄":take.enabled?L"桌面采集":L"十指桌面琴",19,studio::white,0);
+  if(front&&port.enabled&&frontLocated)text(360,30,L"自动透视已锁定",15,green,0);
   if(editing){
    if(sim.enabled)button(SurfaceFit,316,31,138,surface.step>=0?L"重新采点":L"双摄贴桌");
    if(!sim.enabled)text(720,76,fitStatus==2?L"双摄验证通过 · 请保存琴区":surface.step>=0?surfaceHint().c_str():fitStatus>0?L"已贴合桌沿 · 确认后保存":fitStatus<0?L"桌沿不清晰 · 请露出桌沿再试":L"适配桌面请移开手 · 双摄贴桌请用一根食指",16,fitStatus<0?0xffc364:green,.5f);

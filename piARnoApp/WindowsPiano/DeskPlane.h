@@ -144,6 +144,7 @@ inline bool frontDesk(Plane& out,const std::vector<unsigned char>& frame,int w,i
 }
 struct FrontFit{
  Plane prior[2];int count=0;
+ double confidence()const{return std::clamp(count/3.0,0.0,1.0);}
  bool add(const Plane& main,const Plane& side){
   bool steady=count>0;
   for(int k=0;k<2;k++){
