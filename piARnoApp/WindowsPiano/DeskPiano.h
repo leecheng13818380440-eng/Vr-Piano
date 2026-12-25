@@ -963,7 +963,7 @@ struct Mode {
   glTexCoord2f(1-u,1-v);glVertex2f(x+width,y+height);glTexCoord2f(u,1-v);glVertex2f(x,y+height);
   glEnd();glDisable(GL_TEXTURE_2D);
   if(port.enabled && &camera==&second&&surface.ready&&(!front||editing||overlayFront||guide.visible()))drawSideSurface(x,y,width,height);
-  if(port.enabled){if(&camera==&::camera&&(!front||editing||(frontLocated&&(overlayFront||guide.visible())))){drawPlane(x,y,width,height);if(!editing)restoreHands(x,y,width,height);else if(!sim.enabled)return;}}
+  if(port.enabled){if(&camera==&::camera){drawPlane(x,y,width,height);if(!editing)restoreHands(x,y,width,height);else if(!sim.enabled)return;}}
   else if(engine.ready&&!engine.fixed){
    for(int i=0;i<=14;i++){
     float pos=engine.left+i*engine.span/14;if(pos<0||pos>1)continue;

@@ -255,3 +255,8 @@ WindowsPiano 下 python DeskLab/front_sync.py --launch 打开采集版和训练�
 ## 32. 定位模型热更新和异常帧复核
 
 前置版自动暂存疑似错点，F10 复核，F8/F9 主动标注保留。仅点击后传数值特征，候选图像不落盘。GEIST 模型空闲时自动加载，已核对含 3 条真人标注的权重与实机 MODEL_APPLIED 一致。Win32 和隔离重训测试通过，下一步核对真人 TIP_CANDIDATE、TIPLABEL、MODEL_APPLIED 及同一动作下的跳点。详见 DeskLab/技术方案.md。
+
+### 2026-12-25 前置双摄投影显示修复
+- 前置模式主摄预览在桌面琴端口启用时始终绘制琴区投影。桌面高度校准继续决定贴合质量，不再阻止琴键显示。
+- 已用 uild.cmd 编译并启动 D:/piARnoBuild/PianoTable.exe --desk-sim --desk-front --desk-trace，窗口响应正常，日志持续写入。
+- 尚未完成真人画面截图核验，下一步由用户在前置窗口确认琴区位置及前后方向。
