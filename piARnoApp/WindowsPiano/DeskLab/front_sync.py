@@ -76,8 +76,30 @@ def sync(path):
     path.with_suffix('.front.json').write_text(json.dumps(result))
     return True
 
+def locate(root,path=None):
+    body=None
+    if path:
+        raw=path.read_bytes()
+        fields=list(map(float,raw.split()))
+        if len(fields)!=8:return
+        body=json.dumps(dict(id=hashlib.sha256(path.name.encode()+raw).hexdigest()[:20],
+                             view=int(fields[0]),error=fields[1],x=fields[2:])).encode()
+    req=urllib.request.Request(URL+'position',data=body,headers={'Origin':URL.rstrip('/'),'X-Center':'1'})
+    with urllib.request.urlopen(req,timeout=8) as r:model=json.load(r)
+    weights=model['weights']
+    if len(weights)!=6 or not all(math.isfinite(x) and abs(x)<100 for x in weights):raise ValueError('position model')
+    temp=root/'position.tmp'
+    temp.write_text(' '.join(map(str,weights)),encoding='ascii')
+    temp.replace(root/'position.txt')
+    if path:path.rename(path.with_suffix('.sent'))
+
 _seen={}
 def watch(root):
+    for path in root.glob('tip-*.label'):
+        try:locate(root,path)
+        except Exception as e:
+            (root/'front-sync-status.txt').write_text(str(e),encoding='utf8')
+            break
     # Retry completed, explicitly opted-in sessions if the tunnel reconnects.
     for path in sorted(root.glob('taps-*.log'),key=lambda f:f.stat().st_mtime,reverse=True)[:30]:
         if path.with_suffix('.front.json').exists():continue
@@ -100,6 +122,8 @@ if __name__=='__main__':
         from open_server import open_center,connected
         try:
             if '--reuse-center' not in sys.argv or not connected():open_center()
+        except Exception as e:(root/'front-sync-status.txt').write_text(str(e),encoding='utf8')
+        try:locate(root)
         except Exception as e:(root/'front-sync-status.txt').write_text(str(e),encoding='utf8')
         proc=subprocess.Popen([root.parent/'PianoTable.exe','--desk-sim','--desk-front','--desk-trace'],cwd=root.parent)
         while proc.poll() is None:

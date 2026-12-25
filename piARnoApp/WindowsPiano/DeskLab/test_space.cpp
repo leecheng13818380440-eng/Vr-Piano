@@ -307,6 +307,22 @@ int wmain(int argc,wchar_t** argv){
  m.second.deviceName=L"Other";m.surface={};m.restorePending=true;m.restoreSurface();
  assert(!m.surface.ready);
  puts("PASS click both fit buttons, collect, save, restore and reject wrong camera");
+ m.front=true;m.playerView=false;
+ for(int view=0;view<2;view++){
+  auto& src=view?m.side:m.live;src.status=1;
+  auto& e=view?m.witness:m.engine;
+  SendMessage(host,WM_KEYDOWN,view?VK_F9:VK_F8,0);
+  assert(m.annotate==view&&src.capture);
+  e.visible=1;e.now=desk::clockMs();auto& hand=e.palms[0];
+  hand.seen=e.now;hand.tips[1].x=.4f;hand.tips[1].y=.6f;
+  src.snapshotAt=e.now;src.sw=320;src.sh=240;src.snapshot.assign(320*240*4,80);
+  m.trackCursor(e,view);
+  assert(!m.frozen.empty()&&!src.capture);
+  m.renderPage();assert(m.fwView>0&&glGetError()==GL_NO_ERROR);
+  SendMessage(host,WM_KEYDOWN,VK_ESCAPE,0);
+  assert(m.frozen.empty()&&m.annotate<0);
+ }
+ puts("PASS independent F8/F9 frozen annotation and cancel");
  m.second.state=0;
  m.active=false;camera.state=0;
  puts("PASS Win32 short tap, PCM, repeat, lock, no hand, loss, focus, stale, same-key retrigger");

@@ -1,11 +1,34 @@
 #include "../DeskKeys.h"
 #include "../DeskSurface.h"
+#include "../FrontTrack.h"
 #include <cassert>
 #include <sstream>
 #include <fstream>
 #include <cstdio>
 using namespace desk;
 int main(int argc,char** argv){
+ {
+  FrontTrack m,s;
+  FrontTrack::Features model{4.958,-4.894,-3.567,-8.276,-1.291,-1.156};
+  std::array<FrontTrack::Joint,21> pts{};
+  pts[5]={.35,.45,0};pts[17]={.65,.45,0};
+  pts[6]={.45,.5,0};pts[7]={.45,.59,0};pts[8]={.45,.662,0};
+  m.update(pts,1,100,model);assert(m.accepted);
+  for(auto& p:pts)p.x+=.05;
+  m.update(pts,1,135,model);assert(m.accepted&&std::abs(m.tip.x-.50)<.001);
+  pts[8].x=.87;m.update(pts,1,170,model);assert(!m.accepted);
+  pts[8].x=.5;m.update(pts,1,205,model);assert(m.accepted);
+  Plane a=frontSeed();Plane::Projection pr(a);
+  s=m;
+  for(int i=0;i<5;i++){m.palm[i]=pr.project(i+3,.3);s.palm[i]=pr.project(i+4,.3);}
+  FrontStereo st;
+  assert(st.solve(m,s,a,a)&&std::abs(st.z)<1e-6);
+  m.tip=pr.project(7,.7);s.tip=pr.project(8,.7);
+  assert(st.solve(m,s,a,a)&&std::abs(st.z-1)<1e-6);
+  s.stamp+=55;assert(!st.solve(m,s,a,a));
+  s.stamp=m.stamp;s.tip=pr.project(7,.3);assert(!st.solve(m,s,a,a));
+  puts("PASS joints, motion, outlier, disparity, asynchronous and inconsistent pairing");
+ }
  {
   FrontCursor c;
   c.update(0,{.4,.3});

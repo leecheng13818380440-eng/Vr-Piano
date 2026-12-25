@@ -912,6 +912,15 @@ void loadChoice(int ix){
 LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
  auto& table=desk::mode;
  if(table.active){
+  if(table.front&&table.annotate>=0){
+   if(msg==WM_KEYDOWN&&wp==VK_ESCAPE)table.cancelLabel();
+   else if(msg==WM_LBUTTONDOWN)table.labelClick(lp);
+   if(msg==WM_KEYDOWN||msg==WM_LBUTTONDOWN||msg==WM_COMMAND)return 0;
+  }
+  if(table.front&&msg==WM_KEYDOWN&&(wp==VK_F8||wp==VK_F9)){
+   if(!(lp&(1L<<30)))table.requestLabel(wp==VK_F9);
+   return 0;
+  }
   if(msg==WM_DROPFILES){DragFinish(reinterpret_cast<HDROP>(wp));return 0;}
   if(table.sim.enabled&&wp==VK_SPACE&&(msg==WM_KEYDOWN||msg==WM_KEYUP)){
    if(msg==WM_KEYUP||!(lp&(1L<<30)))table.manual(msg==WM_KEYDOWN);

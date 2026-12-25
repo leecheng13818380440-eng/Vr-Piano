@@ -9,6 +9,11 @@
 <section><div class="tools"><h2>训练曲线</h2><small class="dot" id="legend">● 验证综合分</small><select class="end" id="history" aria-label="训练记录"></select></div>
 <svg id="chart" viewBox="0 0 690 190" role="img" aria-label="验证综合分随训练轮次变化"></svg>
 <div class="tools"><span id="info"></span><small id="time" class="end"></small></div><progress id="progress" value="0" max="100"></progress></section></div>
+<section id="posPanel" hidden style="margin-top:16px">
+<h2>前置指尖定位 · 独立训练</h2>
+<p id="posMetrics">正在连接定位模型…</p>
+<p>钢琴窗口按 F8 标注主摄，F9 标注副摄。点击定格画面中食指最末端，Esc 放弃。每份标注自动训练，下一次打开钢琴时加载。仅同步特征与偏差。</p>
+</section>
 <section id="review" hidden style="margin-top:16px">
 <div class="tools"><h2>前置双摄 · 失败片段复核</h2><small id="reviewInfo"></small><select class="end" id="take"></select></div>
 <div id="clips"></div>
@@ -91,6 +96,11 @@ $('clips').onclick=async e=>{
  if(!res.ok){text('reviewInfo','确认失败，请重试');return}
  await syncReview();$('clips').lastElementChild.scrollTop=pos
 }
-if(location.port==='18766'){syncReview();setInterval(syncReview,5000)}
+async function posMetrics(){
+ const r=await fetch('/position');if(!r.ok)return
+ const m=await r.json();$('posPanel').hidden=false
+ text('posMetrics','模拟训练 '+m.sim+' · 真人标注 '+m.labels+' · 模拟验证 '+m.valid+'   |   错点放行 '+m.accepted_bad+'/'+m.bad+' · 正常点拦截 '+m.rejected_good+'/'+m.good)
+}
+if(location.port==='18766'){posMetrics();setInterval(posMetrics,7000);syncReview();setInterval(syncReview,5000)}
 refresh();setInterval(refresh,1600)
 </script></html>

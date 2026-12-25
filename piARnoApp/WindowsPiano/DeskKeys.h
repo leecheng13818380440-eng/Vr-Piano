@@ -70,6 +70,7 @@ struct IndexPose {
  void approach(IndexPose b,float rate){y+=(b.y-y)*rate;z+=(b.z-z)*rate;}
 };
 struct Palm {
+ Hand joints;
  IndexPose indexPose;
  std::array<float,5> reach{};
  bool reacquired=false;
@@ -158,6 +159,7 @@ struct Engine {
    float scale=scaleOf(h,aspect);
    float move=std::hypot(p.x-a[9].x,(p.y-a[9].y)/aspect)/scale;
    bool acquired=now-p.seen>lossMs() || move>.78f;
+   p.joints=h;
    p.indexPose=IndexPose::from(h,aspect,scale);
    // Keep the index identical to historical LIFT/PROBE. Remove common
    // non-index reach from all five fingers for the shadow model only.

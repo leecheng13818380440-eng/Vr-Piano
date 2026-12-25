@@ -5,6 +5,7 @@
 #include "DeskRecognition.h"
 #include "DeskIndexTap.h"
 #include "DeskMic.h"
+#include "FrontTrack.h"
 #include "DeskShadow.h"
 #include <deque>
 #include <string_view>
@@ -14,6 +15,9 @@ inline int64_t clockMs(){
 }
 struct Live {
  atomic<bool> quit{false},fast{false};
+ atomic<bool> capture{false};
+ int64_t snapshotAt=0;int sw=0,sh=0;
+ vector<BYTE> snapshot;
  atomic<int> cost{0};
  atomic<int> status{0},fps{0}; // booting, ready, inference error
  thread worker;
@@ -71,6 +75,9 @@ struct Live {
      {
       lock_guard<mutex> guard(gate);
       if(queue.size()==4)queue.pop_front();
+      if(capture&&data.count==1){
+       snapshot=frame;snapshotAt=stamp;sw=w;sh=h;
+      }
       queue.push_back(data);
      }
      if(resultReady)SetEvent(resultReady);
@@ -171,6 +178,7 @@ struct Mode {
  DesktopTake take;
  glove::Port port;
  glove::Simulator sim;
+ #include "FrontLabel.inl"
  #include "DeskPlaneUI.inl"
  #include "GloveSimPanel.inl"
  // Camera and SPACE have separate input edges but share note locking,
@@ -333,7 +341,9 @@ struct Mode {
  const char* indexReason(int64_t t,int* key=nullptr)const{
   if(key)*key=-1;
   if(editing)return "EDIT";
+  if(annotate>=0)return "LABEL";
   if(front&&!frontLocated)return "NO_DESK";
+  if(front&&engine.visible==1&&!tracks[0].accepted)return "UNSURE";
   if(background)return "BACKGROUND";
   if(pausedInput)return "PAUSED";
   if(camera.state!=2||live.status!=1)return "NOT_READY";
@@ -352,6 +362,7 @@ struct Mode {
  const wchar_t* indexStatus(int64_t t)const{
   if(airborne(t))return L"双摄 · 指尖悬空";
   string_view why=indexReason(t);
+  if(why=="UNSURE")return L"指尖位置不确定 · 请露出食指关节";
   if(why=="NO_DESK")return L"请露出桌面，或点调整琴区";
   if(why=="NOT_READY")return L"主摄或模型未就绪";
   if(why=="STALE")return L"主摄画面延迟";
@@ -438,7 +449,8 @@ struct Mode {
    frontFrame(1,obs);take.observe(1,obs);
    witness.update(obs,mirror,turn);trackCursor(witness,true);traceIndex(witness,true);
    surfaceFrame(witness,true);
-   if(cameraTap())observeSideTap(obs.ms);
+   if(cameraTap()&&(!front||tracks[1].accepted))observeSideTap(obs.ms);
+   else if(front)sideReturn.reset();
    if(witness.ready&&engine.ready)pairGate.observe(witness,reverse);
    if(trace.is_open()){
     int valid=0;
@@ -562,7 +574,7 @@ struct Mode {
  void clear(){
   if(guide.running())guide.suspend();
   finishTrigger("CANCEL",clockUs());
-  cursors[0]={};cursors[1]={};
+  tracks[0]={};tracks[1]={};stereo={};cursors[0]={};cursors[1]={};
   shadow.reset();surface.flush();timing={};handFrame={};selection.reset();lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
@@ -585,6 +597,14 @@ struct Mode {
   setRun(false);studio::settings=false;studio::buttons.clear();
   restoreFront=camera.state!=0&&camera.state!=4;
   if(midi)midiInStop(midi);
+  if(front){
+   auto values=posModel;
+   ifstream in(root/"DeskHands"/"position.txt");
+   bool ok=true;
+   for(auto& v:values)if(!(in>>v)||!std::isfinite(v)||abs(v)>100)ok=false;
+   if(ok)posModel=values;
+   if(trace.is_open())trace<<"POSITION_MODEL "<<ok<<endl;
+  }
   active=true;background=false;startCamera();monitor.start();
   SetWindowTextW(host,L"piARno    /    十指桌面琴   ·   相机输入");
  }
@@ -614,7 +634,7 @@ struct Mode {
   if(guide.visible()){
    if(id==TestRest&&guide.running()&&cameraTap()){clear();return;}
    if(id==TestStop&&guide.running()){endGuide();return;}
-   if(id==TestClose&&!guide.running()){guide={};return;}
+   if(id==TestClose&&!guide.running()){guide={};if(front)startTrace();return;}
    if(id!=Back&&!(id==Report&&!guide.running())&&!(id==Pause&&guide.running()))return;
   }
   if(id==TapMode&&sim.enabled&&!editing){
@@ -815,6 +835,9 @@ struct Mode {
   }
   if(surface.ready&&cameraTap()&&!editing){
    surface.check(t);
+   if(front&&pairedDevices()&&stereo.solve(tracks[0],tracks[1],surface.a,surface.b)){
+    if(trace.is_open())trace<<"STEREO "<<stereo.at<<' '<<stereo.x<<' '<<stereo.y<<' '<<stereo.z<<' '<<stereo.error<<'\n';
+   }else stereo.at=-1;
    if(trace.is_open())trace<<"HEIGHT "<<engine.now<<' '<<surface.checked<<' '<<surface.interpolated
      <<' '<<surface.height(t)<<' '<<surface.nearLanding(t)<<'\n';
    if(trace.is_open())trace<<"SURFACE "<<engine.now<<' '<<surface.checked<<' '<<surface.residual<<' '<<airborne(t)<<' '<<surface.weight
@@ -852,11 +875,18 @@ struct Mode {
   if(cameraTap()&&guide.complete&&trace.is_open())endGuide();
  }
  void poll(){
+  if(annotate>=0){
+   if(!frozen.empty())return;
+   if(clockMs()>labelEnd)cancelLabel();
+  }
   if(take.busy()&&(background||pausedInput))take.cancel(L"已暂停，本次未保存");
   syncMic();
   if(guide.running()&&!trace)endGuide();
   if(trace.is_open()){
-   if(!guide.running()&&clockMs()>=traceEnd&&!sim.held)trace.close();
+   if(!guide.running()&&clockMs()>=traceEnd&&!sim.held){
+    trace.close();
+    if(front)startTrace();
+   }
    else if(suspended!=(pausedInput||background)){
     suspended=!suspended;
     trace<<(suspended?"PAUSE ":"RESUME ")<<clockMs()<<endl;
@@ -1117,6 +1147,7 @@ struct Mode {
   glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);ortho();buttons.clear();
   float dx=(W-1440)*.5f;
   glTranslatef(dx,0,0);
+  if(!frozen.empty()){drawLabel();SwapBuffers(dc);return;}
   box(0,0,1440,62,0,ground);box(0,61,1440,1,0,0x263950);
   for(int i=0;i<5;i++){float len=25-abs(2-i)*8.f;box(34+i*5,31-len*.5f,3,len,1.5f,green);}
   text(68,30,L"piARno",21,studio::white,0);
@@ -1175,6 +1206,7 @@ struct Mode {
     text(x+175,79+ph-24,tipState(e,clockMs())==4?L"食指已跟踪":L"请露出手掌和食指",15,studio::muted);
    };
    feed(34,camera,engine,live,false);feed(404,second,witness,side,true);
+   if(!guide.visible())text(394,79+ph-49,annotate>=0?L"等待单手入镜 · Esc 取消":L"定位标注   F8 主摄  /  F9 副摄",14,studio::white);
   }
   else if(sim.enabled&&!tuningOpen){
    bool linked=second.state==2;

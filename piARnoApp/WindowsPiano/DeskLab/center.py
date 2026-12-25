@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import random, uuid
 SERVER='--v3' in sys.argv
 if SERVER:
-    import front_review as review
+    import front_review as review, front_position as position
     HERE=ROOT=Path(__file__).resolve().parent
     DATA=ROOT/'LabData'
     ASSETS=ROOT/'assets'
@@ -189,6 +189,23 @@ def snapshot():
                 d['phase']='interrupted'
         return pack(dict(batch=summary or load(HOME/"batch.json",{}),workers=len(running),active=active,stopping=active and cancel.is_set(),best=best(),runs=runs))
 
+def position_model(sample=None):
+    folder=HOME/'position'
+    folder.mkdir(exist_ok=True,parents=True)
+    source=folder/'labels.json'
+    target=folder/'model.json'
+    with lock:
+        labels=load(source,{})
+        if sample is not None:
+            ident=review.check_id(sample['id'])
+            labels[ident]=position.validate(sample)
+            save(source,labels)
+        model=load(target)
+        if not model or model['labels']!=len(labels):
+            model=position.train(labels)
+            save(target,model)
+        return model
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def send(self,body,kind='application/json'):
@@ -207,6 +224,7 @@ class Handler(BaseHTTPRequestHandler):
                 page=page.replace("V2:'本组最佳'","V3:'本组最佳'").replace('t.V2[','t.V3[').replace("k==='V2'","k==='V3'").replace("Previous:'训练前最佳'","Previous:'训练前最佳 '+(d.baseline||'V2')")
                 page=page.replace("if(!d)return","if(!d)return; if(!b.top&&d.prior)text('score',pct(d.prior))")
             return self.send(page.encode(),'text/html')
+        if SERVER and self.path=='/position':return self.send(pack(position_model()))
         if SERVER and self.path=='/front':
             with lock:
                 files=sorted(FRONT.glob('*.json'),key=lambda f:f.stat().st_mtime,reverse=True)
@@ -217,6 +235,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get('Host')!=HOST or self.headers.get('Origin')!=URL or self.headers.get('X-Center')!='1':
             return self.send_error(403)
+        if SERVER and self.path=='/position':
+            try:
+                n=int(self.headers['Content-Length'])
+                if not 0<n<=4096:raise ValueError()
+                return self.send(pack(position_model(json.loads(self.rfile.read(n)))))
+            except (ValueError,KeyError,TypeError):return self.send_error(400)
         if SERVER and self.path in ('/front','/label'):
             try:
                 n=int(self.headers['Content-Length'])

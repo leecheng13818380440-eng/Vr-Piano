@@ -1,14 +1,34 @@
  bool playerView=true,overlayFront=false,frontLocated=false;
  FrontFit frontFit;
  FrontCursor cursors[2];
- void trackCursor(const Engine& e,bool aux){
+ FrontTrack tracks[2];
+ FrontStereo stereo;
+ FrontTrack::Features posModel{4.958,-4.894,-3.567,-8.276,-1.291,-1.156};
+ void trackCursor(Engine& e,bool aux){
   if(!front)return;
   auto& c=cursors[aux];
-  if(tipState(e,e.now)!=4){
-   if(e.visible>1||e.now-c.stamp>160)c={};
+  auto& track=tracks[aux];
+  if(tipState(e,e.now,true)!=4){
+   track.accepted=false;
+   if(e.visible>1||e.now-c.stamp>160){c={};track={};}
    return;
   }
-  auto& f=e.palms[e.palms[0].seen==e.now?0:1].tips[1];
+  auto& palm=e.palms[e.palms[0].seen==e.now?0:1];
+  auto& f=palm.tips[1];
+  auto& cam=aux?second:camera;
+  track.update(palm.joints.p,double(cam.w)/max(1,int(cam.h)),e.now,posModel);
+  if(annotate==int(aux)&&frozen.empty()){
+   auto& src=aux?side:live;
+   lock_guard<mutex> guard(src.gate);
+   if(src.snapshotAt==e.now&&!src.snapshot.empty()){
+    src.capture=false;frozen.swap(src.snapshot);fw=src.sw;fh=src.sh;
+    labelTrack=track;
+    labelSize=std::max(.045,hypot(track.palm[1].x-track.palm[4].x,(track.palm[1].y-track.palm[4].y)*fh/fw));
+   }
+  }
+  if(trace.is_open())trace<<"TIP "<<e.now<<' '<<aux<<' '<<track.raw.x<<' '<<track.raw.y<<' '<<track.quality<<' '<<track.accepted<<' '<<track.tip.x<<' '<<track.tip.y<<'\n';
+  if(!track.accepted){c.suspect=true;return;}
+  if(!editing){f.x=float(track.tip.x);f.y=float(track.tip.y);}
   auto xy=c.update(e.now,{f.x,f.y});
   if(trace.is_open())trace<<"CURSOR "<<e.now<<' '<<aux<<' '<<f.x<<' '<<f.y<<' '<<xy.x<<' '<<xy.y<<' '<<c.suspect<<'\n';
  }
@@ -139,16 +159,24 @@
   return surface.corrected({x,y},engine.now);
  }
  bool airborne(int64_t t)const{
-  return cameraTap()&&!editing&&!sim.held&&dual&&second.state==2&&side.status==1&&surface.above(t);
+  if(!cameraTap()||editing||sim.held||!pairedDevices())return false;
+  if(front&&stereo.at>=0&&t-stereo.at<100&&tracks[0].accepted&&tracks[1].accepted
+     &&stereo.at==std::max(tracks[0].stamp,tracks[1].stamp)&&surface.ready)
+   return stereo.z>.85||surface.above(t);
+  return surface.above(t);
  }
  void surfaceFrame(const Engine& e,bool aux){
   if(!surface.ready&&surface.step<0)return;
-  if(e.visible!=1){surface.miss(aux);return;}
+  if(e.visible!=1||(front&&!tracks[aux].accepted)){
+   if(front&&e.visible==1&&tracks[aux].rejects==1&&surface.step>=0)return;
+   surface.miss(aux);return;
+  }
   auto& palm=e.palms[e.palms[0].seen==e.now?0:1];
   auto& f=palm.tips[1];
   surface.push(aux,e.now,{f.x,f.y});
  }
- int tipState(const Engine& e,int64_t now)const{
+ int tipState(const Engine& e,int64_t now,bool raw=false)const{
+  if(front&&!raw&&e.visible==1&&!tracks[&e==&witness].accepted)return 3;
   if(now-e.now>270)return 0;
   if(e.visible!=1)return e.visible?2:1;
   auto& p=e.palms[e.palms[0].seen==e.now?0:1];
