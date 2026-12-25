@@ -9,6 +9,7 @@
 #include "DeskShadow.h"
 #include "FrontMotion.h"
 #include "AirAim.h"
+#include "StablePointer.h"
 #include "VisionProbe.h"
 #include <deque>
 #include <string_view>
@@ -181,6 +182,7 @@ struct Mode {
  int64_t pairedAt=-10000;
  bool front=false,pointerEnabled=true,pointerReverse=false;
  MotionPointer pointer,bonePointer,freePointer;
+ StablePointer stablePointer;
  AirAim aim;
  AirAim::Pose sidePose;
  int aimMask=AirAim::All,aimNote=-1;
@@ -612,7 +614,7 @@ struct Mode {
  void clear(){
   if(guide.running())guide.suspend();
   finishTrigger("CANCEL",clockUs());
-  palmOrder={};aim.reset();sidePose={};freePointer={};aimNote=-1;aimSettings();
+  palmOrder={};aim.reset();stablePointer={};sidePose={};freePointer={};aimNote=-1;aimSettings();
   motion={};boneMotion={};pointer={};originalPointer={};bonePointer={};frontPair={};tracks[0]={};tracks[1]={};stereo={};cursors[0]={};cursors[1]={};
   shadow.reset();surface.flush();timing={};handFrame={};selection.reset();jumpPrev=-1;jumpPrevMs=-1;jumpUntil=-1;lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
@@ -907,7 +909,7 @@ struct Mode {
    else port.gate.silence();
   }
   if(pointing()){
-   if(changed||engine.visible!=1){aim.reset();freePointer={};pointer={};originalPointer={};bonePointer={};}
+   if(changed||engine.visible!=1){aim.reset();stablePointer={};freePointer={};pointer={};originalPointer={};bonePointer={};}
    if(engine.visible==1&&tracks[0].accepted&&cursors[0].stamp==engine.now){
     auto ms=engine.now;
     originalPointer.update(ms,cursors[0].pos,pointerReverse,sim.held);
