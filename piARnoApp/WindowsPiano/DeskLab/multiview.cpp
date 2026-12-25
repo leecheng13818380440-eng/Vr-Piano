@@ -1,4 +1,22 @@
 #include "ReplayCore.h"
+#include <future>
+#include <atomic>
+// Independent outputs only. Merge in input order to keep serial scoring and ties.
+int workers=1;
+template<class Fn> void parallelFor(size_t n,Fn fn){
+ atomic<size_t> next{0};
+ auto drain=[&]{
+  for(;;){
+   size_t i=next.fetch_add(1);
+   if(i>=n)return;
+   fn(i);
+  }
+ };
+ vector<future<void>> tasks;
+ for(int i=1;i<workers&&i<int(n);i++)tasks.push_back(async(launch::async,drain));
+ drain();
+ for(auto& t:tasks)t.get();
+}
 #include "../DeskSpace.h"
 #include "../DeskShadow.h"
 #include "../DeskIndexTap.h"
@@ -98,7 +116,7 @@ Work capture(int id,int n,int step,int profile){
   if(split){s.w.samples.push_back({-1});s.low[0]=s.low[1]=0;}
   s.add(rig.observe(tips(j),tips(split?j:max(0,j-lag)),t,.65+profile*.45,profile*3),step);
  }
- if(profile==0)cout<<"geometry "<<id<<" "<<rig.seen<<"/"<<rig.total<<" MAE_mm "<<rig.error/max(1LL,rig.seen)<<endl;
+ if(workers==1&&profile==0)cout<<"geometry "<<id<<" "<<rig.seen<<"/"<<rig.total<<" MAE_mm "<<rig.error/max(1LL,rig.seen)<<endl;
  return move(s.w);
 }
 // Independent desk trajectories. Hover, stationary and sliding controls have no contacts.
@@ -154,12 +172,15 @@ struct Stats {
 };
 template<class Net> void compare(string group,const vector<Work>& data,const TapNet& v1,const Net& v2,float cut,const char* label="V2"){
  Stats r,a,b;double seconds=0;
- for(auto& w:data){
-  seconds+=w.samples.back().t*.001;
+ vector<array<Result,3>> results(data.size());
+ parallelFor(data.size(),[&](size_t i){
+  const auto& w=data[i];
   auto x=v1.predict(w.samples),y=v2.predict(w.samples);
-  r.add(run(w,{13.2f,0,1},true));
-  a.add(run(w,{},true,&x,.8f));
-  b.add(run(w,{},true,&y,cut));
+  results[i]={run(w,{13.2f,0,1},true),run(w,{},true,&x,.8f),run(w,{},true,&y,cut)};
+ });
+ for(size_t i=0;i<data.size();i++){
+  seconds+=data[i].samples.back().t*.001;
+  r.add(results[i][0]);a.add(results[i][1]);b.add(results[i][2]);
  }
  cout<<"duration "<<group<<" "<<seconds<<endl;
  r.show(group,"Finger");a.show(group,"V1");b.show(group,label);
@@ -169,6 +190,7 @@ int main(int argc,char** argv){
  bool v3=argc==8&&string(argv[7])=="--v3";
  bool center=argc==7||v3;
  if(argc!=3&&!center)return 2;
+ if(v3)if(auto value=getenv("PIARNO_THREADS"))workers=clamp(atoi(value),1,24);
  unsigned seed=center?stoul(argv[4]):0;
  tapmodel::Shadow ref;
  if(!ref.load(argv[1])||ref.tag!="da078fd9e2bdfc56")return 3;
@@ -181,13 +203,25 @@ int main(int argc,char** argv){
  CameraMap invalid;Anchor flat[8]{};assert(!invalid.fit(flat,8));
  vector<Work> train,valid,test[2],taps,hover;
  int id,n,held;
+ struct Job {int id,n,profile;vector<Work>* dest;size_t at;};
+ vector<Job> jobs;
+ auto queue=[&](vector<Work>& dest,int profile){
+  jobs.push_back({id,n,profile,&dest,dest.size()});dest.emplace_back();
+ };
  while(cin>>id>>n>>held){
-  if(held){for(int j:{0,1})test[j].push_back(capture(id,n,j?4:2,j));}
-  else if(id==90)valid.push_back(capture(id,n,2,0));
-  else for(int j:{0,1})train.push_back(capture(id,n,2,j));
+  if(held){for(int j:{0,1})queue(test[j],j);}
+  else if(id==90)queue(valid,0);
+  else for(int j:{0,1})queue(train,j);
  }
  if(test[0].size()!=6||train.size()!=28||valid.size()!=1)return 4;
- for(int i=0;i<360;i++)train.push_back(deskCase(center?int(10000+seed%1000000*400+i):1000+i,i%6,2));
+ parallelFor(jobs.size(),[&](size_t i){
+  auto j=jobs[i];
+  (*j.dest)[j.at]=capture(j.id,j.n,j.dest==&test[1]?4:2,j.profile);
+ });
+ train.resize(388);
+ parallelFor(360,[&](int i){
+  train[28+i]=deskCase(center?int(10000+seed%1000000*400+i):1000+i,i%6,2);
+ });
  for(int i=0;i<60;i++)valid.push_back(deskCase(3000+i,i%6,2));
  for(int i=0;i<120;i++)(i%6<3?taps:hover).push_back(deskCase(5000+i,i%6,2));
  if(v3)return trainCenter<TapNet3>(train,valid,test,taps,hover,v1,argv);

@@ -3,9 +3,11 @@
 #include <sstream>
 #include <vector>
 #include <map>
+#include "ReplayCore.h"
+#include "TapNet3.h"
 using namespace std;
 struct Stage {
-    vector<long long> ref,proxy,full,v2;
+    vector<long long> ref,proxy,full,candidate;
     map<long long,int> selected;
     void offsets(const vector<long long>& hits)const{
         size_t n=0;
@@ -36,8 +38,14 @@ int main(int argc,char** argv){
     tapmodel::Shadow candidate;
     bool compare=argc>3&&string(argv[2])=="--v2";
     if(compare&&(argc<5||!candidate.load(argv[3])||candidate.tag!="multiview-v2-001"))return 8;
-    for(int i=compare?4:2;i<argc;i++){
+    bool v3=argc>3&&string(argv[2])=="--v3";
+    TapNet3 net;
+    float cut=0;
+    if(v3&&(argc<5||!net.load(argv[3],cut)))return 9;
+    for(int i=(compare||v3)?4:2;i<argc;i++){
         candidate.reset();
+        TapNet3::Input input{};
+        long long last=-10000;
         ifstream file(argv[i]);
         if(!file)return 3;
         cout<<argv[i]<<" "<<s.tag<<endl;
@@ -93,7 +101,22 @@ int main(int argc,char** argv){
                 if(compare){
                     if(count==1)candidate.reset();
                     candidate.step(t,slot,reach);
-                    if(key>=0&&candidate.full.edge)a.v2.push_back(t);
+                    if(key>=0&&candidate.full.edge)a.candidate.push_back(t);
+                }
+                if(v3){
+                    // Same normalized feature stream as V1. No ground-truth height in NET.
+                    if(count==1){input={};last=-10000;}
+                    input.finger=1;
+                    for(int b=TapNet3::B-1;b>=0;b--){
+                        auto x=input.x[b];
+                        copy_backward(x,x+10,x+15);
+                        copy_n(b?input.x[b-1]+10:s.full.history.data(),5,x);
+                    }
+                    TapNet3::State state;
+                    if(count>=12&&t-last>=125&&net.forward(input,state)>=cut){
+                        last=t;
+                        if(key>=0)a.candidate.push_back(t);
+                    }
                 }
                 a.net++;
             }else if(!exact&&(name=="LIFT"||name=="PROBE")){
@@ -110,8 +133,12 @@ int main(int argc,char** argv){
             cout<<j<<" frames "<<a.frames<<" rule "<<a.ref.size()<<" proxy "<<a.proxy.size()
                 <<" paired "<<a.pairs(a.proxy);
             if(exact)cout<<" verified "<<a.net<<" full "<<a.full.size()<<" paired "<<a.pairs(a.full);
-            if(exact&&compare)cout<<" V2 "<<a.v2.size()<<" paired "<<a.pairs(a.v2);
-            if(exact&&compare){cout<<" V1";a.offsets(a.full);cout<<" V2";a.offsets(a.v2);}
+            if(exact&&v3){
+                cout<<" V3 "<<a.candidate.size()<<" paired "<<a.pairs(a.candidate);
+                a.offsets(a.candidate);
+            }
+            if(exact&&compare)cout<<" V2 "<<a.candidate.size()<<" paired "<<a.pairs(a.candidate);
+            if(exact&&compare){cout<<" V1";a.offsets(a.full);cout<<" V2";a.offsets(a.candidate);}
             cout<<endl;
         }
     }

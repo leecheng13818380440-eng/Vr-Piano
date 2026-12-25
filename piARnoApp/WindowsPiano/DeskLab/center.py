@@ -2,6 +2,8 @@
 import os, json, sys, time, hashlib, threading, subprocess, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+import random, uuid
 SERVER='--v3' in sys.argv
 if SERVER:
     HERE=ROOT=Path(__file__).resolve().parent
@@ -19,7 +21,8 @@ URL = 'http://'+HOST
 lock = threading.RLock()
 cancel = threading.Event()
 active = False
-current = None
+running = {}
+summary = {}
 
 def save(path, obj):
     tmp = path.with_suffix('.new')
@@ -54,29 +57,29 @@ def record(d, line):
     elif tag=='finished':
         d['checked']=int(v[0])
 
-def promote(d, folder):
+def promote(d, folder, commit=True):
     if not d.get('top') or d.get('checked')!=d['top'] or len(d['tests'])!=4 or any(len(t)!=4 for t in d['tests'].values()):
         raise ValueError('Incomplete validation')
     row=d['epochs'][d['top']-1]
     path=folder/f"epoch-{d['top']}.txt"
     d.update(score=row[2],path=str(path),sha=digest(path),promoted=False)
-    if d['score']>d['prior'] and d['reason']!='stopped':
+    if commit and d['score']>d['prior'] and d['reason']!='stopped':
         save(HOME/'best.json',{k:d[k] for k in ('id','score','path','sha','top')})
         d['promoted']=True
 
-def run_one(index,total,limit):
-    global current
-    seed=time.time_ns()%1000000
-    ident=time.strftime('%Y%m%d-%H%M%S')+f'-{seed:06}'
+def run_one(index,total,limit,seed,threads,group,baseline):
+    if cancel.is_set():return None
+    ident=time.strftime('%Y%m%d-%H%M%S')+f'-{group}-{index:02}'
     folder=HOME/ident
     folder.mkdir()
-    d=dict(id=ident,seed=seed,start=time.time(),index=index,total=total,limit=limit,
+    d=dict(id=ident,seed=seed,threads=threads,group=group,start=time.time(),index=index,total=total,limit=limit,
            phase='preparing',reason='limit',epochs=[],tests={},top=0)
     with lock:
-        current=d
+        if cancel.is_set():return None
+        running[ident]=d
         save(folder/'run.json',d)
     try:
-        prev=best()
+        prev=baseline or best()
         if 'sha' in prev and digest(Path(prev['path']))!=prev['sha']:
             raise ValueError('Stored model checksum mismatch')
         args=[ROOT/'center.exe',ROOT/'DeskHands/tapnet-v1.txt',folder,prev['path'],str(seed),str(limit),'8']
@@ -89,6 +92,7 @@ def run_one(index,total,limit):
             f.write(manifest)
         with (folder/'source.txt').open() as src, (folder/'training.log').open('w',encoding='utf8') as log:
             with subprocess.Popen(args,cwd=ASSETS,stdin=src,stdout=subprocess.PIPE,stderr=log,
+                                  env=dict(os.environ, PIARNO_THREADS=str(threads)),
                                   text=True,encoding='ascii',creationflags=subprocess.CREATE_NO_WINDOW|subprocess.BELOW_NORMAL_PRIORITY_CLASS) as proc:
                 for line in proc.stdout:
                     log.write(line)
@@ -103,7 +107,7 @@ def run_one(index,total,limit):
         with lock:
             if cancel.is_set():
                 d['reason']='stopped'
-            promote(d,folder)
+            promote(d,folder,commit=not SERVER)
             d.update(phase='done',end=time.time())
     except Exception as e:
         with lock:
@@ -111,24 +115,55 @@ def run_one(index,total,limit):
         cancel.set()
     finally:
         with lock:
+            running.pop(ident,None)
             save(folder/'run.json',d)
+            summary['completed']+=int(d['phase']=='done')
+    return d
+
+def select_batch(results, baseline):
+    if cancel.is_set() or not results or any(not d or d['phase']!='done' for d in results):
+        return
+    winner=max(results,key=lambda d:(d['score'],-d['index']))
+    if any(d['prior']!=winner['prior'] for d in results) or best()!=baseline:
+        raise ValueError('Training baseline changed')
+    if digest(Path(winner['path']))!=winner['sha']:
+        raise ValueError('Checkpoint changed')
+    promote(winner,HOME/winner['id'])
+    save(HOME/winner['id']/'run.json',winner)
+    summary.update(winner=winner['id'],promoted=winner['promoted'])
 
 def batch(count,limit):
     global active
     try:
-        for i in range(count):
-            if cancel.is_set():
-                break
-            run_one(i+1,count,limit)
+        baseline=best() if SERVER else None
+        budget=min(os.cpu_count() or 1,24) if SERVER else 1
+        jobs=min(count,budget)
+        seeds=random.SystemRandom().sample(range(1000000),count)
+        group=uuid.uuid4().hex[:10]
+        with lock:
+            summary.update(group=group,total=count,completed=0,jobs=jobs,budget=budget,start=time.time())
+        with ThreadPoolExecutor(max_workers=jobs) as pool:
+            futures=[pool.submit(run_one,i+1,count,limit,seed,
+                                 budget//jobs+int(i%jobs<budget%jobs),group,baseline)
+                     for i,seed in enumerate(seeds)]
+            results=[f.result() for f in futures]
+        with lock:
+            if SERVER:select_batch(results,baseline)
+            summary['stopped']=cancel.is_set()
+    except Exception as e:
+        with lock:summary['error']=str(e)
     finally:
         with lock:
+            summary['end']=time.time()
             active=False
+            save(HOME/'batch.json',summary)
 
 def start(count=1,limit=100):
     global active
     with lock:
         if active or count not in (1,3,10,50) or limit not in (12,50,100):
             return False
+        summary.clear()
         active=True
         cancel.clear()
         threading.Thread(target=batch,args=(count,limit)).start()
@@ -139,9 +174,9 @@ def snapshot():
         files=sorted(HOME.glob('*/run.json'),reverse=True)[:25]
         runs=[load(p) for p in files]
         for d in runs:
-            if d['phase'] not in ('done','error') and not (active and current and d['id']==current['id']):
+            if d['phase'] not in ('done','error') and not (active and d['id'] in running):
                 d['phase']='interrupted'
-        return pack(dict(active=active,stopping=active and cancel.is_set(),best=best(),runs=runs))
+        return pack(dict(batch=summary or load(HOME/"batch.json",{}),workers=len(running),active=active,stopping=active and cancel.is_set(),best=best(),runs=runs))
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self,*args): pass
@@ -170,7 +205,7 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 if active:
                     cancel.set()
-                    if current:(HOME/current['id']/'stop').touch()
+                    for ident in running:(HOME/ident/'stop').touch()
             return self.send(b'{}')
         if self.path=='/start':
             try:

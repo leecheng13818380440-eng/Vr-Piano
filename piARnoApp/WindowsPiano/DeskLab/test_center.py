@@ -29,3 +29,25 @@ with TemporaryDirectory() as tmp, patch.object(center, "HOME", Path(tmp)):
         assert not d["promoted"] and center.best()==first
     assert not center.start(0,12) and not center.start(1,1000)
     print("PASS: selection, incomplete, stopped, regression, tie and bounds")
+
+# A batch selects one winner irrespective of worker completion order.
+with TemporaryDirectory() as tmp, patch.object(center, "HOME", Path(tmp)):
+    folder = Path(tmp)
+    baseline = center.best()
+    jobs = []
+    for i,score in enumerate([0.8,0.77,0.8],1):
+        path = folder/str(i)
+        path.mkdir()
+        (path/"epoch-1.txt").write_text(str(i))
+        job=dict(d,id=str(i),index=i,phase="done",reason="early",prior=0.75,
+                 epochs=[[1,0.2,score]],top=1,checked=1)
+        center.promote(job,path,commit=False)
+        jobs.append(job)
+    assert center.best()==baseline
+    center.cancel.set()
+    center.select_batch(jobs,baseline)
+    center.cancel.clear()
+    assert center.best()==baseline
+    center.select_batch(list(reversed(jobs)),baseline)
+    assert center.best()["id"]=="1"
+    print("PASS: shared baseline, cancellation, deterministic tie and single promotion")

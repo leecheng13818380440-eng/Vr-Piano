@@ -32,13 +32,14 @@ function table(head,rows){return '<table><tr>'+head.map(h=>'<th>'+h+'</th>').joi
 function draw(){
  let s=state,b=s.best,r=s.runs[0],h=$('history')
  text('score',pct(b.score));text('best',b.top?'第 '+b.top+' 轮 · '+b.id:'原始 V2');text('path',b.path)
- let ids=s.runs.map(v=>v.id).join(',')
- if(h.dataset.ids!==ids){h.dataset.ids=ids;h.replaceChildren(...s.runs.map((v,i)=>new Option((i?'':'最新 · ')+v.id.slice(4,6)+'/'+v.id.slice(6,8)+' '+v.id.slice(9,15).match(/../g).join(':')+' · '+(v.promoted?'已选优':'训练记录'),v.id)));choice=''}
- let d=s.runs.find(v=>v.id===choice)||r
+ let ids=s.runs.map(v=>v.id+v.phase+v.promoted+s.batch?.winner).join(',')
+ if(h.dataset.ids!==ids){h.dataset.ids=ids;h.replaceChildren(...s.runs.map((v,i)=>new Option((i?'':'最新 · ')+v.id.slice(4,6)+'/'+v.id.slice(6,8)+' '+v.id.slice(9,15).match(/../g).join(':')+' · '+'第 '+v.index+' 组 · '+(v.promoted?'已选优':v.phase==='done'?'已完成':v.phase==='error'?'失败':'训练记录'),v.id)));if(!s.runs.some(v=>v.id===choice))choice='';h.value=d.id}
+ let d=s.runs.find(v=>v.id===(choice||s.batch?.winner))||r
  $('go').disabled=busy||s.stopping;text('go',s.active?(s.stopping?'正在收尾':'停止训练'):'开始训练');$('go').className=s.active?'stop':''
  $('limit').disabled=$('count').disabled=s.active
  const labels={training:'训练中',testing:'独立测试中',error:'运行失败',done:'已完成',preparing:'生成样本中',interrupted:'训练中断'}
- text('status',s.active?'第 '+(r?.index||1)+' / '+(r?.total||1)+' 组 · '+(labels[r?.phase]||'启动中'):labels[r?.phase]||'待训练')
+ let batch=s.batch||{}
+ text('status',batch.error|| (batch.total?('已完成 '+batch.completed+' / '+batch.total+' 组 · '+(s.active?s.workers+' 组并行':batch.stopped?'已停止':batch.winner?'最佳为第 '+Number(batch.winner.slice(-2))+' 组':'已结束')):labels[r?.phase]||'待训练'))
  if(!d)return
  let a=d.epochs,last=a.at(-1),best=a[d.top-1]
  chart(d)

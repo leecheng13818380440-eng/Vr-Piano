@@ -7,19 +7,19 @@ struct Validation {
  double capture=0,desk=0;
 };
 template<class Net> Validation validateCenter(const Net& net,const vector<Work>& data,float fixed=0){
- vector<Scores> cache;
- for(auto& w:data)cache.push_back(net.predict(w.samples));
- Validation best;
- for(int k=5;k<=95;k+=5){
+ vector<Scores> cache(data.size());
+ parallelFor(data.size(),[&](size_t i){cache[i]=net.predict(data[i].samples);});
+ vector<Validation> choices(fixed?1:19);
+ parallelFor(choices.size(),[&](size_t i){
+  int k=int(i+1)*5;
   float cut=fixed?fixed:k*.01f;
   Stats a,b;
   for(size_t j=0;j<data.size();j++)
    (j?b:a).add(run(data[j],{},false,&cache[j],cut));
   double score=(a.f1()+b.f1())*.5;
-  if(score>best.score)best={score,cut,a.f1(),b.f1()};
-  if(fixed)break;
- }
- return best;
+  choices[i]={score,cut,a.f1(),b.f1()};
+ });
+ return *max_element(choices.begin(),choices.end(),[](auto a,auto b){return a.score<b.score;});
 }
 void checkpoint(const TapNet& model,float cut,const filesystem::path& path){
  ofstream file(path);
