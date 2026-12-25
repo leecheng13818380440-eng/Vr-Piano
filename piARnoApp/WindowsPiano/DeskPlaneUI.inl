@@ -27,7 +27,7 @@
     labelSize=std::max(.045,hypot(track.palm[1].x-track.palm[4].x,(track.palm[1].y-track.palm[4].y)*fh/fw));
    }
   }
-  if(trace.is_open())trace<<"TIP "<<e.now<<' '<<aux<<' '<<track.raw.x<<' '<<track.raw.y<<' '<<track.quality<<' '<<track.accepted<<' '<<track.tip.x<<' '<<track.tip.y<<'\n';
+  if(trace.is_open())trace<<"TIP "<<e.now<<' '<<aux<<' '<<track.raw.x<<' '<<track.raw.y<<' '<<track.quality<<' '<<track.accepted<<' '<<track.outlier<<' '<<track.tip.x<<' '<<track.tip.y<<'\n';
   if(!track.accepted){c.suspect=true;return;}
   if(!editing){f.x=float(track.tip.x);f.y=float(track.tip.y);}
   auto xy=c.update(e.now,{f.x,f.y});

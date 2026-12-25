@@ -7,8 +7,9 @@ struct FrontTrack {
  struct Joint { double x,y,z; };
  XY tip{},dip{},velocity{},raw{},predicted{};
  int64_t stamp=-1;
- int rejects=0;
+ int rejects=0,jumpRejects=0;
  double quality=0;
+ bool outlier=false;
  bool accepted=false;
  Features features{};
  std::array<XY,5> palm{};
@@ -37,12 +38,27 @@ struct FrontTrack {
   double horizon=std::min(.075,dt);
   predicted=continuous?XY{tip.x+base.x-dip.x+velocity.x*horizon,tip.y+base.y-dip.y+velocity.y*horizon}:raw;
   auto diff=Plane::sub(raw,predicted);
+  outlier=false;
+  if(continuous){
+   double jump=norm(diff);
+   double prior=norm(velocity);
+   double align=diff.x*velocity.x+diff.y*velocity.y;
+   bool contradictory=prior<.045||align<0;
+   if(jump>.115&&contradictory){
+    outlier=true;++jumpRejects;++rejects;
+    accepted=true;quality=std::min(quality,.31);
+    tip=predicted;dip=base;stamp=t;
+    velocity.x*=.72;velocity.y*=.72;
+    return;
+   }
+  }
   features=encode(a,b,c,aspect,std::hypot(diff.x,diff.y/aspect)/size,size);
   double score=0;
   for(int i=0;i<6;i++)score+=features[i]*model[i];
   quality=1/(1+std::exp(-score));
   accepted=quality>=.35&&raw.x>0&&raw.y>0&&raw.x<1&&raw.y<1;
   if(!accepted){++rejects;return;}
+  jumpRejects=0;
   double gain=continuous?std::clamp(.38+.43*quality+.3*features[3],.4,.97):1.;
   tip={predicted.x+gain*diff.x,predicted.y+gain*diff.y};
   if(continuous){

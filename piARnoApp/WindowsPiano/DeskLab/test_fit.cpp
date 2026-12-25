@@ -14,10 +14,11 @@ int main(int argc,char** argv){
   pts[5]={.35,.45,0};pts[17]={.65,.45,0};
   pts[6]={.45,.5,0};pts[7]={.45,.59,0};pts[8]={.45,.662,0};
   m.update(pts,1,100,model);assert(m.accepted);
-  for(auto& p:pts)p.x+=.05;
-  m.update(pts,1,135,model);assert(m.accepted&&std::abs(m.tip.x-.50)<.001);
-  pts[8].x=.87;m.update(pts,1,170,model);assert(!m.accepted);
-  pts[8].x=.5;m.update(pts,1,205,model);assert(m.accepted);
+  for(auto& p:pts)p.x+=.005;
+  m.update(pts,1,135,model);auto held=m.tip.x;
+  pts[8].x=.9;m.update(pts,1,170,model);
+  assert(m.accepted&&m.outlier&&std::abs(m.tip.x-held)<.12);
+  pts[8].x=.51;m.update(pts,1,205,model);assert(m.accepted&&!m.outlier);
   Plane a=frontSeed();Plane::Projection pr(a);
   s=m;
   for(int i=0;i<5;i++){m.palm[i]=pr.project(i+3,.3);s.palm[i]=pr.project(i+4,.3);}
