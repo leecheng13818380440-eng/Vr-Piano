@@ -17,7 +17,11 @@
    button(SimFirst,1181,147,198,L"模拟信号");
    int key=visionKey(clockMs());
    text(798,198,front&&!pointing()&&!frontLocated?L"正在寻找两路画面中的桌沿":pointing()&&!sim.held?L"移动蓝点，敲桌弹奏":tapHint(),23,green,0,580);
-   text(798,237,front&&!pointing()&&!frontLocated?L"请抬高镜头并向下倾斜，露出桌沿和完整桌面":key<0?indexStatus(clockMs()):L"当前选键   "+wide(pitch(key))+L"     ·     只抬食指，手掌保持放松",16,studio::white,0,580);
+   wstring pointerHint=front&&!pointing()&&!frontLocated?L"请抬高镜头并向下倾斜，露出桌沿和完整桌面":
+    pointing()&&surface.ready?(L"三维 Z "+to_wstring(stereo.z)+
+      (liftClickHeld?L"  ·  抬指点击中":L"  ·  抬指点击待机")):
+    key<0?indexStatus(clockMs()):L"当前选键   "+wide(pitch(key))+L"     ·     只抬食指，手掌保持放松";
+   text(798,237,pointerHint,16,studio::white,0,580);
    if(bottom>375){
     box(798,266,580,8,4,ground);
     float lift=std::clamp(tap.level,0.f,1.f);

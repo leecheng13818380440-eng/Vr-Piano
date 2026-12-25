@@ -6,6 +6,33 @@
  FrontStereo stereo;
  FrontPair frontPair;
  int stereoUsedFrames=0,stereoFallbackFrames=0;
+ double liftBaseZ=0;
+ bool liftBaseReady=false,liftClickHeld=false;
+ int liftClickKey=-1;
+ void updateLiftClick(int64_t ms){
+  if(!pointing()||!surface.ready){
+   if(liftClickHeld){triggerOutput(-1,"LIFT_RELEASE_LOST");liftClickHeld=false;liftClickKey=-1;}
+   liftBaseReady=false;return;
+  }
+  if(stereo.at!=ms){
+   if(liftClickHeld){triggerOutput(-1,"LIFT_RELEASE_PAIR_LOST");liftClickHeld=false;liftClickKey=-1;}
+   return;
+  }
+  double z=stereo.z;
+  if(!liftBaseReady){liftBaseZ=z;liftBaseReady=true;}
+  double rise=z-liftBaseZ;
+  // Learn only the low, resting band.  The upper band is a relative stereo
+  // height, so the same gesture works at different desk positions.
+  if(!liftClickHeld&&rise<.28)liftBaseZ=.96*liftBaseZ+.04*z;
+  if(!liftClickHeld&&rise>.70&&pointer.key>=0){
+   liftClickHeld=true;liftClickKey=engine.base+pointer.key;
+   triggerOutput(liftClickKey,"LIFT_CLICK");
+  }else if(liftClickHeld&&rise<.25){
+   triggerOutput(-1,"LIFT_RELEASE");liftClickHeld=false;liftClickKey=-1;
+  }
+  if(trace.is_open())trace<<"LIFT3D "<<ms<<' '<<stereo.x<<' '<<stereo.y<<' '<<z<<' '
+   <<liftBaseZ<<' '<<rise<<' '<<(liftClickHeld?liftClickKey:-1)<<'\n';
+ }
  FrontTrack::Features posModel{4.958,-4.894,-3.567,-8.276,-1.291,-1.156};
  void trackCursor(Engine& e,bool aux){
   if(!front)return;

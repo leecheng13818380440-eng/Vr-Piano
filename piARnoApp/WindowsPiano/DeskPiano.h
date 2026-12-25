@@ -615,7 +615,7 @@ struct Mode {
   if(guide.running())guide.suspend();
   finishTrigger("CANCEL",clockUs());
   palmOrder={};aim.reset();stablePointer={};sidePose={};freePointer={};aimNote=-1;aimSettings();
-   motion={};boneMotion={};pointer={};originalPointer={};bonePointer={};frontPair={};tracks[0]={};tracks[1]={};stereo={};stereoUsedFrames=0;stereoFallbackFrames=0;cursors[0]={};cursors[1]={};
+   motion={};boneMotion={};pointer={};originalPointer={};bonePointer={};frontPair={};tracks[0]={};tracks[1]={};stereo={};stereoUsedFrames=0;stereoFallbackFrames=0;liftBaseZ=0;liftBaseReady=false;liftClickHeld=false;liftClickKey=-1;cursors[0]={};cursors[1]={};
   shadow.reset();surface.flush();timing={};handFrame={};selection.reset();jumpPrev=-1;jumpPrevMs=-1;jumpUntil=-1;lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
@@ -993,7 +993,9 @@ struct Mode {
    }
    jumpPrev=raw;jumpPrevMs=engine.now;
   }
-  updateTap(slot,raw,selected,reason);
+   bool liftMode=pointing()&&surface.ready;
+   if(liftMode)updateLiftClick(engine.now);
+   else updateTap(slot,raw,selected,reason);
  }
  void dispatchFrame(int64_t t){
   if(port.enabled)updateIndex(t);
