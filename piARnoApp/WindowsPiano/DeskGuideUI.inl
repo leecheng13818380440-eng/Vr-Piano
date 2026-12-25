@@ -12,12 +12,16 @@
   sim.select(port.gate,cameraTap()?glove::Simulator::CameraTap:glove::Simulator::Manual);
   trace<<"# TEST_TRIAL id stage attempt target selected sound delay_us off early changed motion_frames cancelled\n";
   trace<<"TEST_BEGIN "<<clockMs()<<" 1 "<<followSingle<<' '<<mirror<<' '<<turn<<(cameraTap()?" VISION":" SPACE")<<endl;
+  frontFrames[0]=frontFrames[1]=0;
+  if(front&&cameraTap())trace<<"FRONT_BEGIN 1"<<endl;
   guide.next(DeskGuide::Seek,trace,clockMs());
  }
  void endGuide(){
   finishTrigger("CANCEL",clockUs());
   if(cameraTap())trace<<"PROBE_RESULT "<<guide.probed<<' '<<guide.wouldSound<<endl;
-  guide.summary(trace);trace.close();
+  guide.summary(trace);
+  if(front&&cameraTap())trace<<"FRONT_END "<<frontFrames[0]<<' '<<frontFrames[1]<<endl;
+  trace.close();
   guide.writeError=!trace;guide.stage=DeskGuide::Result;
   engine.base=guide.savedBase;pausedInput=false;clear();
  }
@@ -44,7 +48,7 @@
     L"空格到软件起音    中位 "+to_wstring(d.first)+L" μs    P95 "+to_wstring(d.second)+L" μs";
    row(268,delay,green,16);
    if(bottom>385)row(299,cameraTap()?L"仅统计已识别的敲击    中断重做 "+n(g.cancelled)+L" 次":L"跟踪阶段按空格 "+n(g.unplanned)+L" 次      中断重做 "+n(g.cancelled)+L" 次",muted,14);
-   row(bottom-42,tracePath.filename().wstring(),muted,14);
+   row(bottom-42,front&&cameraTap()?L"主 / 副 "+n(frontFrames[0])+L" / "+n(frontFrames[1])+L" 帧 · 在 GEIST 训练中心复核配对片段":tracePath.filename().wstring(),muted,14);
    button(TestClose,798,bottom,136,L"返回模拟器");
    button(Report,976,bottom,168,L"全部输入统计",true);
    button(TestStart,1218,bottom,162,L"重新测试",false,true);
@@ -54,7 +58,7 @@
   int phase=max(1,int(g.stage)-1);
   const wchar_t* titles[]={L"食指跟踪",L"定点连按",L"黑白键切换",L"按住滑动"};
   row(105,L"引导测试    "+n(phase)+L" / 4     "+titles[phase-1],studio::white,19);
-  text(1380,105,paused?L"已暂停":L"●  记录中",14,paused?amber:green,1);
+  text(1380,105,paused?L"已暂停":front&&cameraTap()?L"主 "+n(frontFrames[0])+L"  副 "+n(frontFrames[1]):L"●  记录中",14,paused?amber:green,1);
   for(int i=0;i<4;++i){
    float x=798+147*i;
    box(x,129,141,5,2,0x30445c);

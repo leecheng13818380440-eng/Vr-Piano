@@ -9,6 +9,10 @@
 <section><div class="tools"><h2>训练曲线</h2><small class="dot" id="legend">● 验证综合分</small><select class="end" id="history" aria-label="训练记录"></select></div>
 <svg id="chart" viewBox="0 0 690 190" role="img" aria-label="验证综合分随训练轮次变化"></svg>
 <div class="tools"><span id="info"></span><small id="time" class="end"></small></div><progress id="progress" value="0" max="100"></progress></section></div>
+<section id="review" hidden style="margin-top:16px">
+<div class="tools"><h2>前置双摄 · 失败片段复核</h2><small id="reviewInfo"></small><select class="end" id="take"></select></div>
+<div id="clips"></div>
+<p class="muted">只确认你能确定的动作。橙色竖线代表判断帧。确认结果用于下批训练，未确认不参与。主副摄曲线分别缩放，仅表示动作趋势。</p></section>
 <article><section><div class="tools"><h2>独立测试</h2><nav class="end" id="tabs"><button data-key="desk" class="on">桌面敲击</button><button data-key="silent">悬空与滑动</button><button data-key="capture30">曲目 30 Hz</button><button data-key="stress15">压力 15 Hz</button></nav></div>
 <div class="pad" id="metrics"></div><div id="alert"></div><p class="muted" id="note"></p>
 <details><summary>查看每轮验证分数与训练损失</summary><div class="pad" id="epochs"></div></details></section></article>
@@ -59,5 +63,34 @@ async function refresh(){try{let s=await fetch('/state');state=await s.json();dr
 $('history').onchange=e=>{choice=e.target.value;draw()}
 $('tabs').onclick=e=>{if(e.target.dataset.key){tab=e.target.dataset.key;for(let v of $('tabs').children)v.classList.toggle('on',v===e.target);draw()}}
 $('go').onclick=async()=>{busy=true;$('go').disabled=true;try{await fetch(state.active?'/stop':'/start',{method:'POST',headers:{'X-Center':'1'},body:JSON.stringify({count:$('count').value,limit:$('limit').value})})}finally{busy=false;refresh()}}
+let reviewData=[],signature=''
+function plot(a,color){
+ const valid=a.filter(v=>v!=null),lo=Math.min(...valid),span=Math.max(.001,Math.max(...valid)-lo)
+ return '<svg width="128" height="37" viewBox="0 0 128 37"><path d="M123 0v37" stroke="#d78525"/><polyline fill="none" stroke="'+color+'" stroke-width="2" points="'+a.map((v,i)=>v==null?'':(123-10*i)+','+(31-25*(v-lo)/span)).join(' ')+'"/></svg>'
+}
+function renderClips(){
+ let d=reviewData.find(x=>x.id===$('take').value)
+ if(!d){text('clips','在前置双摄窗口点「采集并同步」，完成或结束引导测试后会自动同步配对特征。');return}
+ let rows=d.items.map(f=>[f.label!=null,(f.ms/1000).toFixed(2)+' 秒 · '+['','','悬空','C4','换键','滑动'][f.stage],f.kind,plot(f.x.filter((_,i)=>i%5===0),'#008773')+plot(f.side,'#4968aa'),f.gap+' ms',pct(f.p),[0,1,null].map((v,i)=>'<button data-ms="'+f.ms+'" data-label="'+i+'" style="'+(v!=null&&v===f.label?'background:#0a7766;color:white':'')+'">'+['没敲','敲了','撤销'][i]+'</button>').join(' ')])
+ $('clips').innerHTML='<p>本次配对窗口 '+d.paired+' · 候选 '+rows.length+'</p>'+(rows.length?'<div style="overflow:auto;max-height:330px">'+table(['时刻','原因','主摄 / 副摄','帧差','V3 分数','确认动作'],rows)+'</div>':d.paired?'没有发现可复核片段':'双摄有效窗口不足，请确认两路都能看到单只右手，再采集。')
+}
+async function syncReview(){
+ let res=await fetch('/front');if(!res.ok)return
+ let data=await res.json(),stamp=JSON.stringify(data)
+ if(signature===stamp)return
+ signature=stamp;reviewData=data.sessions
+ $('review').hidden=false;text('reviewInfo','下批训练可用 '+data.confirmed+' 条')
+ $('take').replaceChildren(...reviewData.map((v,i)=>new Option((i?'记录 ':'最近 ')+v.id.slice(0,8),v.id)))
+ renderClips()
+}
+$('take').onchange=renderClips
+$('clips').onclick=async e=>{
+ let a=e.target.dataset;if(!a.ms)return
+ let pos=$('clips').lastElementChild.scrollTop
+ let res=await fetch('/label',{method:'POST',headers:{'X-Center':'1'},body:JSON.stringify({id:$('take').value,ms:+a.ms,label:[0,1,null][+a.label]})})
+ if(!res.ok){text('reviewInfo','确认失败，请重试');return}
+ await syncReview();$('clips').lastElementChild.scrollTop=pos
+}
+if(location.port==='18766'){syncReview();setInterval(syncReview,5000)}
 refresh();setInterval(refresh,1600)
 </script></html>

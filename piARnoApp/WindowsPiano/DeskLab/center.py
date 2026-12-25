@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import random, uuid
 SERVER='--v3' in sys.argv
 if SERVER:
+    import front_review as review
     HERE=ROOT=Path(__file__).resolve().parent
     DATA=ROOT/'LabData'
     ASSETS=ROOT/'assets'
@@ -15,6 +16,7 @@ else:
     from lab import ASSETS, DATA, ROOT, HERE, works, HELD, pack
 
 HOME = DATA/('TrainingCenterV3' if SERVER else 'TrainingCenter')
+FRONT=HOME/'front'
 PORT=18766 if SERVER else 18765
 HOST = f'127.0.0.1:{PORT}'
 URL = 'http://'+HOST
@@ -40,7 +42,9 @@ def best():
 
 def record(d, line):
     tag,*v=line.split()
-    if tag=='prior':
+    if tag=='review':
+        d.update(reviewed=int(v[0]),hard=int(v[1]))
+    elif tag=='prior':
         d['prior']=float(v[0])
         d['baseline']=v[2] if len(v)>2 else 'V2'
         d['phase']='training'
@@ -67,7 +71,7 @@ def promote(d, folder, commit=True):
         save(HOME/'best.json',{k:d[k] for k in ('id','score','path','sha','top')})
         d['promoted']=True
 
-def run_one(index,total,limit,seed,threads,group,baseline):
+def run_one(index,total,limit,seed,threads,group,baseline,labels):
     if cancel.is_set():return None
     ident=time.strftime('%Y%m%d-%H%M%S')+f'-{group}-{index:02}'
     folder=HOME/ident
@@ -83,6 +87,12 @@ def run_one(index,total,limit,seed,threads,group,baseline):
         if 'sha' in prev and digest(Path(prev['path']))!=prev['sha']:
             raise ValueError('Stored model checksum mismatch')
         args=[ROOT/'center.exe',ROOT/'DeskHands/tapnet-v1.txt',folder,prev['path'],str(seed),str(limit),'8']
+        env=dict(os.environ, PIARNO_THREADS=str(threads))
+        env.pop('PIARNO_REVIEW',None)
+        if labels:
+            snapshot_file=folder/'review.txt'
+            snapshot_file.write_text(str(len(labels))+'\n'+'\n'.join(labels)+'\n',encoding='ascii')
+            env['PIARNO_REVIEW']=str(snapshot_file)
         if SERVER:
             args.append('--v3')
             manifest=''.join(f'{k} {n} {h}\n' for k,n,h in json.loads((ROOT/'manifest.json').read_bytes()))
@@ -92,7 +102,7 @@ def run_one(index,total,limit,seed,threads,group,baseline):
             f.write(manifest)
         with (folder/'source.txt').open() as src, (folder/'training.log').open('w',encoding='utf8') as log:
             with subprocess.Popen(args,cwd=ASSETS,stdin=src,stdout=subprocess.PIPE,stderr=log,
-                                  env=dict(os.environ, PIARNO_THREADS=str(threads)),
+                                  env=env,
                                   text=True,encoding='ascii',creationflags=subprocess.CREATE_NO_WINDOW|subprocess.BELOW_NORMAL_PRIORITY_CLASS) as proc:
                 for line in proc.stdout:
                     log.write(line)
@@ -141,10 +151,11 @@ def batch(count,limit):
         seeds=random.SystemRandom().sample(range(1000000),count)
         group=uuid.uuid4().hex[:10]
         with lock:
-            summary.update(group=group,total=count,completed=0,jobs=jobs,budget=budget,start=time.time())
+            labels=review.training_rows(FRONT) if SERVER else []
+            summary.update(reviewed=len(labels),group=group,total=count,completed=0,jobs=jobs,budget=budget,start=time.time())
         with ThreadPoolExecutor(max_workers=jobs) as pool:
             futures=[pool.submit(run_one,i+1,count,limit,seed,
-                                 budget//jobs+int(i%jobs<budget%jobs),group,baseline)
+                                 budget//jobs+int(i%jobs<budget%jobs),group,baseline,labels)
                      for i,seed in enumerate(seeds)]
             results=[f.result() for f in futures]
         with lock:
@@ -196,11 +207,38 @@ class Handler(BaseHTTPRequestHandler):
                 page=page.replace("V2:'本组最佳'","V3:'本组最佳'").replace('t.V2[','t.V3[').replace("k==='V2'","k==='V3'").replace("Previous:'训练前最佳'","Previous:'训练前最佳 '+(d.baseline||'V2')")
                 page=page.replace("if(!d)return","if(!d)return; if(!b.top&&d.prior)text('score',pct(d.prior))")
             return self.send(page.encode(),'text/html')
+        if SERVER and self.path=='/front':
+            with lock:
+                files=sorted(FRONT.glob('*.json'),key=lambda f:f.stat().st_mtime,reverse=True)
+                recent=[load(p) for p in files[:15]]
+                return self.send(pack(dict(sessions=recent,confirmed=len(review.training_rows(FRONT)))))
         if self.path=='/state':return self.send(snapshot())
         self.send_error(404)
     def do_POST(self):
         if self.headers.get('Host')!=HOST or self.headers.get('Origin')!=URL or self.headers.get('X-Center')!='1':
             return self.send_error(403)
+        if SERVER and self.path in ('/front','/label'):
+            try:
+                n=int(self.headers['Content-Length'])
+                if not 0<n<=12000000:raise ValueError()
+                body=json.loads(self.rfile.read(n))
+                ident=review.check_id(body['id'])
+                FRONT.mkdir(exist_ok=True)
+                file=FRONT/(ident+'.json')
+                with lock:
+                    data=load(file)
+                    if self.path=='/label':
+                        label=body['label']
+                        if label not in (0,1,None) or not data:raise ValueError()
+                        item=next(f for f in data['items'] if f['ms']==body['ms'])
+                        item['label']=label
+                        save(file,data)
+                    elif data is None:
+                        data=review.mine(body,best()['path'])
+                        save(file,data)
+                return self.send(pack(dict(id=ident,paired=data['paired'],clips=len(data['items']))))
+            except (KeyError,ValueError,TypeError,StopIteration,IndexError):
+                return self.send_error(400)
         if self.path=='/stop':
             with lock:
                 if active:

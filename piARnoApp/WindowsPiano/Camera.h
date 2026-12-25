@@ -60,7 +60,7 @@ struct Camera {
  // Desktop mode takes the latest unwarped frame, with no piano detector.
  bool raw=false;
  int selected=-1,deviceIndex=-1,deviceCount=0;
- wstring deviceName,excludeName,preferredName;
+ wstring deviceName,deviceId,excludeId,preferredName;
  int64_t frameTime=0;
  // Auto-reset notification. No backlog when inference is slower than video.
  HANDLE frameReady=CreateEventW(nullptr,FALSE,FALSE,nullptr);
@@ -183,11 +183,16 @@ struct Camera {
     devs[i]->Release();continue;
    }
    int slot=deviceCount++;
-   if(raw&&!excludeName.empty()&&name==excludeName){devs[i]->Release();continue;}
+   // Identical front cameras share their display name. Pair by MF endpoint.
+   WCHAR link[2048]{};
+   wstring id=name;
+   if(SUCCEEDED(devs[i]->GetString(MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK,link,2048,nullptr))&&*link)
+    id=link;
+   if(raw&&!excludeId.empty()&&id==excludeId){devs[i]->Release();continue;}
    bool preferred=!preferredName.empty()&&lower.find(preferredName)!=wstring::npos;
    if(raw?(selected>=0?slot==selected:(!device||(!matchedPreference&&(preferred||dedicated)))):dedicated){
     matchedPreference=preferred;
-    device=devs[i];deviceIndex=slot;deviceName=name;
+    device=devs[i];deviceIndex=slot;deviceName=name;deviceId=id;
    }
    devs[i]->Release();
   }
@@ -315,7 +320,7 @@ struct Camera {
  void shutdown(){stop=true;if(worker.joinable())worker.join();state=0;}
  ~Camera(){shutdown();if(frameReady)CloseHandle(frameReady);}
  void start(bool desktop=false,int index=-1,wstring exclude=L"",wstring preferred=L""){
-  shutdown();preferredName=preferred;excludeName=exclude;tuning.reset();stop=false;raw=desktop;selected=index;deviceIndex=-1;
+  shutdown();preferredName=preferred;excludeId=exclude;deviceId.clear();tuning.reset();stop=false;raw=desktop;selected=index;deviceIndex=-1;
   deviceName.clear();deviceCount=0;frameTime=0;dirty=false;pixels.clear();w=h=0;state=1;
   worker=thread([this]{
    CoInitializeEx(nullptr,COINIT_MULTITHREADED);MFStartup(MF_VERSION);

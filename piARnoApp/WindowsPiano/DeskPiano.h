@@ -156,6 +156,17 @@ struct Mode {
  SideReturn sideReturn;
  bool lastPaired=false;
  int64_t pairedAt=-10000;
+ bool front=false;
+ int frontFrames[2]{};
+ void frontFrame(int view,const Observation& obs){
+  if(!front||!cameraTap()||!trace.is_open()||!guide.running()||obs.count!=1)return;
+  auto& h=obs.hands[0];
+  auto u=h.p[8];
+  if(u.x<=0||u.x>=1||u.y<=0||u.y>=1)return;
+  trace<<"FRONT "<<obs.ms<<' '<<view<<' '<<obs.aspect;
+  for(auto p:h.p)trace<<' '<<p.x<<' '<<p.y<<' '<<p.z;
+  trace<<'\n';++frontFrames[view];
+ }
  #include "DeskGuideUI.inl"
  DesktopTake take;
  glove::Port port;
@@ -415,14 +426,14 @@ struct Mode {
    if(take.busy())take.cancel(L"副摄断开，请重录");
   }
   if(!started&&camera.state==2&&clockMs()>=retrySide){
-   started=true;second.start(true,-1,camera.deviceName);
+   started=true;second.start(true,-1,camera.deviceId);
   }
   if(second.state==2&&!side.worker.joinable())side.start(second,&live);
   deque<Observation> frames;
   {lock_guard<mutex> guard(side.gate);frames.swap(side.queue);}
   auto t=clockMs();
   for(auto& obs:frames)if(obs.ms>accept&&t-obs.ms<180){
-   take.observe(1,obs);
+   frontFrame(1,obs);take.observe(1,obs);
    witness.update(obs,mirror,turn);traceIndex(witness,true);
    surfaceFrame(witness,true);
    if(cameraTap())observeSideTap(obs.ms);
@@ -866,7 +877,7 @@ struct Mode {
     int before=engine.lesson.target();
     timing.observe(obs.ms,t);
     if(trace.is_open()&&cameraTap())trace<<"TRACK "<<obs.ms<<' '<<obs.singleGraph<<' '<<timing.limit()<<'\n';
-    take.observe(0,obs);
+    frontFrame(0,obs);take.observe(0,obs);
     if(port.enabled)handFrame=obs;
     engine.update(obs,mirror,turn);
     if(before>=0&&before!=engine.lesson.target()){

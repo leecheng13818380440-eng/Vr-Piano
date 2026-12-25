@@ -1651,6 +1651,7 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
    if(wcsstr(cmd,L"--desk-secondary-first"))m.index=1;
    m.sim.select(m.port.gate,wcsstr(cmd,L"--desk-space")?glove::Simulator::Manual:glove::Simulator::CameraTap);
   }
+  desk::mode.front=wcsstr(cmd,L"--desk-front")!=nullptr;
   if(wcsstr(cmd,L"--desk-trace"))desk::mode.startTrace();
   if(wcsstr(cmd,L"--desk"))desk::mode.enter();
   if(desk::mode.port.enabled)SetWindowTextW(host,desk::mode.sim.enabled?L"piARno · 虚拟手套模拟器":L"piARno · 右手食指手套联调");

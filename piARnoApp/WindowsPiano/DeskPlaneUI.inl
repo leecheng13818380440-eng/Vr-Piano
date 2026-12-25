@@ -46,7 +46,7 @@
   string key="v1";
   for(const Camera* c:std::array<const Camera*,2>{&::camera,&second}){
    key+="_"+to_string(c->w)+"x"+to_string(c->h);
-   for(auto ch:c->deviceName)key+="."+to_string(unsigned(ch));
+   for(auto ch:(camera.deviceName==second.deviceName&&!c->deviceId.empty()?c->deviceId:c->deviceName))key+="."+to_string(unsigned(ch));
   }
   return key;
  }

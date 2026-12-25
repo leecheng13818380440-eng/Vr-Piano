@@ -69,6 +69,22 @@ struct TapNet3 {
     if(hit||rng()%12==0)rows.push_back({x,float(hit)});
    });
   }
+  // A frozen batch snapshot contains confirmed index windows only.
+  if(const char* file=getenv("PIARNO_REVIEW")){
+   ifstream in(file);int n=0,hard=0;
+   if(!(in>>n)||n<0||n>4096)throw runtime_error("review count");
+   for(int j=0;j<n;j++){
+    Row row{};int difficult;
+    if(!(in>>row.y>>difficult)||(row.y!=0&&row.y!=1)||(difficult!=0&&difficult!=1))
+     throw runtime_error("review label");
+    row.x.finger=1;
+    for(auto& block:row.x.x)for(float& v:block)
+     if(!(in>>v)||!isfinite(v)||abs(v)>2)throw runtime_error("review feature");
+    hard+=difficult;
+    rows.insert(rows.end(),difficult?8:2,row);
+   }
+   cout<<"review "<<n<<" "<<hard<<endl;
+  }
   normal_distribution<float> init(0,.16f);
   p.each([&](float& v){v=init(rng);});p.bias=0;
   for(int epoch=0;epoch<limit;epoch++){
