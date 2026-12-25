@@ -42,8 +42,9 @@ struct Live {
       SetThreadPriority(GetCurrentThread(),priority?THREAD_PRIORITY_BELOW_NORMAL:THREAD_PRIORITY_NORMAL);
       lowered=priority;
      }
-     int spacing=priority?std::clamp(primary->cost.load()*2,83,125):0;
-     bool focus=!primary&&fast.load();
+     // Yield only when the main worker cannot keep up with 30 Hz.
+     int spacing=priority?std::clamp((primary->cost.load()-32)*2,0,100):0;
+     bool focus=primary?priority:fast.load();
      if(focus&&!tried){
       tried=true;
       try{local.open(root/"DeskHands",1);available=true;info<<"single graph OK"<<endl;}
@@ -95,7 +96,7 @@ struct Live {
       wofstream meter(root/"DeskHands"/(&source==&::camera?"primary.txt":"secondary.txt"));
       meter<<camera.deviceName<<" mean "<<sum/max(1,samples)
            <<" white_pct "<<100.*white/max(1,samples)<<" exposure "<<v.value<<" auto "<<v.automatic
-           <<" range "<<v.lo<<" "<<v.hi<<" failed "<<v.failed<<" fps "<<fps.load()<<endl;
+           <<" range "<<v.lo<<" "<<v.hi<<" failed "<<v.failed<<" capture_fps "<<camera.captureFps.load()<<" fps "<<fps.load()<<endl;
      }
      if(!epoch)epoch=t;
      else ++count;
@@ -418,7 +419,7 @@ struct Mode {
  Engine witness;
  PairGate pairGate;
  bool dual=false,reverse=false,started=false;
- int64_t retrySide=0;
+ int64_t retrySide=0,nextRate=0;
  void stopSide(){
   restorePending=true;surface={};savedSurface={};
   frontPair={};sideReturn.reset();side.end();second.shutdown();started=false;retrySide=0;
@@ -447,7 +448,7 @@ struct Mode {
    if(take.busy())take.cancel(L"副摄断开，请重录");
   }
   if(!started&&camera.state==2&&clockMs()>=retrySide){
-   started=true;second.start(true,-1,camera.deviceId);
+   started=true;second.start(true,-1,camera.deviceId,L"",front);
   }
   if(second.state==2&&!side.worker.joinable())side.start(second,&live);
   deque<Observation> frames;
@@ -599,7 +600,7 @@ struct Mode {
  void calibrate(){clear();engine.reset();witness.reset();witness.auxiliary=true;witness.fixed=true;witness.sensitivity=2;pausedInput=false;}
  void startCamera(){
   if(!trace.is_open())shadow.load(root/"DeskHands"/"tapnet-v1.txt");
-  calibrate();stopSide();live.end();camera.start(true,index,L"",sim.enabled?L"obsbot":L"");live.start();
+  calibrate();stopSide();live.end();camera.start(true,index,L"",sim.enabled?L"obsbot":L"",front);live.start();
  }
  void enter(){
   if(active)return;
@@ -936,6 +937,11 @@ struct Mode {
   }
   if(guide.running())guide.tick(clockMs(),trace);
   if(port.enabled)loadPlane();
+  if(front&&trace.is_open()&&clockMs()>=nextRate){
+   nextRate=clockMs()+1000;
+   trace<<"RATES "<<clockMs()<<' '<<camera.captureFps.load()<<' '<<live.fps.load()
+        <<' '<<second.captureFps.load()<<' '<<side.fps.load()<<'\n';
+  }
   live.fast=cameraTap()&&followSingle&&!editing;
   pollSide();
   restoreSurface();
@@ -1250,7 +1256,7 @@ struct Mode {
     bool online=cam.state==2&&tracker.status==1;
     box(x,79,350,ph,12,0x101f32);
     text(x+14,102,aux?L"副摄":L"主摄",16,studio::white,0);
-    text(x+336,102,online?to_wstring(tracker.fps.load())+L" FPS":L"等待连接",14,online?green:0xffc364,1);
+    text(x+336,102,online?L"采集 "+to_wstring(cam.captureFps.load())+L"   识别 "+to_wstring(tracker.fps.load())+L" FPS":L"等待连接",14,online?green:0xffc364,1);
     preview(x+4,126,342,ph-96,cam,e);
     text(x+175,79+ph-24,tipState(e,clockMs())==4?L"食指已跟踪":L"请露出手掌和食指",15,studio::muted);
    };

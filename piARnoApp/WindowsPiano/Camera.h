@@ -62,6 +62,7 @@ struct Camera {
  int selected=-1,deviceIndex=-1,deviceCount=0;
  wstring deviceName,deviceId,excludeId,preferredName;
  int64_t frameTime=0;
+ atomic<int> captureFps{0};
  // Auto-reset notification. No backlog when inference is slower than video.
  HANDLE frameReady=CreateEventW(nullptr,FALSE,FALSE,nullptr);
  // Derive a neutral point from the white fronts, never from the entire room.
@@ -164,7 +165,7 @@ struct Camera {
   if(ok)grid=coords;
   return ok;
  }
- void stream(){
+ void stream(bool highRate){
   auto check=[](HRESULT hr){if(FAILED(hr))throw runtime_error("camera");};
   ComPtr<IMFAttributes> attrs;
   check(MFCreateAttributes(&attrs,2));
@@ -207,11 +208,11 @@ struct Camera {
   ComPtr<IMFMediaType> fmt;check(MFCreateMediaType(&fmt));fmt->SetGUID(MF_MT_MAJOR_TYPE,MFMediaType_Video);
   fmt->SetGUID(MF_MT_SUBTYPE,MFVideoFormat_RGB32);
   HRESULT result=E_FAIL;
-  bool yuy=false;
+  bool yuy=false,nv=false;
   if(raw){
    // Prefer native 30+ Hz YUY2. Asking the RGB converter for 30 Hz can
    // silently select a webcam's slow 720p mode even when VGA is faster.
-   ComPtr<IMFMediaType> best;
+   ComPtr<IMFMediaType> best,fastType;
    int score=-1;
    for(DWORD i=0;i<256;i++){
     ComPtr<IMFMediaType> native;
@@ -220,13 +221,15 @@ struct Camera {
     UINT32 x=0,y=0,num=0,den=1;
     MFGetAttributeSize(native.Get(),MF_MT_FRAME_SIZE,&x,&y);
     MFGetAttributeRatio(native.Get(),MF_MT_FRAME_RATE,&num,&den);
+    if(highRate&&subtype==MFVideoFormat_NV12&&x==1280&&y==720&&den&&num/double(den)>=59&&num/double(den)<=61)fastType=native;
     if(subtype!=MFVideoFormat_YUY2||x<640||x>1280||x%2||y<360||y>720||!den||num<29*den)continue;
     int rank=10000*min(60,int(num/den)) - abs(int(x)-640) - abs(int(y)-360);
     if(rank>score){score=rank;best=native;}
    }
-   if(best)yuy=SUCCEEDED(result=rd->SetCurrentMediaType(video,nullptr,best.Get()));
+   if(fastType)nv=SUCCEEDED(result=rd->SetCurrentMediaType(video,nullptr,fastType.Get()));
+   if(!nv&&best)yuy=SUCCEEDED(result=rd->SetCurrentMediaType(video,nullptr,best.Get()));
   }
-  if(raw&&!yuy){
+  if(raw&&!yuy&&!nv){
    MFSetAttributeRatio(fmt.Get(),MF_MT_FRAME_RATE,30,1);
    for(auto size:{SIZE{640,360},SIZE{640,480},SIZE{1280,720},SIZE{0,0}}){
     if(size.cx)MFSetAttributeSize(fmt.Get(),MF_MT_FRAME_SIZE,size.cx,size.cy);
@@ -240,6 +243,13 @@ struct Camera {
   check(result);check(rd->GetCurrentMediaType(video,&fmt));
   UINT width,height;check(MFGetAttributeSize(fmt.Get(),MF_MT_FRAME_SIZE,&width,&height));
   if(width>4096||height>2160||width<(raw?320:640)||height<(raw?240:360))throw runtime_error("size");
+  // Keep the original tracker resolution and calibration aspect ratio.
+  vector<BYTE> packed;
+  if(nv){
+   if(width!=1280||height!=720)throw runtime_error("NV12 size");
+   packed.resize(width*height*3/2);width/=2;height/=2;
+  }
+  ULONGLONG meterStart=0;int delivered=0;
   vector<unsigned char> rgb(width*height*4),gray(640*360);
   KeyImage correction;
   int frames=0;Grid previous{};bool pending=false;
@@ -265,7 +275,28 @@ struct Camera {
    if(!sample)continue;
    ComPtr<IMFMediaBuffer> buf;check(sample->ConvertToContiguousBuffer(&buf));
    ComPtr<IMF2DBuffer> flat;BYTE* data;LONG pitch;
-   if(yuy){
+   if(nv){
+    if(SUCCEEDED(buf.As(&flat))){
+     check(flat->ContiguousCopyTo(packed.data(),DWORD(packed.size())));
+    }else{
+     DWORD len=0;check(buf->Lock(&data,nullptr,&len));
+     if(len!=packed.size()){buf->Unlock();throw runtime_error("NV12 stride");}
+     memcpy(packed.data(),data,len);buf->Unlock();
+    }
+    // One UV pair per 2x2 luma block. Average before downsampling.
+    auto channel=[](int n){return BYTE(std::clamp((n+128)>>8,0,255));};
+    auto* dst=rgb.data();
+    auto* uv=packed.data()+4*width*height;
+    for(UINT j=0;j<height;j++){
+     auto* row=packed.data()+4*width*j;
+     for(UINT i=0;i<width;i++,row+=2,uv+=2){
+      int l=298*((row[0]+row[1]+row[2*width]+row[2*width+1]+2)/4-16);
+      int u=uv[0]-128,v=uv[1]-128;
+      *dst++=channel(l+516*u);*dst++=channel(l-100*u-208*v);
+      *dst++=channel(l+409*v);*dst++=255;
+     }
+    }
+   }else if(yuy){
     DWORD len=0;check(buf->Lock(&data,nullptr,&len));
     if(len<width*height*2||len%height){buf->Unlock();throw runtime_error("YUY2 stride");}
     auto channel=[](int n){return BYTE(std::clamp((n+128)>>8,0,255));};
@@ -312,19 +343,31 @@ struct Camera {
     lock_guard<mutex> guard(lock);w=width;h=height;pixels.swap(rgb);dirty=true;
     if(raw)frameTime=chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now().time_since_epoch()).count();
    }
-   if(raw&&frameReady)SetEvent(frameReady);
+   if(raw){
+    if(frameReady)SetEvent(frameReady);
+    auto now=GetTickCount64();
+    if(!meterStart)meterStart=now;else ++delivered;
+    if(now-meterStart>=1000){
+     captureFps=int((1000*delivered+(now-meterStart)/2)/(now-meterStart));
+     delivered=0;meterStart=now;
+    }
+   }
    rgb.resize(width*height*4);
    if(acquired)state=3;
   }
  }
  void shutdown(){stop=true;if(worker.joinable())worker.join();state=0;}
  ~Camera(){shutdown();if(frameReady)CloseHandle(frameReady);}
- void start(bool desktop=false,int index=-1,wstring exclude=L"",wstring preferred=L""){
+ void start(bool desktop=false,int index=-1,wstring exclude=L"",wstring preferred=L"",bool highRate=false){
   shutdown();preferredName=preferred;excludeId=exclude;deviceId.clear();tuning.reset();stop=false;raw=desktop;selected=index;deviceIndex=-1;
-  deviceName.clear();deviceCount=0;frameTime=0;dirty=false;pixels.clear();w=h=0;state=1;
-  worker=thread([this]{
+  deviceName.clear();deviceCount=0;frameTime=0;captureFps=0;dirty=false;pixels.clear();w=h=0;state=1;
+  worker=thread([this,highRate]{
    CoInitializeEx(nullptr,COINIT_MULTITHREADED);MFStartup(MF_VERSION);
-   try{stream();}catch(...){state=4;}
+   try{stream(highRate);}catch(...){
+    if(highRate&&!stop&&state==1){
+     try{stream(false);}catch(...){state=4;}
+    }else state=4;
+   }
    MFShutdown();CoUninitialize();
   });
  }
