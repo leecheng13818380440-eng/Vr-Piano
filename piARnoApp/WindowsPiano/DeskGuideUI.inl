@@ -91,6 +91,6 @@
       g.feedback.empty()?(cameraTap()?L"绿色表示发声，抬指停音并计数":L"每次松开后进入下一次，未选中也记入结果"):L"上一次    "+g.feedback,muted,15);
   if(cameraTap()&&!sweep)button(TestRest,984,bottom,149,L"重新学触桌");
   row(bottom-40,L"已完成 "+n(g.attempts)+L" / 23 次      失焦自动暂停，进度保留",muted,14);
-  button(TestStop,798,bottom,160,L"结束并保存");
+  button(TestStop,798,bottom,240,L"退出测试，返回琴键");
   button(Pause,1218,bottom,162,pausedInput?L"继续测试":L"暂停测试",true);
  }
