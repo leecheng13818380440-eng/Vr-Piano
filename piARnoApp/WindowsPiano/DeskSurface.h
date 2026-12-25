@@ -34,6 +34,27 @@ struct FrontCursor {
   return pos;
  }
 };
+// Absolute pointing within the on-screen keyboard. Coordinates are measured
+// in white-key widths and fractions of key height, independent of desk fit.
+struct PianoPointer {
+ Plane::XY pos{};
+ int key=-1,pending=-1;
+ int64_t stamp=-1;
+ void update(int64_t t,Plane::XY p,bool reverse,bool locked){
+  if(t<=stamp)return;
+  if(stamp>=0&&t-stamp>160)*this={};
+  stamp=t;
+  if(locked&&key>=0)return;
+  double v=std::clamp((p.y-.34)/.50,.04,.96);
+  Plane::XY q{std::clamp((p.x-.10)*17.5,.04,13.96),reverse?v:1-v};
+  int next=locate(float(q.x),q.y<Plane::depth);
+  if(key>=0&&next!=key){
+   // Hold both pointer and pitch on the first crossing of a seam.
+   if(next!=pending){pending=next;return;}
+  }
+  pending=-1;key=next;pos=q;
+ }
+};
 // Four corresponding desk contacts define the mapping between two cameras.
 // The residual is in white-key widths. It is not a metric Z measurement.
 struct DeskSurface {

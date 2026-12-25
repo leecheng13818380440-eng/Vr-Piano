@@ -163,7 +163,9 @@ struct Mode {
  SideReturn sideReturn;
  bool lastPaired=false;
  int64_t pairedAt=-10000;
- bool front=false;
+ bool front=false,pointerEnabled=true,pointerReverse=false;
+ PianoPointer pointer;
+ bool pointing()const{return front&&pointerEnabled&&cameraTap()&&!editing;}
  int frontFrames[2]{};
  void frontFrame(int view,const Observation& obs){
   if(!front||!cameraTap()||!trace.is_open()||!guide.running()||obs.count!=1)return;
@@ -342,7 +344,7 @@ struct Mode {
   if(key)*key=-1;
   if(editing)return "EDIT";
   if(annotate>=0)return "LABEL";
-  if(front&&!frontLocated)return "NO_DESK";
+  if(front&&!pointing()&&!frontLocated)return "NO_DESK";
   if(front&&(engine.visible>1||(engine.visible==1&&!tracks[0].accepted)))return "UNSURE";
   if(background)return "BACKGROUND";
   if(pausedInput)return "PAUSED";
@@ -353,6 +355,11 @@ struct Mode {
   if(palm.seen!=engine.now)return "NO_RIGHT";
   const auto& f=palm.tips[1];
   if(f.x<=0||f.x>=1||f.y<=0||f.y>=1)return "TIP_OUT";
+  if(pointing()){
+   if(pointer.stamp!=engine.now||pointer.key<0)return "UNSURE";
+   if(key)*key=engine.base+pointer.key;
+   return "OK";
+  }
   auto location=DeskLocation::project(plane,surface,{engine.now,f.x,f.y,palm.indexPose},
    engine.base,cameraTap()&&pairedDevices()&&!sim.held);
   if(location.raw<0)return "OUTSIDE";
@@ -379,7 +386,7 @@ struct Mode {
   int key;indexReason(t,&key);return key;
  }
  int visionKey(int64_t t)const{
-  if(rawIndexKey(t)<0||airborne(t))return -1;
+  if(rawIndexKey(t)<0||(!pointing()&&airborne(t)))return -1;
   if(port.gate.down>=0)return port.gate.down;
   return selection.stamp==engine.now&&selection.stable>=0?engine.base+selection.stable:-1;
  }
@@ -508,6 +515,7 @@ struct Mode {
   trace<<"# SIDEPOSE frame_ms slot y z return_ms\n# CONTACT frame_ms key secondary_ms paired return_speed\n";
   traceEnd=clockMs()+600000;
   trace<<"# INDEX frame_ms hands slot single_follow state\n";
+  if(pointing())trace<<"# POINTER frame_ms white_key_x depth key held\n";
   trace<<"# KEY frame_ms raw selected candidate held\n";
   trace<<"# F frame_ms age_ms visible ready sensitivity fusion exposure wb autoExp autoWB audioError fixed queueEmptyTotal\n"
        <<"# T frame_ms finger(0..4L,5..9R) height_pct key armed pending down rejected_ms\n"
@@ -575,7 +583,7 @@ struct Mode {
  void clear(){
   if(guide.running())guide.suspend();
   finishTrigger("CANCEL",clockUs());
-  frontPair={};tracks[0]={};tracks[1]={};stereo={};cursors[0]={};cursors[1]={};
+  pointer={};frontPair={};tracks[0]={};tracks[1]={};stereo={};cursors[0]={};cursors[1]={};
   shadow.reset();surface.flush();timing={};handFrame={};selection.reset();jumpPrev=-1;jumpPrevMs=-1;jumpUntil=-1;lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
@@ -621,7 +629,7 @@ struct Mode {
  }
  void command(int id){
   if(sim.enabled&&id==TestStart&&!editing){
-   if(front&&cameraTap()&&(!frontLocated||!pairedDevices())){
+   if(front&&!pointing()&&cameraTap()&&(!frontLocated||!pairedDevices())){
     command(PlaneEdit);if(editing&&pairedDevices())command(SurfaceFit);return;
    }
    startGuide();return;
@@ -644,7 +652,9 @@ struct Mode {
   if(id==Report){if(sim.held)finishTrigger("CANCEL",clockUs());report();return;}
   if(port.enabled){
    auto& g=port.gate;
-   if(id==ViewToggle){if(front)overlayFront=!overlayFront;else playerView=!playerView;return;}
+   if(id==PlaneFlip&&pointing()){clear();pointerReverse=!pointerReverse;return;}
+   if(id==ViewToggle){if(front&&cameraTap()){clear();pointerEnabled=!pointerEnabled;}
+    else if(front)overlayFront=!overlayFront;else playerView=!playerView;return;}
    if(id==PlaneEdit&&camera.state==2){
     clear();loadPlane();savedPlane=plane;savedSurface=surface;fitStatus=0;editing=true;tuningOpen=false;corner=-1;pwImage=0;return;
    }
@@ -776,6 +786,11 @@ struct Mode {
   IndexObservation f{ms,tip.x,tip.y,palm.indexPose};
   auto decision=recognize(detector,f,raw,selected,front||selection.pending<0?-1:engine.base+selection.pending,
                           surface,fused,matched,airborne(clockMs()));
+  if(pointing()&&decision.onset){
+   if(selected<0){detector.interrupt();return;}
+   detector.stroke.down=decision.note=selected;
+   if(detector.motion.held)detector.motion.locked=selected;
+  }
   if(shadow.ready){
    shadow.step(ms,slot,palm.reach);
    if(trace.is_open()){
@@ -853,13 +868,25 @@ struct Mode {
    else if(directMode())triggerOutput(-1,"HAND_CHANGED");
    else port.gate.silence();
   }
+  if(pointing()){
+   if(changed||engine.visible!=1)pointer={};
+   if(engine.visible==1&&tracks[0].accepted&&cursors[0].stamp==engine.now)
+    pointer.update(engine.now,cursors[0].pos,pointerReverse,sim.held);
+  }
   lastSlot=engine.visible?slot:-1;
   int raw;auto reason=indexReason(t,&raw);
   if(sim.enabled&&trace.is_open())trace<<"INDEX "<<engine.now<<' '<<engine.visible<<' '
     <<(engine.visible&&engine.palms[slot].seen==engine.now?slot:-1)<<' '<<followSingle<<' '<<reason<<'\n';
   auto& tip=engine.palms[slot].tips[1];
   DeskLocation location{keyPosition(tip.x,tip.y),raw};
-  int selected=location.track(selection,plane,engine.base,engine.now,port.gate.down,airborne(t),front);
+  int selected=raw;
+  if(pointing()){
+   selection.reset();
+   if(raw>=0){
+    selection.stamp=engine.now;selection.stable=pointer.key;selection.pending=pointer.pending;
+    if(trace.is_open())trace<<"POINTER "<<engine.now<<' '<<pointer.pos.x<<' '<<pointer.pos.y<<' '<<raw<<' '<<sim.held<<'\n';
+   }
+  }else selected=location.track(selection,plane,engine.base,engine.now,port.gate.down,airborne(t),front);
   if(guide.running())guide.frame(engine.now,raw,selected,changed,trace);
   if(trace.is_open())trace<<"KEY "<<engine.now<<' '<<raw<<' '<<selected<<' '
     <<(selection.pending<0?-1:engine.base+selection.pending)<<' '<<port.gate.down<<'\n';
@@ -912,8 +939,8 @@ struct Mode {
   live.fast=cameraTap()&&followSingle&&!editing;
   pollSide();
   restoreSurface();
-  findFrontDesk(clockMs());
-  if(requestSurface&&pairedDevices()&&!guide.visible()){
+  if(!pointing())findFrontDesk(clockMs());
+  if(requestSurface&&!pointing()&&pairedDevices()&&!guide.visible()){
    requestSurface=false;
    if(!surface.ready&&!editing){command(PlaneEdit);command(SurfaceFit);}
   }
@@ -977,8 +1004,8 @@ struct Mode {
   glTexCoord2f(u,v);glVertex2f(x,y);glTexCoord2f(1-u,v);glVertex2f(x+width,y);
   glTexCoord2f(1-u,1-v);glVertex2f(x+width,y+height);glTexCoord2f(u,1-v);glVertex2f(x,y+height);
   glEnd();glDisable(GL_TEXTURE_2D);
-  if(port.enabled && &camera==&second&&surface.ready&&(!front||editing||overlayFront||guide.visible()))drawSideSurface(x,y,width,height);
-  if(port.enabled){if(&camera==&::camera){drawPlane(x,y,width,height);if(!editing)restoreHands(x,y,width,height);else if(!sim.enabled)return;}}
+  if(port.enabled&&!pointing() && &camera==&second&&surface.ready&&(!front||editing||overlayFront||guide.visible()))drawSideSurface(x,y,width,height);
+  if(port.enabled){if(!pointing()&& &camera==&::camera){drawPlane(x,y,width,height);if(!editing)restoreHands(x,y,width,height);else if(!sim.enabled)return;}}
   else if(engine.ready&&!engine.fixed){
    for(int i=0;i<=14;i++){
     float pos=engine.left+i*engine.span/14;if(pos<0||pos>1)continue;
@@ -991,6 +1018,7 @@ struct Mode {
    }
   }
   if(front&&port.enabled){
+   if(pointing())return;
    auto& c=cursors[&camera==&second];
    bool fresh=c.visible(clockMs());
    if(fresh){
@@ -1033,7 +1061,7 @@ struct Mode {
   const float w=98,x=34;
   auto key=[&](int offset,float xx,float width,bool black){
    int k=engine.base+offset;
-   float height=black?h*.59f:h;
+   float height=black?h*float(Plane::depth):h;
    bool on=sent[k];auto bg=on?green:black?0x142239u:0xe1eaf4u;
    bool target=port.enabled&&visionKey(clockMs())==k;
    if(target&&!on)bg=0xffbd46;
@@ -1065,6 +1093,15 @@ struct Mode {
   for(int i=0;i<14;i++)key(desk::white[i],x+w*i,w-2,false);
   for(int i=1;i<14;i++)if(hasBlack(i))key(desk::white[i]-1,x+w*i-.33f*w,.66f*w,true);
   std::reverse(buttons.begin()+start,buttons.end());
+  if(pointing()&&pointer.key>=0&&pointer.stamp>=0&&clockMs()-pointer.stamp<=160&&!background&&!pausedInput){
+   float cx=x+w*pointer.pos.x,cy=y+h*pointer.pos.y;
+   bool press=port.gate.down>=0;
+   float radius=press?10.f:13.f;
+   box(cx-radius,cy-radius,2*radius,2*radius,radius,0x071323);
+   radius-=3;
+   box(cx-radius,cy-radius,2*radius,2*radius,radius,press?green:0x34d8ff);
+   box(cx-3,cy-3,6,6,3,studio::white);
+  }
  }
  void diagnostics(float ph,const wstring& state){
   using namespace studio;
@@ -1161,7 +1198,7 @@ struct Mode {
   box(0,0,1440,62,0,ground);box(0,61,1440,1,0,0x263950);
   for(int i=0;i<5;i++){float len=25-abs(2-i)*8.f;box(34+i*5,31-len*.5f,3,len,1.5f,green);}
   text(68,30,L"piARno",21,studio::white,0);
-  text(180,30,front?L"前置双摄":take.enabled?L"桌面采集":L"十指桌面琴",19,studio::white,0);
+  text(180,30,pointing()?L"屏幕钢琴":front?L"前置双摄":take.enabled?L"桌面采集":L"十指桌面琴",19,studio::white,0);
 
   if(editing){
    if(sim.enabled)button(SurfaceFit,316,31,138,surface.step>=0?L"重新采点":L"双摄贴桌");
@@ -1185,20 +1222,21 @@ struct Mode {
   button(Tune,284,31,82,L"调主摄",tuningOpen&&!tuneAux);
 
   box(374,11,353,40,10,0x101f32);
-  if(port.enabled)button(PlaneEdit,507,31,160,L"调整琴区",true);
+  if(pointing())button(PlaneFlip,507,31,160,pointerReverse?L"前后已反转":L"前后反转",pointerReverse);
+  else if(port.enabled)button(PlaneEdit,507,31,160,L"调整琴区",true);
   if(sim.enabled)button(TuneAux,379,31,115,L"调副摄",tuningOpen&&tuneAux);
   else if(dual&&take.enabled)button(TuneAux,495,31,109,L"调副摄",tuningOpen&&tuneAux);
   if(!port.enabled)tab(Visual,378,31,104,L"纯视觉",!engine.fixed&&!engine.requireSound);
   if(!port.enabled&&!take.enabled)tab(Fusion,483,31,131,L"视觉＋声音",engine.requireSound);
   if(!port.enabled&&!take.enabled)tab(Fixed,615,31,108,L"固定十指",engine.fixed);
-  if(port.enabled)button(ViewToggle,743,31,144,front?L"显示琴区":playerView?L"演奏者视角":L"相机视角",front?overlayFront:playerView);
+  if(port.enabled)button(ViewToggle,743,31,144,front&&cameraTap()?(pointing()?L"食指鼠标":L"桌面投影"):front?L"显示琴区":playerView?L"演奏者视角":L"相机视角",front&&cameraTap()?pointing():front?overlayFront:playerView);
   else text(887,31,source,14,studio::muted,1,145);
   button(Switch,902,31,92,liveVideo&&camera.deviceCount>1?L"换摄像头":L"重连相机");
   button(Mirror,1003,31,86,L"左右镜像",mirror);
   button(Turn,1098,31,90,L"转 180°",turn);
   button(Back,1254,31,152,L"返回练习室   Esc",true);
   }
-  float kh=std::clamp(H*.255f,158.f,245.f),ky=H-kh-28,ph=ky-147;
+  float kh=pointing()?std::clamp(H*.32f,158.f,H-480.f):std::clamp(H*.255f,158.f,245.f),ky=H-kh-28,ph=ky-147;
   float pw=(debug||tuningOpen)?720.f:898.f;
   bool split=dual&&!tuningOpen&&!sim.enabled;
   if(split)pw=677;
@@ -1315,7 +1353,7 @@ struct Mode {
   if(!port.enabled&&!take.enabled)button(Learn,378,line,120,lesson.active()?L"结束并试弹":L"逐指校准",lesson.active());
   if(port.enabled){
    int key=visionKey(clockMs());
-   wstring msg=background?L"窗口暂停":pausedInput?L"感应已暂停":airborne(clockMs())?L"双摄 · 指尖悬空":key<0?L"食指移入琴区 · 点上方「调整琴区」拖动四角":
+   wstring msg=background?L"窗口暂停":pausedInput?L"感应已暂停":airborne(clockMs())?L"双摄 · 指尖悬空":key<0&&pointing()?L"伸出食指，移动下方蓝色光标":key<0?L"食指移入琴区 · 点上方「调整琴区」拖动四角":
     wstring((key%12==1||key%12==3||key%12==6||key%12==8||key%12==10)?L"黑键  ":L"白键  ")+wide(pitch(key))+(port.gate.down>=0?L"    发声 "+wide(pitch(port.gate.down)):port.gate.armed?L"    已抬起":L"    等待抬指");
    text(698,line,msg,17,green,.5f,610);
    if(sim.enabled){

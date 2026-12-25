@@ -8,6 +8,25 @@
 using namespace desk;
 int main(int argc,char** argv){
  {
+  PianoPointer mouse;
+  int64_t t=0;
+  for(int i=0;i<14;i++){
+   auto point=[&](double u,double y,bool flip=false){
+    for(int n=0;n<2;n++)mouse.update(t+=33,{.1+u/17.5,y},flip,false);
+   };
+   point(i+.5,.42);assert(mouse.key==white[i]);
+   mouse.update(t+=33,{.95,.8},false,true);assert(mouse.key==white[i]);
+   if(hasBlack(i)){
+    point(i,.74);assert(mouse.key==white[i]-1);
+    point(i,.42,true);assert(mouse.key==white[i]-1);
+   }
+  }
+  mouse.update(t+=200,{.95,.4},false,false);assert(mouse.key==23);
+  mouse.update(t+=33,{.1,.4},false,false);assert(mouse.key==23);
+  mouse.update(t+=33,{.1,.4},false,false);assert(mouse.key==0);
+  puts("PASS screen pointer, 24 notes, lock, seam and reversal");
+ }
+ {
   FrontTrack m,s;
   FrontTrack::Features model{4.958,-4.894,-3.567,-8.276,-1.291,-1.156};
   std::array<FrontTrack::Joint,21> pts{};
