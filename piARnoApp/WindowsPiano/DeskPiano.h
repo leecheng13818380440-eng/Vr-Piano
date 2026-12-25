@@ -374,6 +374,7 @@ struct Mode {
   return followSingle&&engine.visible==1?L"单手食指已跟踪":L"右食指已跟踪";
  }
  IndexSelection selection;
+ int jumpPrev=-1; int64_t jumpPrevMs=-1; int64_t jumpUntil=-1;
  int rawIndexKey(int64_t t)const{
   int key;indexReason(t,&key);return key;
  }
@@ -575,7 +576,7 @@ struct Mode {
   if(guide.running())guide.suspend();
   finishTrigger("CANCEL",clockUs());
   tracks[0]={};tracks[1]={};stereo={};cursors[0]={};cursors[1]={};
-  shadow.reset();surface.flush();timing={};handFrame={};selection.reset();lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
+  shadow.reset();surface.flush();timing={};handFrame={};selection.reset();jumpPrev=-1;jumpPrevMs=-1;jumpUntil=-1;lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
   if(trace.is_open()){
@@ -860,6 +861,15 @@ struct Mode {
   if(guide.running())guide.frame(engine.now,raw,selected,changed,trace);
   if(trace.is_open())trace<<"KEY "<<engine.now<<' '<<raw<<' '<<selected<<' '
     <<(selection.pending<0?-1:engine.base+selection.pending)<<' '<<port.gate.down<<'\n';
+  if(trace.is_open()&&raw>=0){
+   auto dt=jumpPrevMs<0?9999:engine.now-jumpPrevMs;
+   if(jumpPrev>=0&&raw!=jumpPrev&&dt<=90){
+    if(jumpUntil<engine.now)trace<<"JUMP_BEGIN "<<engine.now<<' '<<jumpPrev<<' '<<raw<<' '<<dt<<'\n';
+    trace<<"JUMP_FRAME "<<engine.now<<' '<<jumpPrev<<' '<<raw<<' '<<selected<<' '<<dt<<' '<<reason<<'\n';
+    jumpUntil=engine.now+500;
+   }
+   jumpPrev=raw;jumpPrevMs=engine.now;
+  }else if(trace.is_open()&&jumpUntil>=0&&engine.now>jumpUntil){trace<<"JUMP_END "<<engine.now<<'\n';jumpUntil=-1;jumpPrev=-1;jumpPrevMs=-1;}
   updateTap(slot,raw,selected,reason);
  }
  void dispatchFrame(int64_t t){
