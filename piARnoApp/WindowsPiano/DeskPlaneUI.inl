@@ -33,33 +33,22 @@
   auto xy=c.update(e.now,{f.x,f.y});
   if(trace.is_open())trace<<"CURSOR "<<e.now<<' '<<aux<<' '<<f.x<<' '<<f.y<<' '<<xy.x<<' '<<xy.y<<' '<<c.suspect<<'\n';
  }
-
- int64_t nextFit=0,fitStamp[2]{};
+ int64_t nextFit=0,nextRefit=0,fitStamp[2]{};
  void findFrontDesk(int64_t now){
-  if(!front||frontLocated||editing||guide.visible()||tuningOpen||!pairedDevices()||now<nextFit)return;
-  nextFit=now+450;
+  if(!front||editing||guide.visible()||tuningOpen||!pairedDevices()||now<nextFit)return;
+  if(frontLocated&&now<nextRefit)return;
+  nextFit=now+450; nextRefit=now+900;
   Plane result[2];
   for(int i=0;i<2;i++){
-   auto& cam=i?second:camera;
-   vector<BYTE> pixels;int w,h;
-   {
-    lock_guard<mutex> guard(cam.lock);
-    if(cam.frameTime==fitStamp[i]||now-cam.frameTime>350){frontFit.count=0;return;}
-    fitStamp[i]=cam.frameTime;pixels=cam.pixels;w=cam.w;h=cam.h;
-   }
-   if(!frontDesk(result[i],pixels,w,h,mirror!=turn,turn)){
-    frontFit.count=0;
-    if(trace.is_open())trace<<"DESK "<<now<<" REJECT "<<i<<endl;
-    return;
-   }
+   auto& cam=i?second:camera; vector<BYTE> pixels;int w,h;
+   { lock_guard<mutex> guard(cam.lock); if(cam.frameTime==fitStamp[i]||now-cam.frameTime>350){frontFit.count=0;return;} fitStamp[i]=cam.frameTime;pixels=cam.pixels;w=cam.w;h=cam.h; }
+   if(!frontDesk(result[i],pixels,w,h,mirror!=turn,turn)){frontFit.count=0;if(trace.is_open())trace<<"DESK "<<now<<" REJECT "<<i<<endl;return;}
   }
   if(!frontFit.add(result[0],result[1]))return;
-  plane=result[0];frontLocated=true;selection.reset();
-  if(trace.is_open()){
-   trace<<"DESK "<<now<<" AUTO_PERSPECTIVE "<<frontFit.confidence()<<" ESTIMATE";
-   for(auto a:plane.p)trace<<' '<<a.x<<' '<<a.y;
-   trace<<endl;
-  }
+  bool first=!frontLocated;
+  if(first){plane=result[0];frontLocated=true;selection.reset();}
+  else for(int i=0;i<4;i++){plane.p[i].x=plane.p[i].x*.82+result[0].p[i].x*.18;plane.p[i].y=plane.p[i].y*.82+result[0].p[i].y*.18;}
+  if(trace.is_open()){trace<<"DESK "<<now<<(first?" AUTO_PERSPECTIVE ":" AUTO_PERSPECTIVE_UPDATE ")<<frontFit.confidence()<<" ESTIMATE";for(auto a:plane.p)trace<<' '<<a.x<<' '<<a.y;trace<<endl;}
  }
 
  Observation handFrame{};
