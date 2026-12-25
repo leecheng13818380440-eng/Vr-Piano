@@ -620,7 +620,7 @@ struct Mode {
  }
  void command(int id){
   if(sim.enabled&&id==TestStart&&!editing){
-   if(front&&cameraTap()&&(!frontLocated||!pairedDevices()||!surface.ready)){
+   if(front&&cameraTap()&&(!frontLocated||!pairedDevices())){
     command(PlaneEdit);if(editing&&pairedDevices())command(SurfaceFit);return;
    }
    startGuide();return;
