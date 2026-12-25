@@ -6,6 +6,54 @@
 #include <cstdio>
 using namespace desk;
 int main(int argc,char** argv){
+ {
+  FrontCursor c;
+  c.update(0,{.4,.3});
+  assert(c.update(40,{.7,.4}).x==.4&&c.suspect);
+  assert(c.update(80,{.4,.3}).x==.4&&!c.suspect);
+  c.update(120,{.6,.3});
+  assert(c.update(160,{.61,.3}).x>.58);
+  assert(c.update(500,{.2,.4}).x==.2);
+  DeskSurface r;r.robust=true;
+  Plane::XY v;
+  for(int i=0;i<=8;i++)r.push(false,i*60,{i==4?.75:.5,.5});
+  assert(r.stable(r.main,480,v)&&v.x==.5);
+  r.push(false,520,{.7,.5});
+  assert(!r.stable(r.main,520,v));
+  r.flush();
+  for(int i=0;i<=8;i++)r.push(false,i*60,{.4+i*.012,.5});
+  assert(!r.stable(r.main,480,v));
+ }
+ if(argc==2){
+  for(auto tag:{"R2P","R2S"}){
+   std::ifstream log(argv[1]);std::string line;
+   FrontCursor c;Plane::XY prev{},shown{};
+   std::vector<double> a,b;
+   int raw=0,filtered=0,n=0;int64_t prior=-1;
+   bool third=false;
+   while(std::getline(log,line)){
+    std::istringstream row(line);std::string type;int64_t t;
+    if(!(row>>type>>t))continue;
+    if(type=="CALVIEW"){int step;if(row>>step)third=step==3;}
+    if(third&&type=="PAUSE")break;
+    if(!third||type!=tag)continue;
+    int ready,seen;Plane::XY p;
+    if(!(row>>ready>>seen>>p.x>>p.y)||!seen)continue;
+    auto xy=c.update(t,p);
+    if(prior>=0&&t-prior<150){
+     a.push_back(DeskSurface::distance(prev,p));b.push_back(DeskSurface::distance(shown,xy));
+     ++n;raw+=DeskSurface::distance(prev,p)>.10;
+     filtered+=DeskSurface::distance(shown,xy)>.10;
+    }
+    prior=t;prev=p;shown=xy;
+   }
+   printf("%s transitions %d large jumps raw %d displayed %d\n",tag,n,raw,filtered);
+   if(n){
+    std::sort(a.begin(),a.end());std::sort(b.begin(),b.end());
+    printf("median %.5f -> %.5f, p95 %.5f -> %.5f\n",a[n/2],b[n/2],a[n*95/100],b[n*95/100]);
+   }
+  }
+ }
  if(argc==3){
   std::ifstream log(argv[1]),config(argv[2]);
   Plane target;

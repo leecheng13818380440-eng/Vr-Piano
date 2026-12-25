@@ -3,6 +3,33 @@
 #include <deque>
 
 namespace desk {
+// Front preview only. Reject isolated excursions, but follow consecutive
+// motion without waiting for a long averaging window. Never infer a touch.
+struct FrontCursor {
+ using XY=Plane::XY;
+ XY pos{},last{};
+ int64_t stamp=-1;
+ bool suspect=false;
+ XY update(int64_t t,XY p){
+  auto dist=[](XY a,XY b){return std::hypot(a.x-b.x,.65*(a.y-b.y));};
+  auto dt=t-stamp;
+  if(stamp<0||dt>200||dt<=0){
+   stamp=t;last=pos=p;suspect=false;return pos;
+  }
+  stamp=t;
+  double d=dist(p,pos);
+  double alignment=(p.x-pos.x)*(last.x-pos.x)+.4225*(p.y-pos.y)*(last.y-pos.y);
+  bool consistent=alignment>.55*d*dist(last,pos)&&dist(last,pos)>.014&&dist(last,p)<.85*d;
+  suspect=d>.038&&!consistent;
+  last=p;
+  if(!suspect){
+   double fast=consistent?std::clamp((d-.008)/.035,0.,1.):0;
+   double alpha=1-std::exp(-dt/(145.-130.*fast));
+   pos.x+=alpha*(p.x-pos.x);pos.y+=alpha*(p.y-pos.y);
+  }
+  return pos;
+ }
+};
 // Four corresponding desk contacts define the mapping between two cameras.
 // The residual is in white-key widths. It is not a metric Z measurement.
 struct DeskSurface {
@@ -10,7 +37,7 @@ struct DeskSurface {
  struct Sample {int64_t t;XY p;};
  std::deque<Sample> main,side;
  Plane a,b;
- bool ready=false,hover=false;
+ bool ready=false,hover=false,robust=false;
  int step=-1;
  int64_t checked=-1,confirmed=-1;
  double residual=-1;
@@ -111,7 +138,29 @@ struct DeskSurface {
   q.push_back({t,p});
   while(t-q.front().t>550)q.pop_front();
  }
- static bool stable(const std::deque<Sample>& q,int64_t now,XY& p){
+ bool stable(const std::deque<Sample>& q,int64_t now,XY& p)const{
+  if(robust){
+   if(q.size()<3||now-q.back().t>270)return false;
+   auto median=[&](bool x){
+    std::vector<double> v;
+    for(auto& s:q)v.push_back(x?s.p.x:s.p.y);
+    auto mid=v.begin()+v.size()/2;
+    std::nth_element(v.begin(),mid,v.end());return *mid;
+   };
+   XY center{median(true),median(false)};
+   // Require fresh, spread-out evidence on both views. A frozen UI cursor
+   // or the target position is never counted as a sample.
+   XY sum{};size_t n=0;int64_t first=-1;
+   for(auto& s:q)if(distance(s.p,center)<=.022){
+    if(first<0)first=s.t;
+    sum.x+=s.p.x;sum.y+=s.p.y;++n;
+   }
+   if(n<3||n*4<q.size()*3||distance(q.back().p,center)>.022||q.back().t-first<230)return false;
+   p={sum.x/n,sum.y/n};return true;
+  }
+  return strictStable(q,now,p);
+ }
+ static bool strictStable(const std::deque<Sample>& q,int64_t now,XY& p){
   if(q.size()<3||now-q.back().t>270||q.back().t-q.front().t<230)return false;
   p={};
   for(auto s:q){p.x+=s.p.x/q.size();p.y+=s.p.y/q.size();}

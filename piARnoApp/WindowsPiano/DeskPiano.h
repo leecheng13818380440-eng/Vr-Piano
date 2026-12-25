@@ -436,7 +436,7 @@ struct Mode {
   auto t=clockMs();
   for(auto& obs:frames)if(obs.ms>accept&&t-obs.ms<180){
    frontFrame(1,obs);take.observe(1,obs);
-   witness.update(obs,mirror,turn);traceIndex(witness,true);
+   witness.update(obs,mirror,turn);trackCursor(witness,true);traceIndex(witness,true);
    surfaceFrame(witness,true);
    if(cameraTap())observeSideTap(obs.ms);
    if(witness.ready&&engine.ready)pairGate.observe(witness,reverse);
@@ -562,6 +562,7 @@ struct Mode {
  void clear(){
   if(guide.running())guide.suspend();
   finishTrigger("CANCEL",clockUs());
+  cursors[0]={};cursors[1]={};
   shadow.reset();surface.flush();timing={};handFrame={};selection.reset();lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
@@ -634,7 +635,7 @@ struct Mode {
    }
    if(editing){
     if(id==SurfaceFit&&sim.enabled){
-     surface.begin(front?plane.playerAbove:playerView);fitStatus=0;corner=-1;sampleAfter=clockMs()+600;
+     surface.robust=front;surface.begin(front?plane.playerAbove:playerView);fitStatus=0;corner=-1;sampleAfter=clockMs()+600;
      if(trace.is_open())trace<<"CALIB "<<clockMs()<<" START"<<endl;
      return;
     }
@@ -887,7 +888,7 @@ struct Mode {
     if(trace.is_open()&&cameraTap())trace<<"TRACK "<<obs.ms<<' '<<obs.singleGraph<<' '<<timing.limit()<<'\n';
     frontFrame(0,obs);take.observe(0,obs);
     if(port.enabled)handFrame=obs;
-    engine.update(obs,mirror,turn);
+    engine.update(obs,mirror,turn);trackCursor(engine,false);
     if(before>=0&&before!=engine.lesson.target()){
      if(trace.is_open())trace<<"LEARN "<<obs.ms<<' '<<before<<' '<<engine.lesson.amplitude[before]<<'\n';
      engine.cancel();witness.cancel();pairGate.reset();
@@ -947,6 +948,18 @@ struct Mode {
      box(x+pos*width-kw/2,y,kw,19,2,0x071323,.82f);
     }
    }
+  }
+  if(front&&port.enabled){
+   auto& c=cursors[&camera==&second];
+   auto age=clockMs()-c.stamp;
+   bool fresh=c.stamp>=0&&age<=220;
+   if(fresh){
+    float cx=x+c.pos.x*width,cy=y+viewY(c.pos.y,playerView)*height;
+    bool uncertain=c.suspect||c.stamp!=engine.now;
+    Color ink=uncertain?0x98aabb:editing||port.gate.down>=0?green:airborne(clockMs())?0x71cfff:0xffbd46;
+    box(cx-7,cy-7,14,14,7,ground);box(cx-4,cy-4,8,8,4,ink);
+   }
+   return;
   }
   for(int s=0;s<2;s++){
    auto& palm=engine.palms[s];if(engine.now!=palm.seen||!engine.visible)continue;

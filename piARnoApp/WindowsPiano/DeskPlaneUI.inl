@@ -1,5 +1,18 @@
  bool playerView=true,overlayFront=false,frontLocated=false;
  FrontFit frontFit;
+ FrontCursor cursors[2];
+ void trackCursor(const Engine& e,bool aux){
+  if(!front)return;
+  auto& c=cursors[aux];
+  if(tipState(e,e.now)!=4){
+   if(e.visible>1||e.now-c.stamp>160)c={};
+   return;
+  }
+  auto& f=e.palms[e.palms[0].seen==e.now?0:1].tips[1];
+  auto xy=c.update(e.now,{f.x,f.y});
+  if(trace.is_open())trace<<"CURSOR "<<e.now<<' '<<aux<<' '<<f.x<<' '<<f.y<<' '<<xy.x<<' '<<xy.y<<' '<<c.suspect<<'\n';
+ }
+
  int64_t nextFit=0,fitStamp[2]{};
  void findFrontDesk(int64_t now){
   if(!front||frontLocated||editing||guide.visible()||tuningOpen||!pairedDevices()||now<nextFit)return;
