@@ -202,7 +202,7 @@ struct Drift {
  };
  struct Block {int x,y;std::array<int,81> pixels;double energy;};
  std::vector<Block> refs;
- int changed=0,lost=0,good=0;double displacement=0;
+ int changed=0,lost=0,good=0;double displacement=0;XY lastShift{};
  static Block patch(const Image& frame,int x,int y){
   Block b{x,y};int sum=0,i=0;
   for(int v=-8;v<=8;v+=2)for(int u=-8;u<=8;u+=2)
@@ -256,9 +256,15 @@ struct Drift {
    int count=0;for(auto q:shift)count+=distance(p,q)<=3;
    if(count>good){good=count;center=p;}
   }
+  // A few stationary landmarks remain visible around a playing hand.
+  // Never equate low consensus or occlusion with camera motion.
+  int still=0;for(auto q:shift)still+=std::hypot(q.x,q.y)<=3;
   bool enough=good>=3&&good*2>=int(shift.size());
+  if(!enough&&still>=3){enough=true;center={};}
   displacement=enough?std::hypot(center.x,center.y):-1;
-  lost=enough?0:lost+1;changed=enough&&displacement>7?changed+1:0;
+  lost=enough?0:lost+1;
+  changed=enough&&displacement>7&&still<3?(distance(center,lastShift)<=4?changed+1:1):0;
+  lastShift=center;
   if(changed>=2)return Moved;
   if(lost>=5)return Obscured;
   return changed||lost?Uncertain:Stable;
@@ -267,16 +273,27 @@ struct Drift {
 struct Dwell {
  std::deque<Sample> hold;
  bool add(Sample s,XY goal,XY& out){
-  if(!hold.empty()&&(s.t<=hold.back().t||s.t-hold.back().t>150))hold.clear();
-  if(std::abs(s.z)>14||distance(s.p,goal)>60){hold.clear();return false;}
+  if(!hold.empty()&&(s.t<=hold.back().t||s.t-hold.back().t>360))hold.clear();
+  if(std::abs(s.z)>14||distance(s.p,goal)>50){hold.clear();return false;}
   hold.push_back(s);
-  while(s.t-hold.front().t>760)hold.pop_front();
-  if(hold.size()<10||s.t-hold.front().t<680)return false;
+  // At 15-20 Hz a dropped pair can empty a 700 ms window. Preserve
+  // accepted calibration samples across short gaps, never live heights.
+  while(s.t-hold.front().t>1450)hold.pop_front();
+  if(hold.size()<7||s.t-hold.front().t<680)return false;
   std::vector<double> x,y;
   for(auto a:hold){x.push_back(a.p.x);y.push_back(a.p.y);}
   XY p{median(x),median(y)};
-  size_t outliers=0;for(auto a:hold)outliers+=distance(a.p,p)>3.5;
-  if(outliers*10>hold.size())return false;
+  if(distance(p,goal)>32)return false;
+  std::vector<Sample> core;
+  for(auto a:hold)if(distance(a.p,p)<=6)core.push_back(a);
+  if(core.size()<7||core.size()*5<hold.size()*4||core.back().t!=s.t||
+     core.back().t-core.front().t<680)return false;
+  XY motion{};
+  for(int i=0;i<3;i++){
+   auto d=Plane::sub(core[core.size()-i-1].p,core[i].p);
+   motion.x+=d.x/3;motion.y+=d.y/3;
+  }
+  if(std::hypot(motion.x,motion.y)>4.5)return false;
   out=p;hold.clear();return true;
  }
 };

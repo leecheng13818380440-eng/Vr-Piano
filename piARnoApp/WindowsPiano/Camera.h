@@ -63,7 +63,9 @@ struct Camera {
  bool raw=false;
  int selected=-1,deviceIndex=-1,deviceCount=0;
  wstring deviceName,deviceId,excludeId,preferredName;
- int64_t frameTime=0;
+ int64_t frameTime=0,arrivalTime=0;
+ UINT nativeW=0,nativeH=0,formatCode=0;
+ double formatRate=0;
  atomic<int> captureFps{0};
  // A synchronized stereo module is one device whose frame holds both views.
  // The right half is published here with the same time as the left half.
@@ -174,10 +176,10 @@ struct Camera {
   return ok;
  }
   // Right view of a stereo module, called on the capture thread of the left.
-  void receive(vector<unsigned char>& image,UINT width,UINT height,int64_t time,int fps){
+  void receive(vector<unsigned char>& image,UINT width,UINT height,int64_t time,int64_t arrival,int fps){
    {
     lock_guard<mutex> guard(lock);
-    w=width;h=height;pixels.swap(image);dirty=true;frameTime=time;
+    w=width;h=height;pixels.swap(image);dirty=true;frameTime=time;arrivalTime=arrival;
    }
    captureFps=fps;state=2;
    if(frameReady)SetEvent(frameReady);
@@ -266,8 +268,9 @@ struct Camera {
     return SUCCEEDED(result=rd->SetCurrentMediaType(video,nullptr,fmt.Get()));
    };
    wide=decoded(pairType.Get());
-   if(!wide)full=decoded(hdType.Get());
-   if(wide||full){}
+   if(!wide&&nativeHD&&fastType)nv=SUCCEEDED(result=rd->SetCurrentMediaType(video,nullptr,fastType.Get()));
+   if(!wide&&!nv)full=decoded(hdType.Get());
+   if(wide||full||nv){}
    else if(fastType)nv=SUCCEEDED(result=rd->SetCurrentMediaType(video,nullptr,fastType.Get()));
    if(!wide&&!full&&!nv&&best)yuy=SUCCEEDED(result=rd->SetCurrentMediaType(video,nullptr,best.Get()));
   }
@@ -287,11 +290,13 @@ struct Camera {
   check(result);check(rd->GetCurrentMediaType(video,&fmt));
   UINT width,height;check(MFGetAttributeSize(fmt.Get(),MF_MT_FRAME_SIZE,&width,&height));
   if(width>4096||height>2160||width<(raw?320:640)||height<(raw?240:360))throw runtime_error("size");
-  // Keep the original tracker resolution and calibration aspect ratio.
+  GUID format{};fmt->GetGUID(MF_MT_SUBTYPE,&format);
+  UINT32 rate=0,base=0;MFGetAttributeRatio(fmt.Get(),MF_MT_FRAME_RATE,&rate,&base);
+  nativeW=width;nativeH=height;formatCode=format.Data1;formatRate=base?double(rate)/base:0;
   vector<BYTE> packed;
   if(nv){
    if(width!=1280||height!=720)throw runtime_error("NV12 size");
-   packed.resize(width*height*3/2);width/=2;height/=2;
+   packed.resize(width*height*3/2);if(!nativeHD){width/=2;height/=2;}
   }
   ULONGLONG meterStart=0;int delivered=0;
   if(wide&&!desk::sideBySide(width,height))throw runtime_error("stereo size");
@@ -312,7 +317,8 @@ struct Camera {
    // Distinct identities keep a saved calibration bound to this module.
    lock_guard<mutex> guard(twin->lock);
    twin->deviceName=deviceName;twin->deviceId=deviceId+L"#right";twin->deviceIndex=deviceIndex;
-   twin->frameTime=0;stereo=true;
+   twin->frameTime=0;twin->nativeW=nativeW;twin->nativeH=nativeH;
+   twin->formatCode=formatCode;twin->formatRate=formatRate;stereo=true;
   }
   while(!stop){
    if(raw){
@@ -327,8 +333,8 @@ struct Camera {
    if(flags&(MF_SOURCE_READERF_ERROR|MF_SOURCE_READERF_ENDOFSTREAM|MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED))throw runtime_error("stream");
    if(!sample)continue;
    // Stamp before conversion, on the camera's own sampling cadence.
-   const int64_t sampled=raw?clock.map(sampleTime,chrono::duration_cast<chrono::milliseconds>(
-     chrono::steady_clock::now().time_since_epoch()).count()):0;
+   const int64_t arrival=chrono::duration_cast<chrono::milliseconds>(chrono::steady_clock::now().time_since_epoch()).count();
+   const int64_t sampled=raw?clock.map(sampleTime,arrival):0;
    ComPtr<IMFMediaBuffer> buf;check(sample->ConvertToContiguousBuffer(&buf));
    ComPtr<IMF2DBuffer> flat;BYTE* data;LONG pitch;
    if(nv){
@@ -339,7 +345,7 @@ struct Camera {
      if(len!=packed.size()){buf->Unlock();throw runtime_error("NV12 stride");}
      memcpy(packed.data(),data,len);buf->Unlock();
     }
-    desk::convertDeskNV12(packed.data(),rgb.data());
+    desk::convertDeskNV12(packed.data(),rgb.data(),nativeHD);
    }else if(yuy){
     DWORD len=0;check(buf->Lock(&data,nullptr,&len));
     if(len<width*height*2||len%height){buf->Unlock();throw runtime_error("YUY2 stride");}
@@ -371,7 +377,7 @@ struct Camera {
    // Decoders may leave the unused fourth byte at zero, which previews as clear.
    if(wide||full)for(size_t i=3;i<rgb.size();i+=4)rgb[i]=255;
    bool acquired=false;
-   if(state==1)state=2;
+   if(!raw&&state==1)state=2;
    if(!raw&&state==2&&++frames%12==0){
     for(UINT j=0;j<360;j++)for(UINT i=0;i<640;i++){
      auto q=rgb.data()+4*((height-1-j*height/360)*width+width-1-i*width/640);
@@ -391,9 +397,9 @@ struct Camera {
      desk::splitStereo(rgb.data(),width,height,left.data(),right.data());
     }
     lock_guard<mutex> guard(lock);w=wide?width/2:width;h=height;pixels.swap(wide?left:rgb);dirty=true;
-    if(raw)frameTime=sampled;
+    if(raw){frameTime=sampled;arrivalTime=arrival;if(state==1)state=2;}
    }
-   if(wide)twin->receive(right,width/2,height,sampled,captureFps);
+   if(wide)twin->receive(right,width/2,height,sampled,arrival,captureFps);
    if(raw){
     if(frameReady)SetEvent(frameReady);
     auto now=GetTickCount64();

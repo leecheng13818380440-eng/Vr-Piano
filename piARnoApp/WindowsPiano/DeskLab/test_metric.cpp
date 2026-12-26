@@ -205,6 +205,12 @@ static void paperTest(){
  a4::Dwell dwell;XY result{};
  for(int i=0;i<17;i++)CHECK(!dwell.add({{5,5},3,i*40},{0,0},result));
  CHECK(dwell.add({{5,5},3,680},{0,0},result));
+ for(int i=0;i<8;i++){
+  bool ok=dwell.add({{4.+(i%2),3},1,2000+95*i+(i>3?90:0)},{0,0},result);
+  CHECK(ok==(i==7));
+ }
+ for(int i=0;i<13;i++)CHECK(!dwell.add({{double(i),0},1,3000+60*i},{0,0},result));
+ for(int i=0;i<12;i++)CHECK(!dwell.add({{38,0},0,5000+80*i},{0,0},result));
  using D=a4::Drift;D drift;D::Image im;
  im.h=360;im.y.resize(640*360);
  std::mt19937 g(15);for(auto& y:im.y)y=(unsigned char)g();

@@ -25,6 +25,7 @@ struct Observation {
  int64_t inferStart=0,inferEnd=0;
  bool singleGraph=false;
  int inferenceWidth=0;
+ int64_t arrival=0;
 };
 // VIDEO can reuse the last hand region when its hand quota is full.
 // Periodically check the whole scene for another player/hand.

@@ -28,7 +28,15 @@ int main(int argc,char** argv){
    for(int c:{l+516*u,l-100*u-208*v,l+409*v})assert(dst[j++]==std::clamp((c+128)>>8,0,255));
    assert(dst[j]==255);
   }
-  puts("PASS NV12 exact BGRA and adaptive single-hand inputs");
+  dst.resize(1280*720*4);
+  convertDeskNV12(src.data(),dst.data(),true);
+  for(int i=0;i<1280*720;i++){
+   auto uv=src.data()+1280*720+1280*(i/2560)+(i%1280&~1);
+   int l=298*(src[i]-16),u=uv[0]-128,v=uv[1]-128,j=i*4;
+   for(int c:{l+516*u,l-100*u-208*v,l+409*v})assert(dst[j++]==std::clamp((c+128)>>8,0,255));
+   assert(dst[j]==255);
+  }
+  puts("PASS NV12 exact BGRA at 640 and 1280 and adaptive single-hand inputs");
  }
  {
   PianoPointer mouse;

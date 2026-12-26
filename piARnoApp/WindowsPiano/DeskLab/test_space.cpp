@@ -344,6 +344,98 @@ int wmain(int argc,wchar_t** argv){
  SendMessage(host,WM_KEYDOWN,VK_ESCAPE,0);
  assert(m.annotate==-1&&m.frozen.empty());
  puts("PASS model validation and defer, candidate identity, capacity, F10 review and cancel");
+ // The isolated test root contains no production profile or weights.
+ using P=desk::Mode::PaperSession;
+ m.dual=true;m.second.state=camera.state=2;
+ m.live.status=m.side.status=1;m.mirror=true;m.turn=false;
+ camera.deviceId=L"A";m.second.deviceId=L"B";
+ m.command(desk::PaperOpen);assert(m.paper.stage==P::Corners);
+ unsigned seed=100;
+ for(auto cam:{&camera,&m.second}){
+  cam->w=640;cam->h=360;cam->pixels.resize(640*360*4);
+  for(auto& b:cam->pixels){seed=seed*1664525+1013904223;b=BYTE(seed>>24);}
+  cam->frameTime=desk::clockMs();cam->dirty=true;
+ }
+ m.renderPage();space(true);space(false);
+ assert(!m.sim.held&&m.sent.none());
+ for(int i:{0,1}){
+  auto rect=m.paper.panes[i];
+  assert(rect.w>0&&rect.h>0);
+  for(int j:{1,3,0,2}){
+   auto q=desk::a4::goals[j];
+   double f=.5/tan(67.2*3.14159265358979/360);
+   double z=560-.8*(q.y-105);
+   double x=.5+f*(q.x-148.5+(i?-55:55))/z,y=.5+f*16/9*.6*(q.y-105)/z;
+   auto lp=MAKELPARAM(int(((studio::W-1440)*.5+rect.x+x*rect.w)*studio::unit+.5),
+                      int((rect.y+y*rect.h)*studio::unit+.5));
+   SendMessageW(host,WM_LBUTTONDOWN,MK_LBUTTON,lp);SendMessageW(host,WM_LBUTTONUP,0,lp);
+  }
+  assert(m.paper.counts[i]==4);
+ }
+ click(desk::PaperNext);assert(m.paper.stage==P::Ready&&m.metric.valid&&!m.metricOn());
+ camera.frameTime=m.second.frameTime=desk::clockMs();click(desk::PaperNext);assert(m.paper.stage==P::Sliding);
+ now=desk::clockMs();
+ for(int j=0;j<100;j++){
+  m.metric.at=now+j*80;m.metric.height=.25;
+  m.metric.point={double(j%10+1),double(j/10)};m.paperSample();
+ }
+ m.paperPoll(now+8100);assert(m.paper.stage==P::Offset);
+ for(auto p:desk::a4::goals)for(int j=0;j<18;j++){
+  now+=40;m.metric.at=now;
+  m.metric.point={(p.x+3)/desk::a4::unit,(p.y+4)/desk::a4::unit};m.paperSample();
+ }
+ assert(m.paper.stage==P::Review);
+ click(desk::PaperNext);assert(m.metricOn()&&m.paper.live&&!m.paper.active());
+ m.renderPage();assert(glGetError()==GL_NO_ERROR);
+ auto image=desk::Plane::Projection(m.plane).project(7,.6);
+ m.metric.height=.25;m.metric.at=now;
+ auto k=m.deskKey(image,now);assert(k.x>5&&k.x<9&&desk::DeskMetric::inside(k));
+ // Exercise the production pointer entry with controlled, accepted tips.
+ // Deliberately choose an image-derived note different from the desk key.
+ m.clear();m.engine.base=48;m.followSingle=true;
+ auto frameAt=[&](double x,double y,bool paired){
+  auto& e=m.engine;auto t=e.now=desk::clockMs();e.visible=1;
+  auto& palm=e.palms[0];palm.seen=t;palm.reacquired=false;
+  auto p=desk::Plane::Projection(m.plane).project(x,y);
+  palm.tips[1].x=float(p.x);palm.tips[1].y=float(p.y);
+  m.tracks[0].accepted=true;m.tracks[0].tip=p;m.tracks[0].stamp=t;
+  m.cursors[0].stamp=t;m.cursors[0].pos=p;
+  m.motion.blocked=false;m.motion.euro.pos={.12,.42};m.deskEuro.pos=p;
+  m.metric.height=.25;m.metric.at=paired?t:-1;
+  m.updateIndex(t);Sleep(3);
+  return m.rawIndexKey(t);
+ };
+ auto note=frameAt(7.5,.2,true);assert(note==60&&m.applied==desk::Mode::Stereo);
+ assert(m.screenPointer.key!=m.pointer.key);
+ assert(frameAt(7.5,.2,false)==60&&m.applied==desk::Mode::Single);
+ assert(frameAt(-.3,.5,true)==-1&&m.applied==desk::Mode::Outside);
+ assert(frameAt(14.3,.5,true)==-1&&m.sent.none());
+ m.clear();assert(frameAt(8,.85,true)==61);
+ m.sim.held=true;assert(frameAt(14.25,.7,true)==61&&m.applied==desk::Mode::Held);
+ m.sim.held=false;m.clear();
+ puts("PASS A4 live pointer C4, C#4, fallback, edge rejection and held key");
+ click(desk::PaperOpen);click(desk::PaperReuse);assert(m.paper.stage==P::Verify);
+ camera.frameTime=m.second.frameTime=desk::clockMs();click(desk::PaperNext);
+ assert(m.paper.live&&m.metricOn());
+ auto& pixels=camera.pixels;
+ auto originalPixels=pixels;
+ std::fill(pixels.begin(),pixels.end(),140);
+ for(int n=0;n<5;n++){
+  camera.frameTime=m.second.frameTime=desk::clockMs()+n+1;
+  m.paperPoll(m.paper.checkAt+1);
+ }
+ assert(m.paper.live&&m.paper.obscured[0]&&!m.paper.active());
+ pixels=originalPixels;
+ camera.frameTime=m.second.frameTime=desk::clockMs()+7;m.paperPoll(m.paper.checkAt+1);
+ assert(m.paper.live&&!m.paper.obscured[0]);
+ std::copy_backward(pixels.begin(),pixels.end()-40,pixels.end());
+ for(int n=0;n<2;n++){
+  camera.frameTime=m.second.frameTime=desk::clockMs()+n+10;
+  m.paperPoll(m.paper.checkAt+1);
+ }
+ assert(m.paper.stage==P::Corners&&!m.metricOn());
+ SendMessageW(host,WM_KEYDOWN,VK_ESCAPE,0);assert(!m.paper.active()&&!m.metricOn());
+ puts("PASS Win32 A4 clicks, muted wizard, zero, dwell, save, reuse, motion alert and Esc");
  m.second.state=0;
  m.active=false;camera.state=0;
  puts("PASS Win32 short tap, PCM, repeat, lock, no hand, loss, focus, stale, same-key retrigger");

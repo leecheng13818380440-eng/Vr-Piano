@@ -912,6 +912,11 @@ void loadChoice(int ix){
 LRESULT CALLBACK proc(HWND win,UINT msg,WPARAM wp,LPARAM lp){
  auto& table=desk::mode;
  if(table.active){
+  if(table.paper.active()){
+   if(msg==WM_LBUTTONDOWN&&table.paperClick(lp))return 0;
+   if(msg==WM_KEYDOWN&&wp==VK_ESCAPE)table.command(desk::PaperCancel);
+   if(msg==WM_KEYDOWN||msg==WM_KEYUP||(wp==VK_F10&&(msg==WM_SYSKEYDOWN||msg==WM_SYSKEYUP)))return 0;
+  }
   if(table.front&&table.annotate>=0){
    if(msg==WM_KEYDOWN&&wp==VK_ESCAPE)table.cancelLabel();
    else if(msg==WM_LBUTTONDOWN)table.labelClick(lp);
@@ -1668,9 +1673,14 @@ int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,LPWSTR cmd,int){
   if(desk::mode.front)desk::mode.playerView=false;
   desk::mode.metricLive=wcsstr(cmd,L"--desk-metric")!=nullptr;
   desk::mode.nativeHD=wcsstr(cmd,L"--desk-hd")!=nullptr;
+  desk::mode.sbs=wcsstr(cmd,L"--desk-sbs")!=nullptr;
+  desk::mode.heightGate=wcsstr(cmd,L"--desk-height-gate")!=nullptr;
+  bool paperStart=desk::mode.front&&desk::mode.sim.enabled&&wcsstr(cmd,L"--desk-a4");
+  if(paperStart)desk::mode.metricLive=true;
   if(wcsstr(cmd,L"--desk-trace"))desk::mode.startTrace();
   if(wcsstr(cmd,L"--desk"))desk::mode.enter();
   if(desk::mode.port.enabled)SetWindowTextW(host,desk::mode.front?L"piARno · 前置双摄桌面琴":desk::mode.sim.enabled?L"piARno · 虚拟手套模拟器":L"piARno · 右手食指手套联调");
+  if(paperStart){desk::mode.beginPaper();SetWindowTextW(host,L"piARno · 双目 A4 屏幕钢琴");}
   if(wcsstr(cmd,L"--desk-learn"))desk::mode.engine.lesson.step=0;
   if(wcsstr(cmd,L"--tune"))desk::mode.tuningOpen=true;
   auto last=chrono::steady_clock::now();bool run=true;

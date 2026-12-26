@@ -10,7 +10,7 @@
 #include "FrontMotion.h"
 #include "AirAim.h"
 #include "StablePointer.h"
-#include "DeskMetric.h"
+#include "DeskPaper.h"
 #include "VisionProbe.h"
 #include <deque>
 #include <string_view>
@@ -60,11 +60,11 @@ struct Live {
       try{local.open(root/"DeskHands",1);available=true;info<<"single graph OK"<<endl;}
       catch(const exception& e){info<<"full fallback "<<e.what()<<endl;}
      }
-     int w=0,h=0;int64_t stamp=0;
+     int w=0,h=0;int64_t stamp=0,arrival=0;
      if(camera.state==2){
       lock_guard<mutex> guard(camera.lock);
       if(camera.frameTime>last&&camera.frameTime-last>=spacing){
-       frame=camera.pixels;stamp=camera.frameTime;w=camera.w;h=camera.h;
+       frame=camera.pixels;stamp=camera.frameTime;arrival=camera.arrivalTime;w=camera.w;h=camera.h;
       }
      }
      if(!stamp){
@@ -94,7 +94,7 @@ struct Live {
      // Smooth the budget so an occasional full scan does not stall the other camera.
      int prior=cost.load();
      cost=prior?(3*prior+int(t-begin)+2)/4:int(t-begin);
-     data.inferStart=begin;data.inferEnd=t;
+     data.arrival=arrival;data.inferStart=begin;data.inferEnd=t;
      probe.offer(frame,w,h,data);
      {
       lock_guard<mutex> guard(gate);
@@ -171,7 +171,7 @@ struct Monitor {
  void end(){stop=true;if(output.joinable())output.join();}
  ~Monitor(){end();}
 };
-enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,PlaneFlip,ViewToggle,Report,RecordTrace,FollowSingle,TapMode,TestRest,TestStart,TestStop,TestClose,Skip,PlaneFit,SurfaceFit,CommandEnd};
+enum Command {Open=32,Back,Retry,Mirror,Turn,Calibrate,Sensitivity,Visual,Lower,Higher,Switch,Fusion,Fixed,Debug,Pause,Tune,ResetImage,ExposureAuto,BalanceAuto,ExposureLess,ExposureMore,BalanceLess,BalanceMore,ExposureBar,BalanceBar,Dual,FlipSide,Learn,TuneAux,PrevTask,NextTask,ArmTake,SaveTake,DiscardTake,PortNext,PortToggle,UpMark,TouchMark,ThresholdDown,ThresholdUp,SimFirst,SimReset=SimFirst+8,PlaneEdit,PlaneSave,PlaneUndo,PlaneReset,PlaneFlip,ViewToggle,Report,RecordTrace,FollowSingle,TapMode,TestRest,TestStart,TestStop,TestClose,Skip,PlaneFit,SurfaceFit,PaperOpen,PaperCancel,PaperUndoMain,PaperUndoSide,PaperReuse,PaperNext,PaperRetryZero,PaperRetryFix,CommandEnd};
 constexpr int KeyId=300;
 #include "DeskLab/DesktopTake.h"
 #include "DeskGuide.h"
@@ -212,6 +212,7 @@ struct Mode {
  glove::Simulator sim;
  #include "FrontLabel.inl"
  #include "DeskPlaneUI.inl"
+ #include "DeskPaperUI.inl"
  #include "GloveSimPanel.inl"
  // Camera and SPACE have separate input edges but share note locking,
  // release, and scoring. Only the selected source can generate attacks.
@@ -386,6 +387,7 @@ struct Mode {
   const auto& f=palm.tips[1];
   if(f.x<=0||f.x>=1||f.y<=0||f.y>=1)return "TIP_OUT";
   if(pointing()){
+   if(outsideDesk&&!sim.held)return "OUTSIDE";
    if(pointer.stamp!=engine.now||pointer.key<0)return "UNSURE";
    if(key)*key=engine.base+pointer.key;
    return "OK";
@@ -450,7 +452,7 @@ struct Mode {
  bool dual=false,reverse=false,started=false;
  int64_t retrySide=0,nextRate=0;
  void stopSide(){
-  restorePending=true;surface={};savedSurface={};metric={};
+  restorePending=true;surface={};savedSurface={};metric={};loggedMetric=-1;
   frontPair={};sideReturn.reset();side.end();second.shutdown();started=false;retrySide=0;
  }
  void observeSideTap(int64_t ms){
@@ -486,7 +488,7 @@ struct Mode {
   {lock_guard<mutex> guard(side.gate);frames.swap(side.queue);}
   auto t=clockMs();
   for(auto& obs:frames)if(obs.ms>accept&&t-obs.ms<180){
-   if(front&&trace.is_open())trace<<"INFER "<<obs.ms<<" 1 "<<obs.inferenceWidth<<' '<<obs.singleGraph<<' '<<obs.inferEnd-obs.inferStart<<'\n';
+   if(front&&trace.is_open())trace<<"INFER "<<obs.ms<<" 1 "<<obs.inferenceWidth<<' '<<obs.singleGraph<<' '<<obs.inferEnd-obs.inferStart<<' '<<obs.arrival<<'\n';
    frontFrame(1,obs);take.observe(1,obs);
    witness.update(obs,mirror,turn);trackCursor(witness,true);
    if(front)sidePose=obs.count==1&&tracks[1].accepted&&!tracks[1].outlier?
@@ -539,7 +541,7 @@ struct Mode {
   do{
    tracePath=folder/("taps-"+to_string(stamp++)+"-"+to_string(GetCurrentProcessId())+".log");
   }while(fs::exists(tracePath,err));
-  lastSurfaceState=-1;trace.clear();trace.open(tracePath,ios::app);
+  loggedMetric=-1;lastSurfaceState=-1;trace.clear();trace.open(tracePath,ios::app);
   if(!trace)return;
   shadow.load(folder/"tapnet-v1.txt");
   trace<<"# TAPNET "<<(shadow.ready?shadow.tag:"DISABLED")<<' '<<shadow.cut<<" SHADOW_ONLY\n"
@@ -551,8 +553,11 @@ struct Mode {
   trace<<"# SIDEPOSE frame_ms slot y z return_ms\n# CONTACT frame_ms key secondary_ms paired return_speed\n";
   traceEnd=clockMs()+600000;
   trace<<"# INDEX frame_ms hands slot single_follow state\n";
-  trace<<"# METRICCAL ms valid live fov depth baseline camera[2](x y height depth skew)\n# METRIC pair_ms height residual\n"
-       <<"# DESKKEY frame_ms live used_key desk_key white_key_x depth height\n";
+  trace<<"# METRICCAL ms valid live fov depth baseline camera[2](x y height depth skew)\n# METRIC pair_ms height residual x y\n"
+       <<"# DESKKEY frame_ms enabled applied_midi desk_midi white_key_x depth relative_height source screen_midi age_ms base\n"
+       <<"# INFER sample_ms view width single_graph inference_ms arrival_ms\n# STREAM ms view input_w input_h format rate output_w output_h\n";
+  logMetric(clockMs());
+  if(paper.live)paperLog();
   if(pointing())trace<<"# POINTER frame_ms white_key_x depth key held\n";
   trace<<"# KEY frame_ms raw selected candidate held\n";
   trace<<"# F frame_ms age_ms visible ready sensitivity fusion exposure wb autoExp autoWB audioError fixed queueEmptyTotal\n"
@@ -623,7 +628,7 @@ struct Mode {
   finishTrigger("CANCEL",clockUs());
   palmOrder={};aim.reset();stablePointer={};sidePose={};freePointer={};aimNote=-1;aimSettings();
    motion={};boneMotion={};pointer={};originalPointer={};bonePointer={};frontPair={};tracks[0]={};tracks[1]={};stereo={};stereoUsedFrames=0;stereoFallbackFrames=0;cursors[0]={};cursors[1]={};
-  metric.clear();deskEuro={};deskPointer={};
+  resetPair(false);metricSlot[1]=-1;paper.dwell={};
   shadow.reset();surface.flush();timing={};handFrame={};selection.reset();jumpPrev=-1;jumpPrevMs=-1;jumpUntil=-1;lastSlot=-1;tap.reset();hoverProbe.reset();sideReturn.reset();lastPaired=false;pairedAt=-10000;
   if(sim.enabled)sim.reset();
   if(port.enabled)port.flush();
@@ -639,8 +644,8 @@ struct Mode {
  void calibrate(){clear();engine.reset();witness.reset();witness.auxiliary=true;witness.fixed=true;witness.sensitivity=2;pausedInput=false;}
  void startCamera(){
   if(!trace.is_open())shadow.load(root/"DeskHands"/"tapnet-v1.txt");
-  calibrate();stopSide();live.end();camera.shutdown();metricSettings();
-  camera.twin=front?&second:nullptr;camera.nativeHD=second.nativeHD=front&&nativeHD;
+  calibrate();live.end();camera.shutdown();stopSide();metricSettings();
+  camera.twin=front&&sbs?&second:nullptr;camera.nativeHD=second.nativeHD=front&&nativeHD;
   camera.start(true,index,L"",sim.enabled?L"obsbot":L"",front);live.start();
  }
  void enter(){
@@ -659,7 +664,7 @@ struct Mode {
   guide={};
   editing=false;corner=-1;profile.clear();port.close();port.enabled=false;sim.enabled=false;
   take.cancel(L"");take.enabled=false;
-  clear();mic.close();stopSide();live.end();camera.shutdown();camera.twin=nullptr;camera.nativeHD=false;monitor.end();active=false;
+  clear();mic.close();live.end();camera.shutdown();stopSide();paper={};camera.twin=nullptr;camera.nativeHD=false;monitor.end();active=false;
   engine.fixed=engine.requireSound=false;
   studio::buttons.clear();studio::hovered=0;
   if(restore){
@@ -670,6 +675,9 @@ struct Mode {
   }
  }
  void command(int id){
+  if(paper.active()){paperCommand(id);return;}
+  if(id==PaperOpen&&front&&sim.enabled&&!guide.visible()){beginPaper();return;}
+  if(paper.enabled&&id==ViewToggle){beginPaper();return;}
   if(sim.enabled&&id==TestStart&&!editing){
    if(front&&!pointing()&&cameraTap()&&(!frontLocated||!pairedDevices())){
     command(PlaneEdit);if(editing&&pairedDevices())command(SurfaceFit);return;
@@ -824,7 +832,7 @@ struct Mode {
   bool matched=dual&&second.state==2&&side.status==1&&engine.visible==1&&
    witness.visible==1&&sideReturn.fresh(ms);
   const auto& tip=palm.tips[1];
-  bool fused=surface.ready&&pairedDevices()&&engine.visible==1;
+  bool fused=!metricOn()&&surface.ready&&pairedDevices()&&engine.visible==1;
   IndexObservation f{ms,tip.x,tip.y,palm.indexPose};
   auto decision=recognize(detector,f,raw,selected,front||selection.pending<0?-1:engine.base+selection.pending,
                           surface,fused,matched,airborne(clockMs()));
@@ -883,6 +891,7 @@ struct Mode {
   if(tap.down()!=sim.held)trigger(tap.down(),ms*1000);
  }
  void updateIndex(int64_t t){
+  if(paper.active())return;
   surfaceFrame(engine,false);
   if(editing&&surface.step>=0&&t>=sampleAfter&&pairedDevices()){
    int m=tipState(engine,t),s=tipState(witness,t);
@@ -925,16 +934,24 @@ struct Mode {
     originalPointer.update(ms,cursors[0].pos,pointerReverse,sim.held);
     Plane::XY pointerInput=motion.euro.pos,deskXY;
     bool inside=deskInput(ms,deskXY),byDesk=metricOn();
+    outsideDesk=byDesk&&!inside;
+    appliedAt=ms;
+    applied=motion.blocked?Blocked:sim.held?Held:!byDesk?Screen:!inside?Outside:metric.fresh(ms)?Stereo:Single;
     if(byDesk)pointerInput=deskXY;
-    // Outside the calibrated area there is no key, not the nearest edge key.
-    if(!motion.blocked&&(!byDesk||inside)){
-     pointer.follow(ms,pointerInput,pointerReverse,sim.held);
-     freePointer.follow(ms,pointerInput,pointerReverse,false);
+    if(!motion.blocked){
+     screenPointer.follow(ms,motion.euro.pos,pointerReverse,sim.held);
+     if(!outsideDesk||sim.held)pointer.follow(ms,pointerInput,pointerReverse,sim.held);
+     if(!outsideDesk)freePointer.follow(ms,pointerInput,pointerReverse,false);
+     if(inside)deskPointer.follow(ms,deskXY,pointerReverse,sim.held);
     }
-    if(!motion.blocked&&inside)deskPointer.follow(ms,deskXY,pointerReverse,sim.held);
-    if(trace.is_open()&&surface.ready&&metric.valid)trace<<"DESKKEY "<<ms<<' '<<byDesk<<' '<<pointer.key<<' '
-      <<(deskPointer.stamp==ms?deskPointer.key:-1)<<' '<<deskPointer.pos.x<<' '<<deskPointer.pos.y<<' '
-      <<(metric.fresh(ms)?metric.height:-9.)<<'\n';
+    if(trace.is_open()&&surface.ready){
+     auto midi=[&](const MotionPointer& p){return p.stamp==ms&&p.key>=0?engine.base+p.key:-1;};
+     const char* sources[]={"NONE","SCREEN","SINGLE","STEREO","OUTSIDE","HELD","BLOCKED"};
+     trace<<"DESKKEY "<<ms<<' '<<byDesk<<' '<<midi(pointer)<<' '<<midi(deskPointer)<<' '
+      <<(deskPointer.stamp==ms?deskPointer.pos.x:-1)<<' '<<(deskPointer.stamp==ms?deskPointer.pos.y:-1)<<' '
+      <<(metric.fresh(ms)?relativeHeight():-9.)<<' '<<sources[applied]<<' '<<midi(screenPointer)<<' '
+      <<(metric.at>=0?ms-metric.at:-1)<<' '<<engine.base<<'\n';
+    }
     if(!boneMotion.blocked)bonePointer.follow(ms,boneMotion.euro.pos,pointerReverse,sim.held);
     if(trace.is_open())trace<<"MOTION "<<ms<<' '<<originalPointer.key<<' '<<pointer.key<<' '<<bonePointer.key
        <<' '<<motion.euro.pos.x<<' '<<motion.euro.pos.y<<' '<<boneMotion.bone.held<<' '<<boneMotion.blocked<<'\n';
@@ -1021,16 +1038,22 @@ struct Mode {
    lock_guard<mutex> guard(live.gate);live.queue.clear();return;
   }
   if(guide.running())guide.tick(clockMs(),trace);
-  if(port.enabled)loadPlane();
+  if(port.enabled&&!paper.enabled)loadPlane();
   if(front&&trace.is_open()&&clockMs()>=nextRate){
    nextRate=clockMs()+1000;
    trace<<"RATES "<<clockMs()<<' '<<camera.captureFps.load()<<' '<<live.fps.load()
         <<' '<<second.captureFps.load()<<' '<<side.fps.load()<<'\n';
+   for(int i:{0,1}){
+    auto& c=i?second:camera;
+    if(c.state==2)trace<<"STREAM "<<clockMs()<<' '<<i<<' '<<c.nativeW<<' '<<c.nativeH<<' '<<c.formatCode<<' '<<c.formatRate<<' '<<c.w<<' '<<c.h<<'\n';
+   }
+   trace.flush();
   }
   live.fast=cameraTap()&&followSingle&&!editing;
   pollSide();
-  restoreSurface();
-  if(!pointing())findFrontDesk(clockMs());
+  if(!paper.enabled)restoreSurface();
+  if(!paper.enabled&&!pointing())findFrontDesk(clockMs());
+  paperPoll(clockMs());
   if(requestSurface&&!pointing()&&pairedDevices()&&!guide.visible()){
    requestSurface=false;
    if(!surface.ready&&!editing){command(PlaneEdit);command(SurfaceFit);}
@@ -1045,7 +1068,7 @@ struct Mode {
     int before=engine.lesson.target();
     timing.observe(obs.ms,t);
     if(trace.is_open()&&cameraTap())trace<<"TRACK "<<obs.ms<<' '<<obs.singleGraph<<' '<<timing.limit()<<'\n';
-    if(front&&trace.is_open())trace<<"INFER "<<obs.ms<<" 0 "<<obs.inferenceWidth<<' '<<obs.singleGraph<<' '<<obs.inferEnd-obs.inferStart<<'\n';
+    if(front&&trace.is_open())trace<<"INFER "<<obs.ms<<" 0 "<<obs.inferenceWidth<<' '<<obs.singleGraph<<' '<<obs.inferEnd-obs.inferStart<<' '<<obs.arrival<<'\n';
     frontFrame(0,obs);take.observe(0,obs);
     if(port.enabled)handFrame=obs;
     engine.update(obs,mirror,turn);trackCursor(engine,false);
@@ -1054,9 +1077,10 @@ struct Mode {
      engine.cancel();witness.cancel();pairGate.reset();
     }
     engine.confirm(mic.signal.tap,t);
-    dispatchFrame(t);
+    if(!paper.active())dispatchFrame(t);
    }
   }
+  if(paper.active())return;
   if(sim.enabled){
    auto now=clockMs();
    if(!pausedInput&&!background){
@@ -1286,6 +1310,7 @@ struct Mode {
   glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);ortho();buttons.clear();
   float dx=(W-1440)*.5f;
   glTranslatef(dx,0,0);
+  if(paper.active()){drawPaper();for(auto& b:buttons)b.x+=dx;SwapBuffers(dc);return;}
   if(!frozen.empty()){drawLabel();SwapBuffers(dc);return;}
   box(0,0,1440,62,0,ground);box(0,61,1440,1,0,0x263950);
   for(int i=0;i<5;i++){float len=25-abs(2-i)*8.f;box(34+i*5,31-len*.5f,3,len,1.5f,green);}
@@ -1308,7 +1333,7 @@ struct Mode {
   bool liveVideo=camera.state==2;
   wstring source=liveVideo?camera.deviceName:L"相机";
   if(guide.visible()){
-   text(398,31,cameraTap()?L"摄像头敲桌测试":L"食指与空格测试",17,green,0);
+   text(398,31,paper.live?metricStatus():cameraTap()?L"摄像头敲桌测试":L"食指与空格测试",17,green,0);
    text(1378,31,L"紫色为目标键     黄色为当前选键     绿色为发声键",15,studio::muted,1);
   }else{
   button(Tune,284,31,82,L"调主摄",tuningOpen&&!tuneAux);
@@ -1321,7 +1346,8 @@ struct Mode {
   if(!port.enabled)tab(Visual,378,31,104,L"纯视觉",!engine.fixed&&!engine.requireSound);
   if(!port.enabled&&!take.enabled)tab(Fusion,483,31,131,L"视觉＋声音",engine.requireSound);
   if(!port.enabled&&!take.enabled)tab(Fixed,615,31,108,L"固定十指",engine.fixed);
-  if(port.enabled)button(ViewToggle,743,31,144,front&&cameraTap()?(pointing()?L"食指鼠标":L"桌面投影"):front?L"显示琴区":playerView?L"演奏者视角":L"相机视角",front&&cameraTap()?pointing():front?overlayFront:playerView);
+  if(paper.enabled)button(PaperOpen,743,31,144,L"A4 标定",paper.live);
+  else if(port.enabled)button(ViewToggle,743,31,144,front&&cameraTap()?(pointing()?L"食指鼠标":L"桌面投影"):front?L"显示琴区":playerView?L"演奏者视角":L"相机视角",front&&cameraTap()?pointing():front?overlayFront:playerView);
   else text(887,31,source,14,studio::muted,1,145);
   button(Switch,902,31,92,liveVideo&&camera.deviceCount>1?L"换摄像头":L"重连相机");
   button(Mirror,1003,31,86,L"左右镜像",mirror);

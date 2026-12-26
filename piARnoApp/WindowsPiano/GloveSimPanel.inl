@@ -3,14 +3,6 @@
   auto& g=port.gate;
   const wchar_t* names[]={L"正常敲击",L"快速连敲",L"轻敲",L"重敲",L"悬空弯指",L"手腕移动",L"传感器抖动",L"手动 · 空格"};
   text(798,105,pointing()?L"食指鼠标":front&&cameraTap()?L"前置双摄 · 右食指":cameraTap()?L"主摄敲桌   /   食指":followSingle?L"虚拟手套   /   食指   ·   100 Hz":L"虚拟手套   /   右食指   ·   100 Hz",18,studio::white,0);
-  if(front&&cameraTap()){
-   bool used=metricOn()&&metric.fresh(engine.now);
-   const wchar_t* fusion=!surface.ready?L"双目坐标：等待双摄贴桌校准":
-    metric.tried&&!metric.valid?L"双目坐标：两路标定不一致，请重做双摄贴桌":
-    used?L"双目坐标：已用于选键":metricOn()?L"双目坐标：等待配对，当前按单摄桌面位置":
-    L"双目坐标：仅记录，未用于选键";
-   text(798,127,fusion,14,used?green:muted,0,430);
-  }
   button(TestStart,1060,105,191,front&&!pointing()&&cameraTap()?(!frontLocated||!pairedDevices()?L"双摄贴桌（完成后引导）":surface.ready?L"引导测试 / 采集同步":L"引导测试（高度校准可后做）"):L"引导测试",false,true);
   text(1380,105,L"触发 "+to_wstring(g.hits)+L" 次",17,green,1);
   button(TapMode,798,147,183,L"摄像头敲桌",cameraTap());
@@ -22,6 +14,7 @@
    wstring pointerHint=front&&!pointing()&&!frontLocated?L"请抬高镜头并向下倾斜，露出桌沿和完整桌面":
     pointing()&&surface.ready?(L"二维桌面鼠标 · 食指落桌点击"):
     key<0?indexStatus(clockMs()):L"当前选键   "+wide(pitch(key))+L"     ·     只抬食指，手掌保持放松";
+   if(front&&pointing()&&(paper.enabled||surface.ready))pointerHint=metricStatus();
    text(798,237,pointerHint,16,studio::white,0,580);
    if(bottom>375){
     box(798,266,580,8,4,ground);

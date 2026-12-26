@@ -6,41 +6,80 @@
  FrontStereo stereo;
  FrontPair frontPair;
  int stereoUsedFrames=0,stereoFallbackFrames=0;
- // Metric stereo. By default it is measured and logged next to the current
- // pointer. --desk-metric lets it choose keys and veto raised fingertips.
  DeskMetric metric;
- bool metricLive=false,nativeHD=false;
- double metricFov=67.2; // horizontal degrees, OBSBOT Meet 2
- static constexpr double raisedLimit=1.2; // key widths, not yet field tested
+ bool metricLive=false,nativeHD=false,heightGate=false,sbs=false;
+ double metricFov=67.2;
+ static constexpr double raisedLimit=1.2;
  EuroCursor deskEuro;
- MotionPointer deskPointer;
- bool metricOn()const{return metricLive&&pointing()&&surface.ready&&metric.valid;}
+ MotionPointer deskPointer,screenPointer;
+ int loggedMetric=-1,metricSlot[2]{-1,-1};
+ bool outsideDesk=false;
+ enum Source {None,Screen,Single,Stereo,Outside,Held,Blocked};
+ Source applied=None;
+ int64_t appliedAt=-1;
+ bool metricOn()const{return metricLive&&pointing()&&surface.ready&&metric.valid&&(!paper.enabled||paper.live);}
  void metricSettings(){
   double fov;
   if(ifstream(root/"DeskHands"/"stereo-fov.txt")>>fov&&fov>20&&fov<150)metricFov=fov;
  }
+ void resetPair(bool aux){
+  metric.clear();metricSlot[aux]=-1;
+  if(!aux){deskEuro={};deskPointer={};screenPointer={};outsideDesk=false;applied=None;appliedAt=-1;}
+  // The calibration dwell checks its own age. Discard live evidence immediately.
+ }
+ void logMetric(int64_t ms){
+  if(!trace.is_open()||!metric.tried||loggedMetric==metric.revision)return;
+  loggedMetric=metric.revision;
+  trace<<"METRICCAL "<<ms<<' '<<metric.valid<<' '<<metricLive<<' '<<metricFov<<' '<<metric.depth<<' '<<metric.baseline;
+  for(auto& c:metric.cam)trace<<' '<<c.x<<' '<<c.y<<' '<<c.height<<' '<<c.depth<<' '<<c.skew;
+  trace<<' '<<metric.issue<<' '<<metric.cam[0].issue<<' '<<metric.cam[1].issue<<' '<<metric.fovs[0]<<' '<<metric.fovs[1]<<endl;
+ }
  void measure(bool aux,int64_t ms,Plane::XY tip){
   if(!surface.ready||editing)return;
   auto aspect=[](const Camera& c){return double(c.w)/max(1,int(c.h));};
-  bool before=metric.tried;
-  auto old=metric.planes[0];
-  metric.configure(surface.a,surface.b,aspect(camera),aspect(second),metricFov);
-  if(trace.is_open()&&(!before||DeskSurface::distance(old.p[0],metric.planes[0].p[0])>0)){
-   trace<<"METRICCAL "<<ms<<' '<<metric.valid<<' '<<metricLive<<' '<<metricFov<<' '<<metric.depth<<' '<<metric.baseline;
-   for(auto& c:metric.cam)trace<<' '<<c.x<<' '<<c.y<<' '<<c.height<<' '<<c.depth<<' '<<c.skew;
-   trace<<'\n';
-  }
-  if(metric.push(aux,ms,tip)&&trace.is_open())
-   trace<<"METRIC "<<metric.at<<' '<<metric.height<<' '<<metric.residual<<'\n';
+  if(!paper.enabled)metric.configure(surface.a,surface.b,aspect(camera),aspect(second),metricFov);
+  logMetric(ms);
+  if(metric.push(aux,ms,tip)){
+   if(trace.is_open())trace<<"METRIC "<<metric.at<<' '<<metric.height<<' '<<metric.residual<<' '<<metric.point.x<<' '<<metric.point.y<<'\n';
+   if(paper.active())paperSample();
+  }else if(metric.rejected&&trace.is_open())trace<<"PAIR_REJECT "<<ms<<' '<<metric.used<<'\n';
  }
- // Map the calibrated desk area to the coordinates MotionPointer expects,
- // so its smoothing and seam handling stay identical for both sources.
+ double relativeHeight()const{
+  if(!paper.live)return metric.height;
+  return metric.height-paper.model.eval(paper.model.zero,{metric.point.x*a4::unit,metric.point.y*a4::unit})/a4::unit;
+ }
+ Plane::XY deskKey(Plane::XY image,int64_t ms)const{
+  if(!paper.live)return metric.keyboard(image,ms);
+  // Keep the low-latency main ray. Use the paired height when available.
+  // During fallback intersect with the learned contact plane instead of
+  // assuming the tracked landmark is on the paper itself.
+  auto q=metric.desk(0,image),d=metric.slope(0,q);
+  auto& m=paper.model;auto z=m.zero;
+  double denom=1-z[0]*d.x-z[1]*d.y;
+  double h=metric.fresh(ms)?metric.height:
+    (denom>.25?m.eval(z,{q.x*a4::unit,q.y*a4::unit})/a4::unit/denom:0);
+  h=std::clamp(h,-1.5,3.);
+  auto v=m.fix({(q.x+h*d.x)*a4::unit,(q.y+h*d.y)*a4::unit});
+  return {v.x/a4::unit,v.y/a4::depth};
+ }
  bool deskInput(int64_t ms,Plane::XY& out)const{
   if(!surface.ready||!metric.valid)return false;
-  auto k=metric.keyboard(deskEuro.pos,ms);
+  auto k=deskKey(deskEuro.pos,ms);
   double v=surface.a.playerAbove?1-k.y:k.y;
   out={.10+k.x/17.5,.34+.50*(1-v)};
-  return k.x>-.6&&k.x<14.6&&v>-.35&&v<1.35;
+  return DeskMetric::inside(k)&&DeskMetric::inside(deskKey(tracks[0].tip,ms));
+ }
+ wstring metricStatus()const{
+  if(!surface.ready)return paper.enabled?L"未启用双目 · 点上方「A4 标定」":L"等待双摄贴桌校准";
+  if(metric.tried&&!metric.valid)return L"双目标定不一致，请重标";
+  if(!metricOn())return L"双目仅记录 · 屏幕坐标选键";
+  if(background||pausedInput)return L"双目已标定 · 窗口暂停";
+  if(!paperWarning().empty())return paperWarning();
+  if(clockMs()-appliedAt>220||applied==None)return L"双目已标定 · 等待食指";
+  if(applied==Outside)return L"指尖在琴区外 · 请移回纸面";
+  if(applied==Held)return L"按住当前琴键 · 抬指松开";
+  if(applied==Blocked)return L"指尖不稳定 · 暂停选键";
+  return applied==Stereo?L"双目选键 · 食指落桌发声":L"双目配对不足 · 主摄桌面选键";
  }
  FrontTrack::Features posModel{4.958,-4.894,-3.567,-8.276,-1.291,-1.156};
  void trackCursor(Engine& e,bool aux){
@@ -48,17 +87,25 @@
   auto& c=cursors[aux];
   auto& track=tracks[aux];
   if(tipState(e,e.now,true)!=4){
+   resetPair(aux);
+   if(e.visible>1)paper.dwell={};
    track.accepted=false;c.suspect=true;
    if(e.visible>1||e.now-c.stamp>160){c={};track={};if(!aux){stablePointer={};motion={};boneMotion={};}}
    return;
   }
   auto& palm=e.palms[e.palms[0].seen==e.now?0:1];
+  int slot=palm.seen==e.palms[0].seen?0:1;
+  if(palm.reacquired||(metricSlot[aux]>=0&&metricSlot[aux]!=slot)){
+   if(metricSlot[aux]>=0&&metricSlot[aux]!=slot)paper.dwell={};
+   resetPair(aux);track={};c={};
+  }
+  metricSlot[aux]=slot;
   if(!aux&&pointing()&&followSingle&&annotate<0){
    auto& joints=palm.joints.p;
    double span=joints[5].x-joints[17].x;
    if(!palmOrder.accept(e.now,span)){
     if(trace.is_open())trace<<"PALM_REJECT "<<e.now<<' '<<span<<'\n';
-    track.accepted=false;c.suspect=true;return;
+    resetPair(aux);track.accepted=false;c.suspect=true;return;
    }
   }
   auto& f=palm.tips[1];
@@ -75,10 +122,8 @@
    }
   }
   if(trace.is_open())trace<<"TIP "<<e.now<<' '<<aux<<' '<<track.raw.x<<' '<<track.raw.y<<' '<<track.quality<<' '<<track.accepted<<' '<<track.outlier<<' '<<track.tip.x<<' '<<track.tip.y<<'\n';
-  if(!track.accepted||track.outlier){track.accepted=false;c.suspect=true;return;}
+  if(!track.accepted||track.outlier){resetPair(aux);track.accepted=false;c.suspect=true;return;}
   if(!editing){f.x=float(track.tip.x);f.y=float(track.tip.y);}
-  if(!aux)deskEuro.update(e.now,track.tip);
-  measure(aux,e.now,track.tip);
   Plane::XY tipXY{f.x,f.y};
   if(!aux&&pointing())tipXY=stablePointer.update(e.now,tipXY,palm.joints);
   if(!aux&&pointing()){
@@ -90,6 +135,9 @@
   if(trace.is_open())trace<<"CURSOR "<<e.now<<' '<<aux<<' '<<f.x<<' '<<f.y<<' '<<xy.x<<' '<<xy.y<<' '<<c.suspect<<'\n';
   // Keep vertical lift timing independent of the slower display filter.
   if(!editing&&c.suspect&&std::abs(f.x-xy.x)>.038)track.accepted=false;
+  if(!track.accepted){resetPair(aux);return;}
+  if(!aux)deskEuro.update(e.now,track.tip);
+  measure(aux,e.now,track.tip);
  }
  int64_t nextFit=0,nextRefit=0,fitStamp[2]{};
  void findFrontDesk(int64_t now){
@@ -205,12 +253,13 @@
   return labels[surfaceState(t)];
  }
  Plane::XY keyPosition(double x,double y)const{
-  if(!cameraTap()||!pairedDevices()||sim.held||editing)return {x,y};
+  if(paper.enabled||!cameraTap()||!pairedDevices()||sim.held||editing)return {x,y};
   return surface.corrected({x,y},engine.now);
  }
  bool airborne(int64_t t)const{
   if(!cameraTap()||editing||sim.held||!pairedDevices())return false;
-  if(metricOn()&&metric.fresh(engine.now))return metric.raised(engine.now,raisedLimit);
+  if(metricOn())return heightGate&&metric.raised(engine.now,raisedLimit)&&relativeHeight()>raisedLimit;
+  if(paper.enabled)return false;
   if(front&&stereo.at>=0&&t-stereo.at<100&&tracks[0].accepted&&tracks[1].accepted
      &&stereo.at>=tracks[0].stamp&&surface.ready)
    return stereo.z>.85||surface.above(t);
