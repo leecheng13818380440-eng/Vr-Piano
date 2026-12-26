@@ -316,3 +316,7 @@ NV12 使用 SSE2 同步缩放及转换，复核图像交换缓冲区。大手单
 ## 2026-12-25 双目真手实测（Linux 独立程序）
 
 `DeskLab/stereo_linux` 用两台 OBSBOT Meet 2 和一张 A4 纸跑通了“定位、测高、选键、出声”，不接入 `PiARnoStudio`。真手结果和未验证项见该目录 README。三点结论供 Windows 端参考：四角对应关系要靠重投影误差确定，不能只按画面方位猜；MediaPipe 指尖点与真实接触点有固定偏差，需要让手指摸四个已知角来修正（前后方向修正前约短 10%）；相机轻微移动就会让标定失效，应持续检测并提醒。Windows 端的 `--desk-metric` 尚未加入后两项，仍未在 Windows 和真实相机上运行。
+
+## Windows 双目分支 · A4 几何验证
+
+独立分支 feature/stereo-desk-pointer 从 main@1f62dc9 接入附件的 Windows 补丁与 Linux 参考程序。DeskPaper.h 在 Windows 原生实现 A4 矩形约束、贴纸高度拟合、四角位移和固定参照物检查。失配清空高度，镜头视角与画幅纳入缓存。MSVC test_metric 通过 4320 个理想几何点及 A4、遮挡、错配、超界和读写回归，Linux 脚本的模拟自检也通过。以上均为合成测试。下一阶段接入 Windows 向导和双摄日志，需本人重新标定验收。

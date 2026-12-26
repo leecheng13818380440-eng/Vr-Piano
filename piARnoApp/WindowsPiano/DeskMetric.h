@@ -18,7 +18,9 @@ struct DeskCamera {
  double x=0,y=0,height=0; // lens centre, y measured in key widths
  double depth=0;          // key depth of the area in key widths
  double skew=1;           // cosine between desk axes, ideally zero
+ const char* issue="NOT_FIT";
  bool fit(const Plane& plane,double aspect,double hfov){
+  *this={};issue="CORNERS_OR_LENS";
   if(!plane.valid()||!(aspect>.5&&aspect<4)||!(hfov>20&&hfov<150))return false;
   Plane::Projection p(plane);
   const double f=.5/std::tan(hfov*3.14159265358979/360);
@@ -30,12 +32,15 @@ struct DeskCamera {
   double la=std::sqrt(dot(a,a)),lb=std::sqrt(dot(b,b));
   if(!(la>1e-9&&lb>1e-9))return false;
   depth=lb/la;skew=dot(a,b)/(la*lb);
+  issue="SKEW";
   if(!(std::abs(skew)<.35))return false;
   // Solve for the foot of the lens in the two desk axes, allowing for skew.
   double ta=dot(t,a)/(la*la),tb=dot(t,b)/(la*lb),d=1-skew*skew;
   x=-(ta-skew*tb)/d;y=-(tb-skew*ta)/d;
   double sq=dot(t,t)/(la*la)-(x*x+y*y+2*skew*x*y);
-  if(!(sq>.25))return false;
+  issue="POSE";
+  if(!(sq>.25)||!std::isfinite(x+y+sq))return false;
+  issue="OK";
   height=std::sqrt(sq);
   return std::isfinite(x+y+height);
  }
@@ -47,26 +52,41 @@ struct DeskMetric {
  Plane planes[2];
  std::deque<Sample> seen[2];
  bool valid=false,tried=false;
- double depth=0,baseline=0;
+ double depth=0,baseline=0,aspects[2]{},fovs[2]{},knownDepth=0;
+ int revision=0;
+ const char* issue="UNSET";
+ XY point{};
+ bool rejected=false;
+ static bool inside(XY k){return k.x>=0&&k.x<14&&k.y>=0&&k.y<=1;}
  // Latest measurement. height is relative to the calibrated touch surface.
  double height=0,previous=0,residual=0;
  int64_t at=-1,previousAt=-1,used=-1;
- void clear(){seen[0].clear();seen[1].clear();at=previousAt=used=-1;height=previous=residual=0;}
+ void invalidate(){at=previousAt=-1;height=previous=residual=0;point={};}
+ void clear(){seen[0].clear();seen[1].clear();invalidate();used=-1;rejected=false;}
  // Cheap to call per frame, recomputes only when the calibration changes.
- bool configure(const Plane& a,const Plane& b,double aspectA,double aspectB,double hfov){
+ bool configure(const Plane& a,const Plane& b,double aspectA,double aspectB,double hfov,double hfovB=0,double physicalDepth=0){
+  if(!hfovB)hfovB=hfov;
   auto same=[](const Plane& p,const Plane& q){
    for(int i=0;i<4;i++)if(p.p[i].x!=q.p[i].x||p.p[i].y!=q.p[i].y)return false;
    return true;
   };
-  if(tried&&same(a,planes[0])&&same(b,planes[1]))return valid;
+  if(tried&&same(a,planes[0])&&same(b,planes[1])&&aspects[0]==aspectA&&aspects[1]==aspectB
+     &&fovs[0]==hfov&&fovs[1]==hfovB&&knownDepth==physicalDepth)return valid;
+  ++revision;aspects[0]=aspectA;aspects[1]=aspectB;fovs[0]=hfov;fovs[1]=hfovB;knownDepth=physicalDepth;depth=0;
   clear();tried=true;valid=false;planes[0]=a;planes[1]=b;baseline=0;
-  if(!cam[0].fit(a,aspectA,hfov)||!cam[1].fit(b,aspectB,hfov))return false;
+  bool left=cam[0].fit(a,aspectA,hfov),right=cam[1].fit(b,aspectB,hfovB);
+  issue="VIEW";if(!left||!right)return false;
+  issue="DEPTH";
   // Both views measure the same rectangle. A mismatch means bad corners,
   // a wrong field of view, or a camera that moved between the samples.
   if(std::abs(std::log(cam[0].depth/cam[1].depth))>.35)return false;
   depth=std::sqrt(cam[0].depth*cam[1].depth);
+  if(physicalDepth){
+   if(!(physicalDepth>0&&std::abs(depth/physicalDepth-1)<.05))return false;
+   depth=physicalDepth;
+  }
   baseline=std::hypot(cam[0].x-cam[1].x,cam[0].y-cam[1].y,cam[0].height-cam[1].height);
-  return valid=baseline>.8;
+  valid=baseline>.8;issue=valid?"OK":"BASELINE";return valid;
  }
  XY desk(int view,XY image)const{
   auto q=Plane::Projection(planes[view]).inverse(image);
@@ -89,17 +109,20 @@ struct DeskMetric {
  // Results arrive in any order. Use the newest side sample and the main
  // position at that same instant, so exposure offsets do not become height.
  bool push(int view,int64_t t,XY image){
+  rejected=false;
   if(!valid)return false;
   auto& s=seen[view];
   if(!s.empty()&&t<=s.back().t)return false;
-  if(!s.empty()&&t-s.back().t>200)s.clear();
+  if(!s.empty()&&t-s.back().t>160)clear();
   s.push_back({t,desk(view,image)});
   while(t-s.front().t>300)s.pop_front();
   for(auto r=seen[1].rbegin();r!=seen[1].rend()&&r->t>used;++r){
    XY l;double h,miss;
    if(!main(r->t,l))continue;
    used=r->t;
-   if(!solve(l,r->q,h,miss))return false;
+   if(!solve(l,r->q,h,miss)){invalidate();rejected=true;return false;}
+   auto a=slope(0,l),b=slope(1,r->q);
+   point={(l.x+r->q.x+h*(a.x+b.x))*.5,(l.y+r->q.y+h*(a.y+b.y))*.5};
    previous=height;previousAt=at;height=h;residual=miss;at=used;
    return true;
   }
@@ -117,7 +140,7 @@ struct DeskMetric {
   }
   return false;
  }
- bool fresh(int64_t t)const{return valid&&at>=0&&t-at<=120;}
+ bool fresh(int64_t t)const{return valid&&at>=0&&t>=at&&t-at<=120;}
  // Two consecutive raised measurements. One noisy pair cannot veto a note,
  // and a fast descent has already left the band by its second sample.
  bool raised(int64_t t,double limit)const{

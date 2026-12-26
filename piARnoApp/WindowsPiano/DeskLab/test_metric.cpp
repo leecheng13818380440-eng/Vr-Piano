@@ -1,6 +1,7 @@
 // Portable. Windows: cl /EHsc /std:c++17 /utf-8 test_metric.cpp
 #include "../DeskKeys.h"
-#include "../DeskMetric.h"
+#include "../DeskPaper.h"
+#include <sstream>
 #include "../CameraTiming.h"
 #include <cstdio>
 #include <cstdlib>
@@ -117,6 +118,7 @@ static void timing(){
  // Swapped or moved camera is refused.
  Plane bad=fix(corners(b));bad.p[2].y=std::min(.99,bad.p[2].y+.22);
  DeskMetric w;bool ok=w.configure(fix(corners(a)),bad,a.aspect,b.aspect,67.2);
+ CHECK(!ok);
  DeskMetric same;CHECK(!same.configure(fix(corners(a)),fix(corners(a)),a.aspect,a.aspect,67.2));
  std::printf("PASS timing: height error on a sweep %.1f mm unaligned, %.2f mm aligned. Bad corner %s\n",naive*key,aligned*key,ok?"accepted":"refused");
 }
@@ -128,7 +130,7 @@ static void noise(){
  struct Case{double w,B,px,corner,fov;};
  for(auto c:{Case{640,60,2,2,0},Case{1280,60,2,2,0},Case{1280,120,2,2,0},Case{1280,120,1,1,0},Case{1280,120,2,2,4},Case{1280,120,2,2,-4},Case{1280,120,2,4,0}}){
   std::mt19937 g(11);std::normal_distribution<double> e(0,c.px);std::uniform_real_distribution<double> r(0,1);
-  int bad[3]={},all=0,refused=0;double sum=0;
+  int bad[3]={},all=0,refused=0,good=0;double sum=0;
   for(int s=0;s<150;s++){
    Lens a=rig(-c.B/2,76),b=rig(c.B/2,76);bool turned=!corners(a).valid();
    auto fix=[&](Plane p){return turned?flip(p):p;};
@@ -146,13 +148,73 @@ static void noise(){
     auto q=k.desk(0,x),o=k.desk(1,y);q.y/=k.depth;o.y/=k.depth;
     bad[0]+=name(q)!=truth;bad[1]+=name({(q.x+o.x)/2,(q.y+o.y)/2})!=truth;
     bad[2]+=name(k.keyboard(x,t))!=truth;all++;
+    if(got)++good;
     if(got)sum+=(k.height*key-h)*(k.height*key-h);
    }
   }
-  CHECK(all>1000);
-  std::printf("  %4.0f px  %3.0f mm   %3.0f    %3.0f    %+3.0f    |   %4.1f    |   %4.1f%%  %4.1f%%  %4.1f%%   refused %d/150\n",
-   c.w,c.B,c.px,c.corner,c.fov,std::sqrt(sum/all),100.*bad[0]/all,100.*bad[1]/all,100.*bad[2]/all,refused);
+  CHECK(all>1000&&good>0);
+  std::printf("  %4.0f px  %3.0f mm   %3.0f    %3.0f    %+3.0f    |   %4.1f    |   %4.1f%%  %4.1f%%  %4.1f%%   refused %d/150 pairs failed %d/%d\n",
+   c.w,c.B,c.px,c.corner,c.fov,std::sqrt(sum/good),100.*bad[0]/all,100.*bad[1]/all,100.*bad[2]/all,refused,all-good,all);
   if(c.w==1280&&c.B==120)CHECK(bad[2]<bad[0]&&bad[2]<bad[1]);
  }
 }
-int main(){clocks();frames();exact();timing();noise();std::puts("ALL PASS");}
+
+static void paperTest(){
+ Lens l=rig(-55,67.2,42,560,0,true),r=rig(55,67.2,42,560,0,true);
+ auto point=[](XY p,double z=0)->V{return {p.x-148.5,p.y-105,z};};
+ a4::Model m;
+ for(int i:{0,1}){
+  Plane p;int j=0;
+  for(int k:{2,0,3,1})p.p[j++]=(i?r:l).see(point(a4::goals[k]));
+  CHECK(m.views[i].fit(p,16./9,67.2));CHECK(m.views[i].error<.001);
+  CHECK(!a4::View{}.fit(Plane{{p.p[0],p.p[0],p.p[2],p.p[3]}},16./9,67.2));
+ }
+ DeskMetric k;CHECK(m.baseline(k,16./9,16./9));
+ CHECK(std::abs(k.baseline*a4::unit-110)<.01);
+ XY finger{185,85};
+ for(int t:{900,930}){
+  k.push(0,t,l.see(point(finger,32)));CHECK(k.push(1,t,r.see(point(finger,32))));
+  CHECK(std::abs(k.height*a4::unit-32)<.01);
+  CHECK(std::abs(k.point.x*a4::unit-finger.x)<.01);
+ }
+ CHECK(k.raised(940,1)&&!k.fresh(929));
+ k.push(0,960,l.see(point(finger,32)));CHECK(!k.push(1,960,r.see(point({10,190}))));
+ CHECK(k.rejected&&!k.raised(961,1)&&!k.fresh(961));
+ int revision=k.revision;
+ CHECK(m.baseline(k,16./9,16./9)&&k.revision==revision);
+ CHECK(!m.baseline(k,0,16./9)&&k.revision>revision);
+ m.views[0].fov=12;CHECK(!m.baseline(k,16./9,16./9));
+ m.views[0].fov=67.2;CHECK(m.baseline(k,16./9,16./9));
+ CHECK(!DeskMetric::inside({-.01,.4})&&!DeskMetric::inside({14,.4})&&!DeskMetric::inside({7,1.01})&&DeskMetric::inside({0,0}));
+ std::vector<a4::Sample> samples;
+ for(int j=0;j<10;j++)for(int i=0;i<16;i++)samples.push_back({{i*18.,j*20.},5+i*.18-j*.4+(i==1?25:0),0});
+ CHECK(m.learnZero(samples));CHECK(m.noise<.1);
+ CHECK(std::abs(m.eval(m.zero,{100,100})-4)<.01);
+ for(auto& s:samples)s.p.y*=.1;
+ CHECK(!m.learnZero(samples));
+ std::array<XY,4> seen;
+ for(int i=0;i<4;i++){
+  auto p=a4::goals[i];seen[i]={p.x-9,p.y+5};
+ }
+ CHECK(m.learnFix(seen));CHECK(m.before>10&&m.after<.01);
+ CHECK(a4::distance(m.fix({50,50}),{59,45})<.01);
+ std::stringstream f;m.write(f,"rig");
+ a4::Model copy;CHECK(copy.read(f,"rig")&&copy.baseline(k,16./9,16./9));
+ f.seekg(0);CHECK(!copy.read(f,"other"));
+ seen[0].x+=80;CHECK(!m.learnFix(seen));
+ a4::Dwell dwell;XY result{};
+ for(int i=0;i<17;i++)CHECK(!dwell.add({{5,5},3,i*40},{0,0},result));
+ CHECK(dwell.add({{5,5},3,680},{0,0},result));
+ using D=a4::Drift;D drift;D::Image im;
+ im.h=360;im.y.resize(640*360);
+ std::mt19937 g(15);for(auto& y:im.y)y=(unsigned char)g();
+ CHECK(drift.start(im,m.views[0].plane)&&drift.check(im)==D::Stable);
+ auto moved=im;
+ std::copy(im.y.begin(),im.y.end()-10,moved.y.begin()+10);
+ CHECK(drift.check(moved)==D::Uncertain&&drift.check(moved)==D::Moved);
+ std::fill(moved.y.begin(),moved.y.end(),125);
+ for(int i=0;i<4;i++)CHECK(drift.check(moved)==D::Uncertain);
+ CHECK(drift.check(moved)==D::Obscured&&drift.check(im)==D::Stable);
+ std::puts("PASS A4 pose, invalid pair, bounds, zero, displacement, profile, dwell, drift and occlusion");
+}
+int main(){paperTest();clocks();frames();exact();timing();noise();std::puts("ALL PASS");}
