@@ -1,0 +1,9 @@
+# Keep runtime files and any local recordings out of this directory's commits.
+/*
+!/.gitignore
+!/README.md
+!/piano.py
+!/requirements.txt
+!/run.bat
+!/test_lift.py
+!/test_steady.py
