@@ -5,6 +5,7 @@ import argparse, collections, glob, json, math, os, subprocess, sys, threading, 
 os.environ.setdefault('OPENCV_VIDEOIO_MSMF_ENABLE_HW_TRANSFORMS', '0')      # 必须在导入 cv2 之前
 import cv2
 import numpy as np
+import guide, strike
 
 W, H = 1280, 720
 A4 = np.array([[0, 0, 0], [297, 0, 0], [297, 210, 0], [0, 210, 0]], float)
@@ -154,11 +155,32 @@ def learn_fix(seen):
     if sv.max() > 1.2 or sv.min() < .8 or info['before_mm'] > 45: return None, info
     return M, info
 
+class Bounce:
+    """碰一下就弹起：触桌的瞬间常落在两帧之间，看不到“停在桌上”。用下落和回弹两条线推算是否到过桌面。"""
+    SPEED = np.arange(.12, .52, .04)                      # 毫米/毫秒
+    def __init__(self, noise, up): self.noise, self.up, self.arc = noise, up, collections.deque(maxlen=7)
+    def step(self, t, x):
+        if self.arc and not 0 < t - self.arc[-1][0] <= 90: self.arc.clear()
+        self.arc.append((t, x[2], x)); a = [p for p in self.arc if t - p[0] <= 330]
+        if len(a) < 4 or x[2] < a[-2][1] + 1: return None
+        h = np.array([p[1] for p in a]); i = len(h) - 1 - int(np.argmin(h[::-1])); low = h[i]
+        if i < 2 or i == len(h) - 1 or len(h) - 1 - i > 2 or not -5 <= low <= 8 or x[2] < low + max(2.5, 1.5 * self.noise): return None
+        k = int(np.argmax(h[:i])); top = h[k]
+        if top < max(self.up, low + 6) or i - k < 1 or t - a[i][0] > 110: return None
+        b = a[k:]; ts = np.array([p[0] for p in b]) - a[i][0]; hs = h[k:]
+        if np.sum(hs < .7 * top) < 2 or np.hypot(*np.ptp([p[2][:2] for p in b[max(0, i - k - 1):]], axis=0) / (9, 16)) > 1.2: return None
+        t0 = np.arange(ts[max(0, i - k - 1)], ts[-1] + 1, 4.)[:, None, None]; fit = np.minimum(top, self.SPEED[None, :, None] * np.abs(ts - t0))
+        e = np.sqrt(((fit - hs) ** 2).mean(-1)); j = np.unravel_index(int(np.argmin(e)), e.shape)
+        if e[j] > max(1.8, 1.1 * self.noise): return None
+        return a[i][0] + float(t0[j[0], 0, 0]), a[i][2]
+
 class Finger:
     """One continuous track. Only accepted observations can move or sound a key."""
+    quick = True                                          # 关掉就是 V3.1 的判断，replay.py 用来对比
     def __init__(self, noise):
         self.noise = noise
         self.ptr, self.tap = Pointer(), Tap(noise)
+        self.bounce = Bounce(noise, self.tap.up)
         self.trail = collections.deque(maxlen=30)
         self.pt = self.candidate = self.aim = None
         self.sung = self.slide = self.contact = None
@@ -220,6 +242,7 @@ class Finger:
         if self.reason:
             self.before = None
             self.contiguous = False
+            self.bounce.arc.clear()
             return
         t, x = p[:2]
         h = x[2]
@@ -274,6 +297,14 @@ class Finger:
                 self.last_strike = t, self.sung
                 self.path = 'direct' if self.onset == t else 'confirmed'
                 return self.sung, 'tap'
+        if p[2] > 6: self.bounce.arc.clear()               # 两边视线对不拢的点不能当证据
+        turn = self.bounce.step(t, x) if self.quick and p[2] <= 6 else None
+        if turn and not self.touch and (self.last_strike is None or turn[0] - self.last_strike[0] >= 130):
+            n = note(*turn[1][:2])
+            if n is not None:
+                self.tap.armed, self.tap.held, self.tap.low = False, True, None      # 重新抬够才能再响
+                self.onset, self.last_strike, self.sung, self.path = turn[0], (t, n), n, 'bounce'
+                return n, 'tap'
         # No sound on initial acquisition at desk level. A deliberate glide
         # needs a stable new key and continued contact, even with G enabled.
         k = self.ptr.key
@@ -288,6 +319,17 @@ class Finger:
             self.path = 'glide'
             return k, 'glide'
 
+
+class Steady:
+    """只给画面用的平滑：手指停住时压住识别抖动，动起来马上放开。不参与选键和敲击。"""
+    def __init__(self, rest=1., follow=.03): self.rest, self.follow, self.t = rest, follow, None
+    def step(self, t, q):
+        q = np.asarray(q, float)
+        if self.t is None or not 0 <= t - self.t < 200: self.t, self.p, self.v = t, q.copy(), np.zeros_like(q); return self.p
+        if t == self.t: return self.p
+        dt, self.t = (t - self.t) / 1000, t; k = lambda f: 1 / (1 + 1 / (2 * math.pi * f * dt))
+        self.v = self.v + k(1.5) * ((q - self.p) / dt - self.v); self.p = self.p + k(self.rest + self.follow * float(np.linalg.norm(self.v))) * (q - self.p)
+        return self.p
 
 class Preview:
     """Reject isolated large image jumps without feeding screen points back to stereo."""
@@ -403,10 +445,11 @@ class Tap:
 # ---------- 采集和识别 ----------
 class Eye:
     opening = threading.Lock()                 # 两台同时打开时驱动容易冲突，排队开
-    def __init__(self, dev, backend=0):
+    def __init__(self, dev, backend=0, exposure=None):
+        self.exposure, self.applied, self.exposure_ok, self.sink = exposure, None, True, None      # 曝光 None 为自动，-7 表示 1/128 秒
         self.backend = BACKENDS[backend % len(BACKENDS)]; self.dev, self.stop, self.frame, self.stamp = dev, False, None, 0
         self.tips, self.seen, self.fps, self.error = collections.deque(maxlen=40), 0, 0, ''
-        self.result = (0., (), 0.)   # frame time, points, detector cost. One publication per camera.
+        self.result = (0., (), 0., None)   # frame time, points, detector cost, that very frame. One publication per camera.
         self.cond = threading.Condition(); self.th = [threading.Thread(target=f, daemon=True) for f in (self.grab, self.infer)]
         for t in self.th: t.start()
     def grab(self):
@@ -417,6 +460,7 @@ class Eye:
         if not c.isOpened(): self.error = '打不开这台相机'; c.release(); return
         bad = 0
         while not self.stop:
+            if self.exposure != self.applied: self.expose(c)
             ok, f = c.read()
             if not ok or f.shape[:2] != (H, W):
                 bad += 1; self.error = f'画面是 {f.shape[1]}x{f.shape[0]}，要 1280x720' if ok else '没有画面'; time.sleep(.05)
@@ -425,6 +469,11 @@ class Eye:
             bad = 0; self.error = ''; now = time.perf_counter() * 1000; t = -1 if WIN else c.get(cv2.CAP_PROP_POS_MSEC)      # 只有 V4L2 给的是采集时刻
             with self.cond: self.frame, self.stamp = f, t if 0 <= now - t < 500 else now; self.cond.notify()
         c.release()
+    def expose(self, c):
+        """只在采集线程里改。DSHOW、MSMF 用 2 的幂次秒，V4L2 用 100 微秒。"""
+        e = self.applied = self.exposure
+        if e is None: self.exposure_ok = bool(c.set(cv2.CAP_PROP_AUTO_EXPOSURE, 1 if WIN else 3)); return
+        c.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0 if WIN else 1); self.exposure_ok = bool(c.set(cv2.CAP_PROP_EXPOSURE, e if WIN else 1e4 * 2 ** e))
     def infer(self):
         import mediapipe as mp
         from mediapipe.tasks.python import BaseOptions, vision
@@ -441,11 +490,19 @@ class Eye:
             started = time.perf_counter()
             r = net.detect_for_video(mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(f, cv2.COLOR_BGR2RGB)), int(t))
             c = [np.array([h[8].x * W, h[8].y * H]) for h in r.hand_landmarks if 0 < h[8].x < 1 and 0 < h[8].y < 1]
-            self.result = (t, tuple(c), (time.perf_counter() - started) * 1000)
+            self.result = (t, tuple(c), (time.perf_counter() - started) * 1000, f)
             if c: self.tips.append((t, c)); self.seen = t
+            if self.sink is not None: self.sink.append(self.sample(f, t, r))
             n += 1
             if time.perf_counter() - mark > 1: self.fps = n / (time.perf_counter() - mark); n, mark = 0, time.perf_counter()
         net.close()
+    @staticmethod
+    def sample(f, t, r):
+        """[帧时刻, 识别完成时刻, 21 个关节像素坐标或 None, 指尖清晰度, 指尖亮度]"""
+        hand = next((h for h in r.hand_landmarks if 0 < h[8].x < 1 and 0 < h[8].y < 1), None); done = round(time.perf_counter() * 1000, 1)
+        if hand is None: return [round(t, 1), done, None, None, None]
+        x, y = int(hand[8].x * W), int(hand[8].y * H); g = cv2.cvtColor(f[max(0, y - 32):y + 32, max(0, x - 32):x + 32], cv2.COLOR_BGR2GRAY)
+        return [round(t, 1), done, [[round(p.x * W, 1), round(p.y * H, 1)] for p in hand], round(float(cv2.Laplacian(g, cv2.CV_64F).var())), round(float(g.mean()))]
     def close(self):
         self.stop = True
         with self.cond: self.cond.notify_all()
@@ -513,12 +570,16 @@ LEVELS = {'1': '贴着纸面', '2': '隔一部手机', '3': '隔手机再加一�
 VW, VH = 640, 360
 
 class App:
-    def __init__(self, devs, backend=0):
-        self.devs, self.backend = list(devs), backend; self.eyes = [Eye(d, backend) for d in devs]; self.stage = 'place'; self.clicks = [[], []]; self.mouse = (0, 0)
+    dots, ring = (Steady(), Steady()), Steady(1., .05)
+    sensor = fusion = guide = exposure = None; unheard = 0; shift = (None, None)
+    BUTTON = (400, 364, 262, 38)
+    def __init__(self, devs, backend=0, exposure=None):
+        self.exposure = exposure
+        self.devs, self.backend = list(devs), backend; self.eyes = [Eye(d, backend, exposure) for d in devs]; self.stage = 'place'; self.clicks = [[], []]; self.mouse = (0, 0)
         self.st = None; self.msg = ''; self.used = 0; self.now3 = None; self.hist = collections.deque(maxlen=300)
         self.rec = None; self.results = {}; self.noise = 1.5; self.tap = Tap(1.5); self.synth = None; self.lit = (None, 0); self.count = 0
         self.fingers = []; self.org = None; self.glide = False; self.bg = None
-        self.preview = [Preview(), Preview()]
+        self.preview = [Preview(), Preview()]; self.dots, self.ring = (Steady(), Steady()), Steady(1., .05)
         self.pair_log = []
         self.fix = None; self.goal = None; self.seen = []; self.hold = {}; self.note = ('', 0)
         self.checks = ThreadPoolExecutor(max_workers=1, thread_name_prefix='desk-reference')
@@ -534,8 +595,10 @@ class App:
     def reopen(self, which):
         """换相机、换驱动或左右互换后重新打开，并记住选择。"""
         for i in which: self.eyes[i].close()
-        for i in which: self.eyes[i] = Eye(self.devs[i], self.backend)
-        with open(os.path.join(HERE, 'settings.json'), 'w', encoding='utf-8') as f: json.dump({'cams': self.devs, 'backend': self.backend}, f)
+        for i in which: self.eyes[i] = Eye(self.devs[i], self.backend, self.exposure)
+        self.remember()
+    def remember(self):
+        with open(os.path.join(HERE, 'settings.json'), 'w', encoding='utf-8') as f: json.dump({'cams': self.devs, 'backend': self.backend, 'exposure': self.exposure}, f)
     def swap_camera(self, i):
         c = [d for d in cameras() if d != self.devs[1 - i]] or [self.devs[i]]
         self.devs[i] = c[(c.index(self.devs[i]) + 1) % len(c)] if self.devs[i] in c else c[0]; self.reopen([i])
@@ -557,6 +620,7 @@ class App:
                     self.write('drift_error', message=str(e))
                     self.drift = []
                     return
+                if result: self.shift = tuple(q for _, q in result)
                 for i, (changed, shift) in enumerate(result or []):
                     if changed and not self.moved[i]:
                         self.write('camera_moved', side='左右'[i], shift_px=round(shift, 1) if shift is not None else None)
@@ -596,7 +660,9 @@ class App:
     def write(self, kind, **d):
         self.log.write(json.dumps({'time': time.strftime('%F %T'), 'kind': kind, **d}, ensure_ascii=False) + '\n'); self.log.flush()
     def click(self, ev, x, y, *_):
-        self.mouse = (x, y)
+        self.mouse = (x, y); bx, by, bw, bh = self.BUTTON
+        if ev == cv2.EVENT_LBUTTONDOWN and self.stage == 'play' and self.goal is None and bx <= x < bx + bw and by <= y < by + bh:
+            self.stop_guide('button') if self.guide else self.start_guide('button'); return
         if ev != cv2.EVENT_LBUTTONDOWN or self.stage != 'corner' or y >= VH: return
         i = 0 if len(self.clicks[0]) < 4 else 1
         if x // VW != i: self.msg = '请点' + ('左' if i == 0 else '右') + '边画面'; return
@@ -671,7 +737,8 @@ class App:
         self.results[r['name']] = d; self.write('level', name=LEVELS[r['name']], **d); self.msg = f"{LEVELS[r['name']]}：{d['mean']:.1f} 毫米，抖动 ±{d['sd']:.1f}"
     def play(self):
         self.preview = [Preview(), Preview()]
-        self.stage = 'play'; self.msg = ''; self.fingers = []; self.org = None; self.count = 0
+        self.stage = 'play'; self.msg = ''; self.fingers = []; self.org = None; self.count = self.unheard = 0
+        tap = Tap(self.noise); self.fusion = strike.Fusion(note, tap.near, tap.up)
         self.synth = self.synth or Synth(); self.write('play', noise=self.noise, glide=self.glide, up_mm=round(Tap(self.noise).up, 2))
     def learn(self, on=True):
         """依次摸四个纸角。中途取消就沿用原来的修正。"""
@@ -689,6 +756,35 @@ class App:
         self.goal = None; M, d = learn_fix(self.seen); self.write('fix' if M is not None else 'fix_bad', seen=np.round(self.seen, 1).tolist(), matrix=None if M is None else M.tolist(), **d); self.fingers = []
         if M is None: self.fix = self.kept; self.note = (f"偏差有 {d['before_mm']:.0f} 毫米，太大了：纸或相机动过，请按 C 重新点角", time.perf_counter() + 15); return
         self.fix = M; self.note = (f"位移已校准：左右 29.7 厘米测得 {np.mean(d['width_mm']) / 10:.1f}，前后 21.0 厘米测得 {np.mean(d['depth_mm']) / 10:.1f}；最大偏差 {d['before_mm']:.0f} → {d['after_mm']:.0f} 毫米", time.perf_counter() + 20)
+    def expose(self, k):
+        e = self.exposure; self.exposure = None if k == ord('0') else -7 if e is None else max(-11, e - 1) if k == ord('-') else min(-4, e + 1)
+        for eye in self.eyes: eye.exposure = self.exposure
+        self.drift = []; self.remember(); self.write('exposure', value=self.exposure); self.note = (self.exposure_text(), time.perf_counter() + 6)
+    def exposure_text(self):
+        bad = [n for n, e in zip('左右', self.eyes) if not e.exposure_ok]
+        return '曝光：' + ('自动' if self.exposure is None else f'1/{2 ** -self.exposure} 秒') + ('（' + '、'.join(bad) + '边相机不接受，请看画面有没有变暗）' if bad and self.exposure is not None else '')
+    def stop_guide(self, why):
+        """取消或退出。记下原因和进行到第几步，事后不用猜。"""
+        if self.guide is None: return
+        s = self.guide.upcoming(time.perf_counter() * 1000); at = self.guide.steps.index(s) + 1 if s else None
+        self.end_guide(); self.write('guide_end', why=why, step=at); self.note = ('引导测试已取消，点按钮或按 E 重新开始', time.perf_counter() + 6)
+    def start_guide(self, via):
+        if self.guide: self.write('guide_ignored', via=via); return            # 重复按 E 不会取消
+        now = time.perf_counter() * 1000
+        self.guide = guide.Guide(now, dict(app='v3.5', corners=[np.asarray(p).tolist() for p in self.st.pts], zero=self.st.zero.tolist(), fix=None if self.fix is None else np.asarray(self.fix).tolist(),
+            noise=self.noise, glide=self.glide, used=self.used, exposure=self.exposure, base_mm=round(self.st.base, 1), eyes_mm=[np.round(v.eye, 1).tolist() for v in self.st.v], sensor=self.heard(), moved=list(self.moved), shift_px=[None if q is None else round(q, 1) for q in self.shift]), name)
+        self.org = None; self.write('guide_start', via=via, moved=list(self.moved))
+        for e, box in zip(self.eyes, self.guide.eyes): e.sink = box
+    def end_guide(self):
+        g, self.guide = self.guide, None
+        for e in self.eyes: e.sink = None
+        return g
+    def guiding(self):
+        if self.guide is None or time.perf_counter() * 1000 < self.guide.end: return
+        self.write('guide_end', why='done', step=None); d = self.end_guide().data(); s = guide.score(d); path = guide.save(d, HERE)
+        self.write('guide', file=os.path.basename(path), exposure=self.exposure, **s); self.note = (guide.line(s), time.perf_counter() + 60)
+    def pair(self, row):
+        if self.guide: self.guide.pairs.append(row)
     def main(self):
         """读数跟着正在动的那根手指。"""
         return next(iter(self.live()), None)
@@ -699,9 +795,36 @@ class App:
 
     def sound(self, n, why, p, onset, path):
         self.write('tap', why=why, path=path, note=n, xyz=np.round(p[1], 1).tolist(), gap=round(p[2], 1), age_ms=round(time.perf_counter() * 1000 - p[0]), confirm_ms=round(p[0] - onset, 1), first_age_ms=round(time.perf_counter() * 1000 - onset))
+        if self.guide: self.guide.notes.append([round(time.perf_counter() * 1000, 1), round(onset, 1), n, path])
         if n: self.synth.play(n); self.lit = (n, time.perf_counter()); self.count += 1
+    def heard(self): return self.sensor is not None and self.sensor.ready()
+    def knocks(self):
+        """振动定时刻，双摄定琴键。"""
+        if self.sensor is None: return
+        new, now = self.sensor.take(), time.perf_counter() * 1000
+        if self.stage != 'play' or self.goal is not None or self.fusion is None: return
+        if not self.sensor.on: return
+        for e in new:
+            if now - e.t > 200: continue
+            learning = self.sensor.level.seen is not None
+            if not self.sensor.level.accept(e):
+                self.write('knock_skip', peak=e.peak, floor=e.floor, learning=learning, line=self.sensor.level.line); continue
+            n = self.fusion.knock(e.t)
+            self.write('knock', at=round(e.t, 1), peak=e.peak, floor=e.floor, early=n)
+            if n: self.strike(n, e.t, 'early')
+        for tv, n, early, why in self.fusion.resolve(now):
+            if n and early is None: self.strike(n, tv, 'waited')
+            self.write('knock_end', at=round(tv, 1), key=n, early=early, why=why)
+    def strike(self, n, tv, path):
+        self.synth.play(n); self.lit = (n, time.perf_counter()); self.count += 1
+        if self.guide: self.guide.notes.append([round(time.perf_counter() * 1000, 1), round(tv, 1), n, path])
+        self.write('strike', note=n, path=path, after_ms=round(time.perf_counter() * 1000 - tv, 1))
     def key(self, k):
         self.flush_pairs()
+        if k == ord('e') and self.stage == 'play' and self.goal is None: self.start_guide('key'); return
+        if k == 27 and self.guide: self.stop_guide('esc'); return
+        if self.guide: return                      # 测试中不接受会改变条件的按键
+        if k in (ord('0'), ord('-'), ord('=')) and self.stage in ('place', 'play'): self.expose(k); return
         if k == ord('c'): self.stage, self.clicks, self.st, self.rec, self.results, self.msg = 'corner', [[], []], None, None, {}, ''
         elif k == ord('l') and self.stage in ('place', 'corner'):
             old = self.last_corners()
@@ -726,6 +849,9 @@ class App:
         elif k == ord('p') and self.stage in ('test', 'play') and not self.rec: self.play()
         elif k == ord('t') and self.stage == 'play': self.learn(False); self.stage = 'test'; self.msg = ''
         elif k == ord('m') and self.stage == 'play': self.learn(self.goal is None)
+        elif k == ord('v') and self.stage == 'play' and self.sensor:
+            self.sensor.on = not self.sensor.on; self.sensor.level.seen = None; self.write('sensor', on=self.sensor.on)
+        elif k == ord('k') and self.stage == 'play' and self.heard(): self.sensor.level.learn()
         elif k == ord('g') and self.stage == 'play':
             self.glide = not self.glide
             self.write('glide', enabled=self.glide)
@@ -750,29 +876,38 @@ class App:
             # timing replay. No frame data, no extra camera reads.
             self.pair_log.append([round(t, 3), *[round(float(z), 3) for z in (*x, p[2], *p[3], *p[4])],
                                   f.reason, f.ptr.key, int(f.touch)])
+            self.pair([round(t, 1), *[round(float(z), 2) for z in x], round(float(p[2]), 2), f.reason])
             if r or len(self.pair_log) >= 30: self.flush_pairs()
             if f.reason: continue
             if t - self.logged > 200: self.logged = t; self.write('track', xyh=np.round([*f.ptr.p, x[2]], 1).tolist(), gap=round(p[2], 1), key=f.ptr.key, hands=1)
-            if r: self.sound(r[0], r[1], p, f.onset, f.path)
+            if self.fusion: self.fusion.see(t, x, x[2])
+            if r and r[1] == 'tap' and self.heard():        # 传感器在场时，只看见没听见的不出声
+                ok = self.fusion.last >= f.onset - 250; self.unheard += not ok
+                self.write('camera_tap', note=r[0], knock=ok, onset=round(f.onset, 1))
+            elif r: self.sound(r[0], r[1], p, f.onset, f.path)
+        self.knocks(); self.guiding()
         if self.rec and time.perf_counter() > self.rec['end']: self.finish()
     def pane(self, i, w, h):
         """相机画面，叠加贴在桌面上的琴键。"""
-        f = self.eyes[i].frame; v = self.st.v[i]; k = w / W
+        # 画识别所用的那一帧，红圈才会和手指对上。识别停住时退回最新画面。
+        stamp, tips, cost, f = self.eyes[i].result; v = self.st.v[i]; k = w / W
+        if f is None or time.perf_counter() * 1000 - stamp > 250: f = self.eyes[i].frame
         img = np.zeros((h, w, 3), np.uint8) if f is None else cv2.resize(f, (w, h), interpolation=cv2.INTER_LINEAR)
         P = lambda u, d: v.key_pixel(u, d, w)
         Q = lambda a, b, d: np.array([P(a, 0), P(b, 0), P(b, d), P(a, d)], np.int32); over = img.copy()
-        live = self.live(); hots = {f.ptr.key for f in live}
+        live = self.live(); hots = {f.ptr.key for f in live}; aim = self.aim(); tone = lambda n, base: (0, 140, 255) if n == aim else (70, 189, 255) if n in hots else base
         blacks = [g for g in range(1, 14) if WHITE[g] - WHITE[g - 1] == 2]
         cv2.fillPoly(over, [Q(0, 14, 1)], (250, 246, 240))
         for g in range(14):
-            if 60 + WHITE[g] in hots: cv2.fillPoly(over, [Q(g, g + 1, 1)], (70, 189, 255))
-        for g in blacks: cv2.fillPoly(over, [Q(g - BLACK_HALF, g + BLACK_HALF, BLACK_DEPTH)], (70, 189, 255) if 59 + WHITE[g] in hots else (34, 19, 7))
+            if 60 + WHITE[g] in hots or 60 + WHITE[g] == aim: cv2.fillPoly(over, [Q(g, g + 1, 1)], tone(60 + WHITE[g], None))
+        for g in blacks: cv2.fillPoly(over, [Q(g - BLACK_HALF, g + BLACK_HALF, BLACK_DEPTH)], tone(59 + WHITE[g], (34, 19, 7)))
         img = cv2.addWeighted(over, .5, img, .5, 0)
         for g in range(1, 14): cv2.line(img, P(g, BLACK_DEPTH if g in blacks else 0), P(g, 1), (110, 60, 20), 1, cv2.LINE_AA)
         cv2.polylines(img, [Q(0, 14, 1)], True, (60, 60, 255) if self.moved[i] else (60, 210, 60), 3, cv2.LINE_AA)      # A4 框：贴不住纸边就是相机或纸动了
         if self.goal is not None: cv2.circle(img, tuple(int(c) for c in v.project([*GOALS[self.goal][2], 0]) * k), 12, (0, 190, 255), 3, cv2.LINE_AA)
+        s = self.guide and self.guide.step(time.perf_counter() * 1000)
+        if s and s['kind'] == 'tap': cv2.circle(img, tuple(int(c) for c in v.project([*s['at'], 0]) * k), 18, (0, 230, 255), 6 if self.blink(s) else 2, cv2.LINE_AA)
         # Only the preview uses this eye's newest observation. Never feed it to Tap, note or calibration.
-        stamp, tips, cost = self.eyes[i].result
         if stamp > self.measured_stamp[i]:
             self.costs[i].append(cost)
             self.measured_stamp[i] = stamp
@@ -781,53 +916,78 @@ class App:
         if shown is not None and time.perf_counter() * 1000 - shown[0] >= 150: shown = None
         self.shown_stamp[i] = shown[0] if shown is not None else 0.
         if shown is not None:
-            cv2.circle(img, tuple(int(c * k) for c in shown[1]), 5, (60, 60, 255), 2, cv2.LINE_AA)
+            q = self.dots[i].step(*shown) * k; cv2.circle(img, tuple(int(round(c * 16)) for c in q), 80, (60, 60, 255), 2, cv2.LINE_AA, 4)      # 1/16 像素，避免一格一格跳
         return img
+    def aim(self):
+        """引导测试当前要敲的音。"""
+        s = self.guide and self.guide.step(time.perf_counter() * 1000); return s['note'] if s and s['kind'] == 'tap' else None
+    @staticmethod
+    def blink(s): return int((time.perf_counter() * 1000 - s['start']) / 200) % 2 == 0
+    def moved_text(self, i):
+        q = self.shift[i]; return '这边相机可能动过' + (f'，偏了约 {q:.0f} 像素' if q is not None else '，或参照物被挡住') + '。位置不准就按 C 重新点角'
     def live(self):
         # One hand only. Do not show the previous, unmatched finger next to its replacement.
         if not self.fingers or self.fingers[0].pt is None: return []
         f = self.fingers[0]
         return [f] if time.perf_counter() * 1000 - f.pt[0] < 160 else []
-    def keys(self, X0, Y0, KW, KH, hots, lit):
-        img = np.full((760, 1280, 3), 28, np.uint8); col = lambda n, base: (140, 230, 120) if lit == n else (90, 200, 255) if n in hots else base
+    def keys(self, X0, Y0, KW, KH, hots, lit, aim=None):
+        img = np.full((760, 1280, 3), 28, np.uint8); col = lambda n, base: (140, 230, 120) if lit == n else (0, 140, 255) if n == aim else (90, 200, 255) if n in hots else base
         for g in range(14):
             a, b = int(X0 + g * KW / 14), int(X0 + (g + 1) * KW / 14); n = 60 + WHITE[g]
             cv2.rectangle(img, (a + 1, Y0), (b - 1, Y0 + KH), col(n, (244, 240, 236)), -1); text(img, (a + b) // 2 - 14, Y0 + KH - 30, name(n), 20, (54, 82, 108))
         for g in range(1, 14):
             if WHITE[g] - WHITE[g - 1] == 2: cv2.rectangle(img, (int(X0 + (g - BLACK_HALF) * KW / 14), Y0), (int(X0 + (g + BLACK_HALF) * KW / 14), int(Y0 + BLACK_DEPTH * KH)), col(59 + WHITE[g], (57, 36, 20)), -1)
         return img
+    def sensor_text(self):
+        s = self.sensor
+        if s is None: return '振动传感器：未启用'
+        if s.missing: return '振动传感器：缺少 pyserial，见说明'
+        if not s.on: return 'V 振动传感器：关'
+        if not self.heard(): return 'V 振动传感器：没找到，由摄像头判断敲击'
+        if s.level.seen is not None: return f'平常力度敲纸，还要 {s.level.TAPS - len(s.level.seen)} 下（不发声）'
+        return f'V 振动：开   K 学力度   触发线 {s.level.line}   没听见 {self.unheard} 次'
     def piano(self):
         w, h = 632, 356; now = time.perf_counter() * 1000; X0, Y0, KW, KH = 20, 486, 1240, 228; m = self.main(); hot = m.ptr.key if m else None
-        lit = self.lit[0] if time.perf_counter() - self.lit[1] < .35 else None; state = (frozenset(f.ptr.key for f in self.live()), lit)
+        lit = self.lit[0] if time.perf_counter() - self.lit[1] < .35 else None; state = (frozenset(f.ptr.key for f in self.live()), lit, self.aim())
         if not self.bg or self.bg[0] != state: self.bg = (state, self.keys(X0, Y0, KW, KH, *state))      # 琴键变了才重画
         img = self.bg[1].copy(); S = lambda x, y: (X0 + (297 - x) / 297 * KW, Y0 + (210 - y) / 210 * KH)
         for i in (0, 1):
             img[6:6 + h, 4 + i * (w + 8):4 + i * (w + 8) + w] = self.pane(i, w, h); live = self.shown_stamp[i] > 0
             text(img, 14 + i * (w + 8), 10, ('左' if i == 0 else '右') + ('画面  看到手' if live else '画面  没看到手'), 17, GREEN if live else YELLOW)
+            if self.moved[i]: x = 4 + i * (w + 8); cv2.rectangle(img, (x, h - 22), (x + w - 1, h + 5), (40, 40, 170), -1); text(img, x + 8, h - 21, self.moved_text(i), 17)
         if self.org is not None: cv2.drawMarker(img, tuple(int(c) for c in S(*self.org)), (200, 90, 200), cv2.MARKER_CROSS, 26, 2, cv2.LINE_AA)
         if self.goal is not None:
             for i, g in enumerate(GOALS):
                 c = tuple(int(v) for v in S(*g[2])); done = i < self.goal
                 cv2.circle(img, c, 26 if i == self.goal else 12, (90, 200, 60) if done else (0, 190, 255) if i == self.goal else (150, 150, 150), -1 if done else 4, cv2.LINE_AA)
+        s = self.guide and self.guide.step(now)
+        if s and s['kind'] == 'tap': cv2.circle(img, tuple(int(c) for c in S(*s['at'])), 38 if self.blink(s) else 30, (0, 230, 255), 9 if self.blink(s) else 5, cv2.LINE_AA)
         self.shown_stamp[2] = 0.
         for f in self.live():
             self.shown_stamp[2] = f.pt[0]
             tr = [S(*q) for t, q in f.trail if now - t < 120]
             for a, b in zip(tr, tr[1:]): cv2.line(img, tuple(map(int, a)), tuple(map(int, b)), (255, 170, 60), 2, cv2.LINE_AA)
             sx, sy = S(*f.ptr.p); c = int(np.clip(sx, X0, X0 + KW)), int(np.clip(sy, Y0, Y0 + KH))
-            cv2.circle(img, c, int(14 + min(40, max(0, f.pt[1][2]) * 1.2)), (60, 60, 255), 2, cv2.LINE_AA); cv2.circle(img, c, 8, (90, 200, 60) if f.touch else (60, 60, 255), -1, cv2.LINE_AA)
+            up = float(self.ring.step(f.pt[0], [f.pt[1][2]])[0]); cv2.circle(img, c, int(round(14 + min(40, max(0, up) * 1.2))), (60, 60, 255), 2, cv2.LINE_AA); cv2.circle(img, c, 8, (90, 200, 60) if f.touch else (60, 60, 255), -1, cv2.LINE_AA)
         text(img, 20, 364, name(hot) if hot else '—', 52, YELLOW if hot else GRAY)
         text(img, 160, 380, ('碰到桌面' if m.touch else f'离桌 {max(0, m.pt[1][2]):.0f} 毫米') if m else '等两边都看到手', 26, GREEN if m and m.touch else GRAY)
         if self.org is not None and m:
             a, b = float(self.org[0] - m.ptr.p[0]) / 10, float(m.ptr.p[1] - self.org[1]) / 10
-            text(img, 400, 378, f"{'向右' if a >= 0 else '向左'} {abs(a):.1f}   {'向前' if b >= 0 else '向后'} {abs(b):.1f} 厘米", 28)
-        else: text(img, 400, 382, '按 R 从这里开始量移动距离', 20)
+            text(img, 400, 406, f"{'向右' if a >= 0 else '向左'} {abs(a):.1f}   {'向前' if b >= 0 else '向后'} {abs(b):.1f} 厘米", 20)
+        else: text(img, 400, 408, 'R 量移动距离   - 变暗   = 变亮   0 自动曝光', 16, GRAY)
+        if self.goal is None:
+            bx, by, bw, bh = self.BUTTON; cv2.rectangle(img, (bx, by), (bx + bw, by + bh), (60, 60, 190) if self.guide else (70, 150, 40), -1)
+            text(img, bx + 14, by + 5, '取消测试（或按 Esc）' if self.guide else '开始引导测试（或按 E）', 21)
         text(img, 830, 368, f"R 重新量   G 滑动出声：{'开' if self.glide else '关'}   M 位移校准", 18, GRAY); text(img, 830, 394, 'Z 贴纸校零   C 重新点角   T 测高度   Q 退出', 18, GRAY)
-        if any(self.moved): text(img, 20, 438, '  '.join(n + '边相机可能动过' for n, m in zip('左右', self.moved) if m) + '，位置已经不准，请按 C 重新点角', 26, RED)
+        text(img, 830, 418, self.sensor_text(), 17, GREEN if self.heard() else GRAY)
+        if self.guide:
+            text(img, 20, 434, self.guide.hint(now), 27, YELLOW); cv2.rectangle(img, (X0, 474), (X0 + int(KW * self.guide.progress(now)), 480), (0, 190, 255), -1)
+            n = self.guide.countdown(now)
+            if n: cv2.rectangle(img, (540, 492), (740, 708), (30, 30, 30), -1); text(img, 592, 492, str(n), 170, YELLOW)
         elif self.goal is not None: text(img, 20, 438, f'位移校准 {self.goal + 1}/4：食指按住纸的{GOALS[self.goal][0]}（{GOALS[self.goal][1]}），停住别动，听到“叮”换下一个', 25, YELLOW)
-        elif time.perf_counter() < self.note[1]: text(img, 20, 440, self.note[0], 23, RED if self.fix is None else GREEN)
+        elif time.perf_counter() < self.note[1]: text(img, 20, 442, self.note[0], 20 if len(self.note[0]) > 52 else 23, RED if self.fix is None else GREEN)
         else: text(img, 20, 442, '绿框要贴住纸边，贴不住就是相机或纸动了，按 C 重新点角。你坐的方向：左边低音，右边高音', 20, GRAY)
-        text(img, 20, 726, ('' if not self.synth or getattr(self.synth, 'out', 1) else '没有声音设备      ') + f'稳键 V3.1   已响 {self.count} 次      镜头间距 {self.st.base / 10:.1f} 厘米      四角误差 {self.st.v[0].err:.1f} / {self.st.v[1].err:.1f} 像素', 18, GRAY)
+        text(img, 20, 726, ('' if not self.synth or getattr(self.synth, 'out', 1) else '没有声音设备      ') + f'稳键 V3.5   已响 {self.count} 次      镜头间距 {self.st.base / 10:.1f} 厘米      四角误差 {self.st.v[0].err:.1f} / {self.st.v[1].err:.1f} 像素', 18, GRAY)
         text(img, 764, 726, self.stats_text, 17, GREEN)
         return img
     def draw(self):
@@ -850,11 +1010,12 @@ class App:
                 cv2.drawMarker(z, (150, 110), (0, 200, 255), cv2.MARKER_CROSS, 40, 1); img[VH + 40:VH + 260, VW * 2 - 320:VW * 2 - 20] = z
         y = VH + 14; T = lambda s, size=24, c=(255, 255, 255): text(img, 20, y, s, size, c)
         if self.stage == 'place':
-            T('单手稳键版 V3.1   第 1 步  摆好双摄，将 A4 纸横放在桌上', 28, YELLOW); y += 50
-            T('两个镜头相距约 12 厘米，离桌面 5 厘米以上，离纸中心约 40 厘米，对着纸。固定好，之后不能再碰。', 20); y += 34
+            T('单手稳键版 V3.5   第 1 步  摆好双摄，将 A4 纸横放在桌上', 28, YELLOW); y += 50
+            T('两个镜头相距约 20 厘米，离桌面 5 厘米以上，离纸中心约 40 厘米，对着纸。固定好，之后不能再碰。', 20); y += 34
             T('只伸一只手，两边都要看到整张纸和食指。摆好后按空格。', 20); y += 34
             T('相机和纸都没动过，可以按 L 直接用上次的点位。', 20, GREEN); y += 40
             T('画面不对时：1 换左边相机    2 换右边相机    X 左右互换' + (f'    B 换驱动（现在 {BACKENDS[self.backend][0]}）' if len(BACKENDS) > 1 else ''), 20, YELLOW); y += 34
+            T(f'快速移动时有拖影就先加灯，再按 - 缩短曝光（= 变亮，0 自动）。现在 {self.exposure_text()}', 20, YELLOW); y += 34
             T('按键没反应时，先点一下这个窗口，并切到英文输入法。', 18, GRAY)
         elif self.stage == 'corner':
             i = 0 if len(self.clicks[0]) < 4 else 1
@@ -881,12 +1042,12 @@ class App:
         elif self.msg: text(img, 20, VH + 232, self.msg, 24, RED if self.stage != 'test' else GREEN)
         return img
     def run(self):
-        name = 'desk stereo piano - steady v3.1 (1 hand)'; cv2.namedWindow(name, cv2.WINDOW_AUTOSIZE | cv2.WINDOW_GUI_NORMAL); cv2.setMouseCallback(name, self.click); self.write('start', mode='single_steady_v31', glide=self.glide)
+        name = 'desk stereo piano - steady v3.5 (1 hand)'; cv2.namedWindow(name, cv2.WINDOW_AUTOSIZE | cv2.WINDOW_GUI_NORMAL); cv2.setMouseCallback(name, self.click); self.write('start', mode='single_steady_v35', glide=self.glide)
         try:
             shown = 0
             while True:
                 self.tick()
-                period = 1./60 if self.stage == 'play' else .03
+                period = 1./30                     # 画面 30 帧就够看，省下的处理器时间留给手部识别
                 if time.perf_counter() - shown >= period:
                     shown = time.perf_counter()
                     frame = self.draw()
@@ -898,7 +1059,7 @@ class App:
                 else: k = cv2.waitKey(1)
                 if k >= 0:
                     k &= 255; k = ord(chr(k).lower()) if k < 128 else k
-                    if k in (ord('q'), 27): break
+                    if k == ord('q') or k == 27 and not self.guide: break      # 测试中 Esc 只取消测试
                     self.key(k)
                 try:
                     if cv2.getWindowProperty(name, cv2.WND_PROP_VISIBLE) < 1: break
@@ -907,7 +1068,8 @@ class App:
             self.checks.shutdown(wait=True, cancel_futures=True)
             for e in self.eyes: e.close()
             if self.synth: self.synth.close()
-            self.flush_pairs()
+            if self.sensor: self.sensor.close()
+            self.stop_guide('quit'); self.flush_pairs()
             self.write('stop'); self.log.close(); cv2.destroyAllWindows()
 
 # ---------- 自检 ----------
@@ -945,16 +1107,40 @@ def selftest():
     assert learn_fix(G + [70, 0])[0] is None and learn_fix(G * .7)[0] is None and learn_fix(G[::-1])[0] is None
     print('自检通过')
 
+def report():
+    """汇总最近一次运行，用来看卡在哪一步。"""
+    try:
+        with open(os.path.join(HERE, 'results.jsonl'), encoding='utf-8') as f: d = [json.loads(l) for l in f if l.strip()]
+    except OSError: print('还没有 results.jsonl，先弹一会儿'); return
+    d = d[max([i for i, r in enumerate(d) if r['kind'] == 'start'], default=0):]
+    get = lambda k: [r for r in d if r['kind'] == k]
+    mid = lambda v: f'{np.median(v):.0f}（95% 在 {np.percentile(v, 95):.0f} 以内）' if len(v) else '无数据'
+    lat = get('latency')
+    for i, side in enumerate('左右'):
+        print(f'{side}：识别 {mid([r["inference_fps"][i] for r in lat])} 帧/秒，单次识别 {mid([r["inference50_ms"][i] for r in lat if r["inference50_ms"][i]])} 毫秒')
+    print('画面刷新', mid([r['draw_fps'] for r in lat]), '帧/秒')
+    print('摄像头判断发声', len(get('tap')), '次，取帧到发声', mid([r['first_age_ms'] for r in get('tap')]), '毫秒')
+    s, e = get('strike'), get('knock_end')
+    for p, t in (('early', '振动后立刻发声'), ('waited', '等画面确认再发声')): print(t, sum(r['path'] == p for r in s), '次，延迟', mid([r['after_ms'] for r in s if r['path'] == p]), '毫秒')
+    both = [r for r in e if r['early'] and r['key']]
+    print(f'立刻发声后与触桌画面核对：一致 {sum(r["early"] == r["key"] for r in both)}，不一致 {sum(r["early"] != r["key"] for r in both)}')
+    if get('guide_start'): print('引导测试启动', len(get('guide_start')), '次，结束原因', dict(collections.Counter(r['why'] for r in get('guide_end'))), ' 多按的 E', len(get('guide_ignored')))
+    if get('guide'): print('最近一次引导测试'); guide.show(get('guide')[-1])
+    print('振动未发声的原因', dict(collections.Counter(r['why'] for r in e if not r['key'] and not r['early'])), ' 看见但没听见', sum(not r['knock'] for r in get('camera_tap')))
+
 if __name__ == '__main__':
     cv2.setNumThreads(2)
-    ap = argparse.ArgumentParser(); ap.add_argument('--selftest', action='store_true'); ap.add_argument('--cams', nargs=2); o = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument('--selftest', action='store_true'); ap.add_argument('--cams', nargs=2); ap.add_argument('--report', action='store_true'); ap.add_argument('--sensor', help='串口号，如 COM5，不写就自动找'); ap.add_argument('--no-sensor', action='store_true'); o = ap.parse_args()
     if o.selftest: selftest(); sys.exit()
+    if o.report: report(); sys.exit()
     if FONT is None: sys.exit('找不到中文字体，请在 FONTS 里加上本机的字体路径')
     if not os.path.isfile(MODEL): sys.exit('找不到手部模型：' + MODEL)
-    cams, backend = (cameras() * 2)[:2], 0
+    cams, backend, exposure = (cameras() * 2)[:2], 0, None
     try:
         with open(os.path.join(HERE, 'settings.json'), encoding='utf-8') as f: d = json.load(f)
-        cams, backend = d['cams'], d['backend'] % len(BACKENDS)
+        cams, backend, exposure = d['cams'], d['backend'] % len(BACKENDS), d.get('exposure')
     except (OSError, ValueError, KeyError, TypeError): pass
     if o.cams: cams = [int(c) if c.isdigit() else c for c in o.cams]
-    App(cams, backend).run()
+    app = App(cams, backend, exposure)
+    if not o.no_sensor: app.sensor = strike.Sensor(o.sensor)
+    app.run()

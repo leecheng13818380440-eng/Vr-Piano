@@ -10,6 +10,11 @@ if not exist "%APP_PY%" (
   echo Python environment missing. See README.md or activate your virtual environment.
   goto failed
 )
+if /i "%~1"=="--report" (
+  "%APP_PY%" -B -X utf8 "%~dp0piano.py" --report
+  pause
+  exit /b
+)
 if /i "%~1"=="--selftest" (
   "%APP_PY%" -B -X utf8 "%~dp0piano.py" %*
   exit /b
@@ -18,7 +23,7 @@ if not exist "%HAND_MODEL%" (
   echo Hand model missing. Set HAND_MODEL to your hand_landmarker.task file. See README.md.
   goto failed
 )
-echo Stereo desk piano - steady v3.1 (1 hand)
+echo Stereo desk piano - steady v3.5 (1 hand)
 "%APP_PY%" -B -X utf8 "%~dp0piano.py" %* 2>>"%~dp0run.log"
 if not errorlevel 1 exit /b 0
 echo Startup failed. Check run.log in this folder.

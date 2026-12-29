@@ -7,3 +7,15 @@
 !/run.bat
 !/test_lift.py
 !/test_steady.py
+!/test_strike.py
+!/test_guide.py
+!/guide.py
+!/replay.py
+!/strike.py
+!/StrikeKit/
+/StrikeKit/*
+!/StrikeKit/先读我.txt
+!/StrikeKit/DeskStrike/
+/StrikeKit/DeskStrike/*
+!/StrikeKit/DeskStrike/DeskStrike.ino
+!/StrikeKit/DeskStrike/StrikeDetector.h
